@@ -16,6 +16,7 @@ Script the scenes, generate the narration, render, watch the result, and hand th
 
 - **Brief**: the item's theme, claims (with sources), and call to action, from `social-content-plan` or the user.
 - **Profile**: default `docs/ai/social-content.md`: `brand`, `video.tts` (engine and allowed voices) or `video.voice`, `video.length_scale` (Piper), `video.music`, `video.footnote`, `video.screen_disclaimer`, and the Voice section (pronunciation). When the profile's prose requires a line on product screens but `video.screen_disclaimer` is not set, stop and ask for it (in a non-interactive run, report it as a blocker); never type the line into the spec yourself.
+- **Campaign brief**: when the profile sets `campaign_brief`, read it first: its requests and its `## Assets` (stock music, sound effects, and video clips the project chose, with license evidence; format in [references/campaign-assets.md](references/campaign-assets.md)). Use an asset when it fits the item, within the profile's rules (claims, blackout dates, and copy guard win); otherwise use the profile's music library and real screens. Never search for or pick stock assets yourself.
 - **Screens**: real screenshots or recordings the project provides or captures (profile Sources), with fictitious data. Never generate a fake product UI with AI. Realistic AI footage (Google Flow/Veo clips) only when supplied by a person, as `footage` scenes with `"synthetic": true`; see the `flow-video-ad` skill to plan them (if it is not installed, ask for the finished clips).
 - **Requirements**: Node 22+, `ffmpeg` and `ffprobe`, and network for the first `npm ci` of the studio. Piper (the default engine) needs Python with `piper-tts` (`PIPER_PYTHON`) and network for the voice download; Azure AI Speech (`video.tts.engine: "azure"`) needs only network and `AZURE_SPEECH_KEY` and `AZURE_SPEECH_REGION` in the environment (never print or commit the key).
 
@@ -33,7 +34,13 @@ When the profile names a Drive folder, download the tracks once:
 node <skill-dir>/scripts/drive.mjs download-folder --folder <video.music.drive_folder_id> --out .cache/video-shorts/music
 ```
 
-Pick a track listed in `video.music.tracks` and set `music` in the spec. Every track needs `license_url`, `evidence` (the Drive file id of the license evidence, such as the download page saved as PDF), and `sha256` of the file in the profile: `render.mjs` refuses music without them or whose file hash differs. A YouTube Short with music must stay at most 60 s. Without music, omit it.
+With a campaign brief, download its assets instead (or as well); each file is checked against the brief's `sha256`:
+
+```bash
+node <skill-dir>/scripts/drive.mjs download-assets --assets <campaign_brief> --out .cache/social-assets [--kind music]
+```
+
+Pick a track listed in `video.music.tracks`, or a `music` asset of the brief (render with `--assets <campaign_brief>`), and set `music` in the spec. Sound effects (`sfx`, each a `sfx` asset, placed by scene and seconds) and stock clips (`footage` scenes whose `video` is a `video` asset; not product screens, labeled `Vídeo: <source>` by default) need `--assets` too; see [references/video-spec.md](references/video-spec.md). Stock assets are not AI-generated: they never set `synthetic`, `synthetic_media`, or `ai_audio`. Every track needs `license_url`, `evidence` (the Drive file id of the license evidence, such as the download page saved as PDF), and `sha256` of the file in the profile: `render.mjs` refuses music without them or whose file hash differs. A YouTube Short with music must stay at most 60 s. Without music, omit it.
 
 The bed plays at `video.music.bed_volume` between narration lines (default `0.18`) and ducks to `video.music.ducked_volume` under the voice (default `0.07`). Both are gains greater than 0 and at most 1, and the ducked level must not be louder than the bed. A spec may override either for one video with `"music_volume": {"bed": 0.22, "ducked": 0.08}` (a missing key falls back to the profile, then the default). `render.mjs` refuses invalid levels before rendering, naming the key.
 
@@ -41,12 +48,12 @@ The bed plays at `video.music.bed_volume` between narration lines (default `0.18
 
 ```bash
 node <skill-dir>/scripts/voice.mjs --spec <spec> --profile docs/ai/social-content.md --usage <batch-dir>/usage.jsonl --item <item-id>
-node <skill-dir>/scripts/render.mjs --spec <spec> --profile docs/ai/social-content.md --out <batch-dir>/media/<item-id>.mp4
+node <skill-dir>/scripts/render.mjs --spec <spec> --profile docs/ai/social-content.md --out <batch-dir>/media/<item-id>.mp4 [--assets <campaign_brief>]
 ```
 
 `--usage` keeps the batch's generation-cost ledger: every Azure call appends one JSON line (`service: "azure-speech"`, `unit: "characters"`, `quantity`, `voice`, `spec`, `scene`, `item`, `at`, and `revision` when `--revision` is passed; otherwise `social-review` tags it with the revision it uploads). The quantity is the billable characters as Azure AI Speech counts them: every Unicode code point of the XML-escaped `say` or `voice` line sent inside `<voice>` (spaces, punctuation, and escapes such as `&amp;` count; the `<speak>` and `<voice>` tags do not), with Chinese, Japanese, and Korean characters counted twice. Unchanged lines are not synthesized and not logged; Piper is local and free and logs nothing. Always pass it inside a batch, also in adjust mode, so the review issue shows what each run spent. Another paid generator (an image, video, or TTS API) logs the same way with `appendUsage` from `social-manifest.mjs`.
 
-`voice.mjs` synthesizes each line with the profile's engine: Piper downloads its voice (default `pt_BR-faber-medium`) into `.cache/video-shorts/models`; Azure calls the Speech REST API of `AZURE_SPEECH_REGION` (48 kHz WAV). Both get the same post-processing into one WAV per scene (silence trimmed, EQ, loudnorm −16 LUFS), and unchanged lines (same text, engine, voice, and speed) are skipped. `render.mjs` copies the studio template to `.cache/video-shorts/studio` (installing it once with `npm ci --ignore-scripts` from the bundled lockfile), renders 1080x1920 at 30 fps (H.264), normalizes the mix to −16 LUFS, and prints `{path, width, height, duration, synthetic_media, ai_audio, ai_audio_engine, voice, music}`. It draws `video.screen_disclaimer` under every `screen` scene and every `footage` scene that is not `synthetic`, and refuses to render when one lacks it, when the disclaimer does not fit one line, when a `focus` or `pan_to` box cannot be shown whole (the frame would cut its edges), when a frame edge slices UI content (it scans the screenshot's pixels along each edge inside the image and names the edge and the rows or columns it cuts; `--allow-cut-edges` skips the scan for a frame you checked by eye), or when footage is not cropped to the frame aspect. Add `.cache/` to `.gitignore`.
+`voice.mjs` synthesizes each line with the profile's engine: Piper downloads its voice (default `pt_BR-faber-medium`) into `.cache/video-shorts/models`; Azure calls the Speech REST API of `AZURE_SPEECH_REGION` (48 kHz WAV). Both get the same post-processing into one WAV per scene (silence trimmed, EQ, loudnorm −16 LUFS), and unchanged lines (same text, engine, voice, and speed) are skipped. `render.mjs` copies the studio template to `.cache/video-shorts/studio` (installing it once with `npm ci --ignore-scripts` from the bundled lockfile), renders 1080x1920 at 30 fps (H.264), normalizes the mix to −16 LUFS, and prints `{path, width, height, duration, synthetic_media, ai_audio, ai_audio_engine, voice, music, assets}` (`assets`: the ids of the campaign assets used). It draws `video.screen_disclaimer` under every `screen` scene and every `footage` scene that is not `synthetic`, and refuses to render when one lacks it, when the disclaimer does not fit one line, when a `focus` or `pan_to` box cannot be shown whole (the frame would cut its edges), when a frame edge slices UI content (it scans the screenshot's pixels along each edge inside the image and names the edge and the rows or columns it cuts; `--allow-cut-edges` skips the scan for a frame you checked by eye), or when footage is not cropped to the frame aspect. Add `.cache/` to `.gitignore`.
 
 Then extract the first settled and the last frame of every screen and footage scene, full and cropped to the screen window:
 
@@ -59,15 +66,15 @@ Open every `*-screen.png` and read its four edges: no word, filter, sidebar item
 ## 4. Credits and manifest
 
 ```bash
-node <skill-dir>/scripts/credits.mjs --profile docs/ai/social-content.md --voice <voice> --music <track file> [--lang pt-BR]
+node <skill-dir>/scripts/credits.mjs --profile docs/ai/social-content.md --voice <voice> --music <track file> [--lang pt-BR] [--assets <campaign_brief> --spec <spec>]
 ```
 
-Put the output in the item's `credits` (it is appended to the caption or description). Piper voices always get their license credit; Azure prebuilt voices get none unless the profile has `video.voice_credits.<voice>`, so the output can be only the music line or empty (then leave `credits` null). Add the MP4 to `media` with `kind: "video"`, `width`, `height`, `duration`; set `synthetic_media`, `ai_audio` (true whenever narration was generated; Meta's AI label and LinkedIn's disclosure depend on it), `ai_audio_engine` and `voice` (the next batch alternates from this voice), and `music` (the license entry) from the render output, and `spec` to the spec path. For YouTube, also render a thumbnail with `image-cards` (`yt-thumbnail`); if it is not installed, extract a clear frame of the video as a 1280x720 JPEG (`ffmpeg -ss <t> -i <mp4> -vf "scale=1280:720:force_original_aspect_ratio=increase,crop=1280:720" -frames:v 1 thumb.jpg`) or leave `thumbnail` empty.
+Put the output in the item's `credits` (it is appended to the caption or description). With `--assets` and `--spec`, it adds a line for every campaign asset the video uses (the asset's `credit`, or `<Kind>: "title", author (source, license).`); record the render's `assets` ids in the item's `notes`. Piper voices always get their license credit; Azure prebuilt voices get none unless the profile has `video.voice_credits.<voice>`, so the output can be only the music line or empty (then leave `credits` null). Add the MP4 to `media` with `kind: "video"`, `width`, `height`, `duration`; set `synthetic_media`, `ai_audio` (true whenever narration was generated; Meta's AI label and LinkedIn's disclosure depend on it), `ai_audio_engine` and `voice` (the next batch alternates from this voice), and `music` (the license entry) from the render output, and `spec` to the spec path. For YouTube, also render a thumbnail with `image-cards` (`yt-thumbnail`); if it is not installed, extract a clear frame of the video as a 1280x720 JPEG (`ffmpeg -ss <t> -i <mp4> -vf "scale=1280:720:force_original_aspect_ratio=increase,crop=1280:720" -frames:v 1 thumb.jpg`) or leave `thumbnail` empty.
 
 ## Output
 
 ```text
 Video: <item-id> <duration> s 1080x1920 (<path>)
-Voice: <engine> <voice> | Music: <track or none> | Synthetic media: <yes/no>
+Voice: <engine> <voice> | Music: <track or none> | Assets: <ids or none> | Synthetic media: <yes/no>
 Credits: added to <item-id>
 ```

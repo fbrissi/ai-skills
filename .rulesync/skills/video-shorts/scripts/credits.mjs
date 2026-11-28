@@ -1,12 +1,16 @@
 #!/usr/bin/env node
 // Credits text for a video description: the Piper voice's license chain and the music track.
 // Usage: credits.mjs [--profile <profile.md>] [--voice <id>] [--music <file or title>] [--lang pt-BR|en]
+//        [--assets <campaign brief>] [--spec <video.json>]
+// With --assets, music may also be a music asset of the campaign brief, and --spec adds a line for each sound
+// effect and stock clip asset the spec uses (its music too when --music is not given).
 // Piper voices other than the built-in ones need their credit in the profile (video.voice_credits[<voice>][<lang>]).
 // Azure AI Speech voices (video.tts.engine azure) get a credit line only when the profile has one for the voice.
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { basename } from "node:path";
 import { isMain, readProfileConfig, ttsConfig } from "./social-manifest.mjs";
+import { assetCredit, findAsset, loadAssets, musicFromAsset } from "./social-assets.mjs";
 
 export const DEFAULT_VOICE = "pt_BR-faber-medium";
 
@@ -30,12 +34,21 @@ export function musicCredit(track, lang) {
   return `${HEADINGS[lang].music}: "${track.title}", ${track.author}${license ? ` (${license})` : ""}.`;
 }
 
-export function findTrack(config, music) {
-  if (!music) return null;
+function profileTrack(config, music) {
   const tracks = config?.video?.music?.tracks ?? [];
   const name = basename(music).toLowerCase();
-  const track = tracks.find((entry) => [entry.file, entry.title].filter(Boolean).some((value) => value.toLowerCase() === name || basename(value).toLowerCase() === name));
-  if (!track) throw new CreditsError(`music ${music} is not listed in video.music.tracks of the profile; add its title, author, source, license, license_url, evidence and sha256`);
+  return tracks.find((entry) => [entry.file, entry.title].filter(Boolean).some((value) => value.toLowerCase() === name || basename(value).toLowerCase() === name)) ?? null;
+}
+
+/** The profile track for music, else (with a campaign brief) its music asset; an asset carries kind "music". */
+export function findTrack(config, music, assets = null) {
+  if (!music) return null;
+  const track = profileTrack(config, music);
+  if (!track) {
+    const asset = findAsset(assets, music, "music");
+    if (asset) return asset;
+    throw new CreditsError(`music ${music} is not listed in video.music.tracks of the profile${assets ? " nor as a music asset of the campaign brief" : ""}; add its title, author, source, license, license_url, evidence and sha256`);
+  }
   const missing = MUSIC_EVIDENCE.filter((key) => !track[key]);
   if (missing.length) throw new CreditsError(`music ${track.title ?? music} needs ${missing.join(", ")} in video.music.tracks: the license URL, the Drive file id of the license evidence, and the file's SHA-256`);
   if (!/^[0-9a-f]{64}$/.test(track.sha256)) throw new CreditsError(`music ${track.title}: sha256 must be 64 lowercase hex characters`);
@@ -50,16 +63,31 @@ export function sha256File(path) {
 }
 
 /** The manifest's music entry for a track, after checking the local file against the recorded hash. */
-export function musicEntry(config, musicPath) {
-  const track = findTrack(config, musicPath);
+export function musicEntry(config, musicPath, assets = null) {
+  const track = findTrack(config, musicPath, assets);
   if (!track) return null;
   const actual = sha256File(musicPath);
-  if (actual !== track.sha256) throw new CreditsError(`music ${basename(musicPath)} does not match the sha256 in the profile (got ${actual}); download the licensed file again`);
+  if (actual !== track.sha256) throw new CreditsError(`music ${basename(musicPath)} does not match the sha256 in the ${track.kind ? "campaign brief" : "profile"} (got ${actual}); download the licensed file again`);
+  if (track.kind) return musicFromAsset(track);
   const { file = basename(musicPath), title, author = null, source = null, license, license_url, evidence, sha256 } = track;
   return { file, title, author, source, license, license_url, evidence, sha256 };
 }
 
-export function credits({ config = null, voice = null, music = null, lang = null } = {}) {
+/**
+ * Campaign assets a video spec uses: its music when no profile track has that name, each sound effect, and each
+ * footage clip that is a video asset. Deduplicated, in that order.
+ */
+export function specAssets(spec, assets, config = null) {
+  if (!spec || !assets) return [];
+  const used = [];
+  const add = (asset) => asset && !used.includes(asset) && used.push(asset);
+  if (spec.music && !profileTrack(config, spec.music)) add(findAsset(assets, spec.music, "music"));
+  for (const effect of spec.sfx ?? []) add(findAsset(assets, effect.file, "sfx"));
+  for (const scene of spec.scenes ?? []) if (scene.kind === "footage" && scene.video) add(findAsset(assets, scene.video, "video"));
+  return used;
+}
+
+export function credits({ config = null, voice = null, music = null, lang = null, assets = null, spec = null } = {}) {
   const language = langOf(lang ?? config?.language);
   const { engine, voices } = ttsConfig(config);
   if (voice == null && voices?.length > 1) throw new CreditsError(`the profile lists several voices in video.tts.voices; pass --voice with the voice the video used`);
@@ -71,8 +99,10 @@ export function credits({ config = null, voice = null, music = null, lang = null
   if (voice !== false && engine === "piper" && !voiceText) throw new CreditsError(`no credit text for voice ${voiceId} in ${language}; add video.voice_credits.${voiceId}.${language} to the profile`);
   const lines = [HEADINGS[language].title];
   if (voice !== false && voiceText) lines.push(voiceText);
-  const musicLine = musicCredit(findTrack(config, music), language);
+  const musicFile = music ?? spec?.music ?? null;
+  const musicLine = musicCredit(findTrack(config, musicFile, assets), language);
   if (musicLine) lines.push(musicLine);
+  for (const asset of specAssets(spec, assets, config).filter((entry) => entry.kind !== "music")) lines.push(assetCredit(asset, language));
   return lines.length > 1 ? lines.join("\n") : "";
 }
 
@@ -83,7 +113,9 @@ export function main(argv, { out = process.stdout } = {}) {
   };
   try {
     const config = value("profile") ? readProfileConfig(value("profile")) : null;
-    const text = credits({ config, voice: argv.includes("--no-voice") ? false : value("voice") ?? null, music: value("music") ?? null, lang: value("lang") ?? null });
+    const assets = value("assets") ? loadAssets(value("assets")) : null;
+    const spec = value("spec") ? JSON.parse(readFileSync(value("spec"), "utf8")) : null;
+    const text = credits({ config, voice: argv.includes("--no-voice") ? false : value("voice") ?? null, music: value("music") ?? null, lang: value("lang") ?? null, assets, spec });
     if (text) out.write(`${text}\n`);
     return 0;
   } catch (error) {

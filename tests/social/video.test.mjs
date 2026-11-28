@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { credits, findTrack } from "../../.rulesync/skills/video-shorts/scripts/credits.mjs";
-import { buildProps, DEFAULT_MUSIC_VOLUME, musicVolume, disclaimerErrors, edgeCuts, footageFitError, narrationInfo, specErrors, undisclaimedScreens, visibleRect } from "../../.rulesync/skills/video-shorts/scripts/render.mjs";
+import { credits, findTrack, musicEntry, specAssets } from "../../.rulesync/skills/video-shorts/scripts/credits.mjs";
+import { buildProps, DEFAULT_MUSIC_VOLUME, DEFAULT_SFX_VOLUME, musicVolume, disclaimerErrors, edgeCuts, footageFitError, narrationInfo, specErrors, undisclaimedScreens, visibleRect } from "../../.rulesync/skills/video-shorts/scripts/render.mjs";
 import { sceneFrames } from "../../.rulesync/skills/video-shorts/scripts/frames.mjs";
 import { sceneTiming } from "../../.rulesync/skills/video-shorts/scripts/timing.mjs";
 import { azureRequest, escapeXml, main as voiceMain, sceneKey, synthesizeAzure, voiceSettings } from "../../.rulesync/skills/video-shorts/scripts/voice.mjs";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { png, tempDir } from "./helpers.mjs";
+import { asset, png, sha, tempDir } from "./helpers.mjs";
 
 const config = { language: "pt-BR", video: { music: { tracks: [{ file: "city-sunshine.mp3", title: "City Sunshine", author: "Kevin MacLeod", source: "FreePD", license: "CC0", license_url: "https://freepd.com/", evidence: "DRIVEID", sha256: "d".repeat(64) }] } } };
 const noEvidence = { video: { music: { tracks: [{ file: "city-sunshine.mp3", title: "City Sunshine", author: "Kevin MacLeod", source: "FreePD", license: "CC0" }] } } };
@@ -301,4 +301,78 @@ test("voice.mjs logs one azure-speech ledger line per synthesized line, nothing 
   ]);
   assert.ok(entries.every((entry) => typeof entry.id === "string" && entry.id.length > 8));
   await assert.rejects(voiceMain(["--spec", spec, "--usage", usage, "--revision", "0"]), /--revision must be an integer >= 1/);
+});
+
+const assetsOf = (...list) => ({ path: "brief.md", assets: list });
+const sfxAsset = asset({ id: "whoosh", kind: "sfx", file: "whoosh.wav", title: "Whoosh", author: "Sound Guy", sha256: sha("whoosh") });
+const clipAsset = asset({ id: "city-clip", kind: "video", file: "city.mp4", title: "City", author: "Film Co", sha256: sha("clip") });
+
+test("music may be a music asset of the campaign brief, checked against its sha256", () => {
+  const root = tempDir({ "easy-baby.mp3": "music", "other.mp3": "x" });
+  const assets = assetsOf(asset());
+  assert.deepEqual(musicEntry(null, join(root, "easy-baby.mp3"), assets), { file: "easy-baby.mp3", title: "Easy Baby", author: "GreenRocketAudio", source: "Pixabay", license: "Pixabay Content License", license_url: "https://pixabay.com/service/license-summary/", evidence: "EVID1", sha256: sha("music") });
+  assert.throws(() => musicEntry(null, join(root, "other.mp3"), assetsOf(asset({ file: "other.mp3" }))), /does not match the sha256 in the campaign brief/);
+  assert.throws(() => findTrack(config, "easy-baby.mp3"), /not listed in video\.music\.tracks of the profile;/);
+  assert.equal(findTrack(config, "city-sunshine.mp3", assets).title, "City Sunshine");
+  assert.throws(() => findTrack(config, "whoosh.wav", assetsOf(sfxAsset)), /whoosh\.wav is the sfx asset whoosh, not a music asset/);
+});
+
+test("sound effects need the campaign brief, a sfx asset with a matching hash, and a scene of the spec", () => {
+  const root = tempDir({ "whoosh.wav": "whoosh", "bad.wav": "tampered", "easy-baby.mp3": "music" });
+  const scenes = [{ id: "hook", kind: "hook", title: "Oi" }, { id: "fim", kind: "statement", title: "Fim" }];
+  assert.deepEqual(specErrors({ id: "v", scenes, sfx: [{ file: "whoosh.wav", scene: "fim" }] }, root), ["sfx need --assets: every sound effect must be a sfx asset of the campaign brief, with its license evidence"]);
+  assert.deepEqual(specErrors({ id: "v", scenes, sfx: [{ file: "whoosh.wav", scene: "fim", at: 0.5, volume: 0.4 }] }, root, null, { assets: assetsOf(sfxAsset) }), []);
+  assert.deepEqual(specErrors({ id: "v", scenes, sfx: [{ file: "bad.wav", scene: "nope", at: -1, volume: 2 }, { file: "easy-baby.mp3", scene: "fim" }, { file: "missing.wav", scene: "fim" }] }, root, null, { assets: assetsOf(sfxAsset, asset(), asset({ id: "bad", kind: "sfx", file: "bad.wav" })) }), [
+    'sfx #1: scene "nope" is not a scene id of the spec',
+    "sfx #1: at must be seconds from the scene start, 0 or more",
+    "sfx #1: volume must be a number greater than 0 and at most 1",
+    `asset bad: bad.wav does not match the sha256 in the campaign brief (got ${sha("tampered")}); download it again with drive.mjs download-assets`,
+    "easy-baby.mp3 is the music asset easy-baby, not a sfx asset",
+    "sfx #3: file not found: missing.wav (download it with drive.mjs download-assets)",
+  ]);
+  assert.deepEqual(specErrors({ id: "v", scenes, sfx: [{ file: "whoosh.wav", scene: "fim" }] }, tempDir({ "whoosh.wav": "whoosh" }), null, { assets: assetsOf(asset({ id: "x", kind: "sfx", file: "other.wav" })) }), ["sfx #1: whoosh.wav is not a sfx asset of the campaign brief"]);
+});
+
+test("buildProps places each sound effect at its scene start plus at, at full or given volume, never ducked", () => {
+  const root = tempDir({ "whoosh.wav": "whoosh" });
+  const spec = { id: "v", scenes: [{ id: "hook", kind: "hook", title: "Oi" }, { id: "fim", kind: "statement", title: "Fim" }], sfx: [{ file: "whoosh.wav", scene: "hook" }, { file: "whoosh.wav", scene: "fim", at: 0.5, volume: 0.3 }] };
+  const base = { config: null, root, jobPublic: "job/v", voice: {}, music: null };
+  const props = buildProps(spec, { ...base, jobDir: join(root, "a"), assets: assetsOf(sfxAsset) });
+  assert.equal(props.scenes[0].durationInFrames, 72);
+  assert.deepEqual(props.sfx, [{ src: "job/v/sfx-0-whoosh.wav", from: 0, volume: DEFAULT_SFX_VOLUME }, { src: "job/v/sfx-1-whoosh.wav", from: 72 + 15, volume: 0.3 }]);
+  assert.equal(DEFAULT_SFX_VOLUME, 0.6);
+  assert.ok(existsSync(join(root, "a", "sfx-1-whoosh.wav")));
+  assert.deepEqual(buildProps({ ...spec, sfx: undefined }, { ...base, jobDir: join(root, "b") }).sfx, []);
+  assert.throws(() => buildProps(spec, { ...base, jobDir: join(root, "c") }), /sfx need --assets/);
+  assert.throws(() => buildProps({ ...spec, sfx: [{ file: "whoosh.wav", scene: "hook", at: 3 }] }, { ...base, jobDir: join(root, "d"), assets: assetsOf(sfxAsset) }), /sfx #1: at 3 s is past the end of scene hook \(2\.40 s\)/);
+  const studio = ".rulesync/skills/video-shorts/assets/studio/src";
+  const short = readFileSync(`${studio}/Short.tsx`, "utf8");
+  assert.match(short, /<Sequence key=\{`sfx-\$\{index\}`\} from=\{effect\.from\}[^>]*>\s*<Audio src=\{staticFile\(effect\.src\)\} volume=\{effect\.volume\} \/>/);
+  assert.match(readFileSync(`${studio}/schema.ts`, "utf8"), /sfx: z\.array\(z\.object\(\{ src: z\.string\(\), from: z\.number\(\)\.int\(\)\.nonnegative\(\), volume: z\.number\(\)\.gt\(0\)\.lte\(1\) \}\)\)/);
+  assert.match(readFileSync(`${studio}/Root.tsx`, "utf8"), /sfx: \[\]/);
+});
+
+test("a stock clip footage scene gets a source label, no screen disclaimer, and stays non-synthetic", () => {
+  const root = tempDir({ "city.mp4": "clip", "lote.mp4": "rec" });
+  const profile = { language: "pt-BR", video: { screen_disclaimer: DISCLAIMER } };
+  const spec = { id: "v", scenes: [{ id: "rua", kind: "footage", video: "city.mp4" }, { id: "lote", kind: "footage", video: "lote.mp4", label: "Tela real" }, { id: "rua2", kind: "footage", video: "city.mp4", label: "Cena de abertura" }] };
+  const cut = () => 4;
+  const props = buildProps(spec, { config: profile, root, jobDir: join(root, "a"), jobPublic: "job/v", voice: {}, music: null, assets: assetsOf(clipAsset), cut });
+  assert.deepEqual(props.scenes.map((scene) => [scene.id, scene.label, scene.stock ?? false, scene.synthetic ?? false, scene.disclaimer ?? null]), [["rua", "Vídeo: Pixabay", true, false, null], ["lote", "Tela real", false, false, DISCLAIMER], ["rua2", "Cena de abertura", true, false, null]]);
+  assert.deepEqual(disclaimerErrors(props, profile), []);
+  assert.equal(buildProps(spec, { config: { language: "en" }, root, jobDir: join(root, "b"), jobPublic: "job/v", voice: {}, music: null, assets: assetsOf(clipAsset), cut }).scenes[0].label, "Video: Pixabay");
+  assert.equal(buildProps(spec, { config: profile, root, jobDir: join(root, "c"), jobPublic: "job/v", voice: {}, music: null, cut }).scenes[0].disclaimer, DISCLAIMER);
+  assert.deepEqual(specErrors(spec, tempDir({ "city.mp4": "other", "lote.mp4": "rec" }), null, { assets: assetsOf(clipAsset) }), [`asset city-clip: city.mp4 does not match the sha256 in the campaign brief (got ${sha("other")}); download it again with drive.mjs download-assets`, `asset city-clip: city.mp4 does not match the sha256 in the campaign brief (got ${sha("other")}); download it again with drive.mjs download-assets`]);
+  assert.match(readFileSync(".rulesync/skills/video-shorts/assets/studio/src/Short.tsx", "utf8"), /scene\.kind === "footage" && !scene\.stock/);
+});
+
+test("credits list the music asset, each sound effect, and each stock clip the spec uses", () => {
+  const assets = assetsOf(asset(), sfxAsset, clipAsset, asset({ id: "unused", kind: "sfx", file: "unused.wav" }));
+  const spec = { id: "v", music: "media/easy-baby.mp3", sfx: [{ file: "a/whoosh.wav", scene: "x" }, { file: "whoosh.wav", scene: "y" }], scenes: [{ id: "x", kind: "footage", video: "city.mp4" }, { id: "y", kind: "footage", video: "lote.mp4" }] };
+  assert.deepEqual(specAssets(spec, assets).map((entry) => entry.id), ["easy-baby", "whoosh", "city-clip"]);
+  assert.deepEqual(specAssets(spec, null), []);
+  assert.equal(credits({ config: { video: { tts: { engine: "azure", voices: ["pt-BR-FranciscaNeural"] } } }, assets, spec }), 'Créditos\nMúsica: "Easy Baby", GreenRocketAudio (Pixabay, Pixabay Content License).\nEfeito sonoro: "Whoosh", Sound Guy (Pixabay, Pixabay Content License).\nVídeo: "City", Film Co (Pixabay, Pixabay Content License).');
+  const custom = assetsOf(asset({ credit: "Trilha: Easy Baby (Pixabay)" }));
+  assert.equal(credits({ config, voice: false, music: "easy-baby.mp3", assets: custom, lang: "en" }), "Credits\nTrilha: Easy Baby (Pixabay)");
+  assert.equal(credits({ config, voice: false, music: "city-sunshine.mp3" }), 'Créditos\nMúsica: "City Sunshine", Kevin MacLeod (FreePD, CC0).');
 });
