@@ -45,8 +45,10 @@ With [references/work-status.md](references/work-status.md), move an issue to `d
 ## 3. Build the graph
 
 - Edges come from `Depends on #<n>` lines in the issue body (also "blocked by #<n>"). A dependency outside the milestone counts as done only when that issue is closed.
+- **Parents are not tasks.** An issue with sub-issues ([references/tickets.md](references/tickets.md), Parent and sub-issues) is the request its sub-issues deliver: never start it, branch it, or give it a status. It counts as done when every sub-issue in the milestone is `done` or closed, and a dependency on it waits for that.
+- **Blocked**: `business-blocked` or `technical-blocked`, waiting for answers. An issue that depends on a blocked one, directly or through other dependencies, is waiting on it: report it as `waiting for blocked #<n>`. Neither is ever started; the other issues go on.
 - On a cycle, or a dependency on a missing issue, do not start any issue in it: comment on each affected issue in the stop-point format of [references/delivery-profile.md](references/delivery-profile.md) with stage `orchestrate`, move it to `needs-technical-refinement`, and report it.
-- **Startable**: `ready`, every dependency `done`, and no open task PR.
+- **Startable**: `ready`, not a parent, every dependency `done` (so never blocked or waiting on a blocked issue), and no open task PR.
 - **Running**: `in-progress`. Free slots = `max-parallel` minus running.
 
 ## 4. Start tasks
@@ -65,8 +67,8 @@ For each startable issue, while slots are free, in order of highest Priority, th
 Use the `pr-create` skill (if it is not installed: `gh pr create --base <base-branch> --head <milestone-branch> --draft` with a body file; never more than one open PR for the milestone branch).
 
 1. **Open it as a draft** when none is open and the milestone branch has at least one commit ahead of `base-branch` (`git rev-list --count origin/<base-branch>..origin/<milestone-branch>`), assigned to `requested-by` when known.
-2. **Keep its body current** on every run (`gh pr edit <n> --body-file <f>`): the milestone and its source, then one line per issue with its status and task PR (`- [x] Closes #<n> <title> (#<task PR>, merged)`, `- [ ] Closes #<n> <title> (<status>)`), and a short summary of the merged task PRs.
-3. **Release notes** when every open issue in the milestone is `done` and `release-notes-file` is set, following the profile's release notes rules ([references/delivery-profile.md](references/delivery-profile.md)):
+2. **Keep its body current** on every run (`gh pr edit <n> --body-file <f>`): the milestone and its source, then one line per issue with its status and task PR (`- [x] Closes #<n> <title> (#<task PR>, merged)`, `- [ ] Closes #<n> <title> (<status>)`; a parent's line is checked when all its sub-issues are, and blocked issues say what they wait for), and a short summary of the merged task PRs.
+3. **Release notes** when every open issue in the milestone is `done` (parents count as done once their sub-issues are) and `release-notes-file` is set, following the profile's release notes rules ([references/delivery-profile.md](references/delivery-profile.md)):
    - Not needed (`no-release-paths` is set and every file the milestone changes matches it, as the profile's release notes rules say): no notes, no release notes PR, and no version; go to the next sub-step.
    - Already done (the milestone branch has the section for the version): go to the next sub-step.
    - An open release notes PR exists (head from `release-notes-branch-template`, base the milestone branch): leave the milestone PR in draft and report it as waiting for that PR.
@@ -79,7 +81,7 @@ Issues that are blocked, still in refinement, or waiting for review, and release
 
 ## 6. Complete the milestone
 
-When the milestone PR is merged: move to `done` every issue of the milestone that is already `done` or whose task PR merged into the milestone branch (not closed as not planned), close any of them still open (`gh issue close <n> --comment "Delivered in #<milestone PR>"`) along with the issues their `Fix for #<n>` lines name; an issue whose PR did not merge into the milestone branch (for example a late bugfix PR still open) stays open in its state and goes in the report, and close the milestone (`gh api -X PATCH repos/{owner}/{repo}/milestones/<number> -f state=closed`). Start nothing new.
+When the milestone PR is merged: move to `done` every issue of the milestone that is already `done` or whose task PR merged into the milestone branch (not closed as not planned), close any of them still open (`gh issue close <n> --comment "Delivered in #<milestone PR>"`) along with the issues their `Fix for #<n>` lines name and every parent whose sub-issues were all delivered (without a status label); an issue whose PR did not merge into the milestone branch (for example a late bugfix PR still open) stays open in its state and goes in the report, and close the milestone (`gh api -X PATCH repos/{owner}/{repo}/milestones/<number> -f state=closed`). Start nothing new.
 
 ## Output
 

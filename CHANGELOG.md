@@ -3,6 +3,15 @@
 All notable changes to this project are documented here. Release versions follow
 [Semantic Versioning](https://semver.org/).
 
+## v0.19.0
+
+### Changed
+
+- Refinement keeps the original request as the parent. `business-refinement` and `technical-refinement` no longer repurpose the issue they split as one of the tasks: it keeps its body, loses its status label, and every deliverable or part, the first included, becomes its GitHub sub-issue (a split of an issue that is already a sub-issue adds siblings under the same parent, so there is one level). For a Jira source, the Jira ticket is the parent.
+- Questions are asked once, on the parent. Open business and technical questions go in one numbered blocker comment per stage on the parent (the original issue, or the source ticket through the existing tracker access), each listing the sub-issues that depend on it, and re-runs edit that comment instead of asking again. Only the issues a question lists become `business-blocked` or `technical-blocked`, each with a short blocker comment that links the question; the others go on (shared `delivery-profile.md`, Questions on the parent).
+- `tickets.md`: decisions on the parent bind the sub-issues they name. An answer to a parent question that lists the issue, or a parent decision the issue references, is a requirement of that issue; the rest of the parent stays context.
+- `delivery-orchestration` never starts a parent, a blocked issue, or an issue that depends on a blocked one (directly or through other dependencies), reports the latter as waiting for the blocked issue, and counts a parent as done once its sub-issues are. `readiness-review` does not fail an issue because a dependency is blocked. Pair with fbrissi/github-actions `v1.26.0`, whose follow-up keeps chaining the unblocked issues, posts one handoff per parent, and resumes a parent's sub-issues together.
+
 ## v0.18.0
 
 ### Added
