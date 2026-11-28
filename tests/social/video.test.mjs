@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { credits, findTrack, musicEntry, specAssets } from "../../.rulesync/skills/video-shorts/scripts/credits.mjs";
-import { buildProps, DEFAULT_MUSIC_VOLUME, DEFAULT_SFX_VOLUME, musicVolume, disclaimerErrors, edgeCuts, footageFitError, narrationInfo, specErrors, undisclaimedScreens, visibleRect } from "../../.rulesync/skills/video-shorts/scripts/render.mjs";
+import { credits, findTrack, main as creditsMain, musicEntry, specAssets } from "../../.rulesync/skills/video-shorts/scripts/credits.mjs";
+import { buildProps, DEFAULT_MUSIC_VOLUME, DEFAULT_SFX_VOLUME, loadInputs, musicVolume, disclaimerErrors, edgeCuts, footageFitError, narrationInfo, specErrors, undisclaimedScreens, visibleRect } from "../../.rulesync/skills/video-shorts/scripts/render.mjs";
 import { sceneFrames } from "../../.rulesync/skills/video-shorts/scripts/frames.mjs";
 import { sceneTiming } from "../../.rulesync/skills/video-shorts/scripts/timing.mjs";
 import { azureRequest, escapeXml, main as voiceMain, sceneKey, synthesizeAzure, voiceSettings } from "../../.rulesync/skills/video-shorts/scripts/voice.mjs";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { asset, png, sha, tempDir } from "./helpers.mjs";
+import { asset, brief, png, sha, tempDir } from "./helpers.mjs";
 
 const config = { language: "pt-BR", video: { music: { tracks: [{ file: "city-sunshine.mp3", title: "City Sunshine", author: "Kevin MacLeod", source: "FreePD", license: "CC0", license_url: "https://freepd.com/", evidence: "DRIVEID", sha256: "d".repeat(64) }] } } };
 const noEvidence = { video: { music: { tracks: [{ file: "city-sunshine.mp3", title: "City Sunshine", author: "Kevin MacLeod", source: "FreePD", license: "CC0" }] } } };
@@ -375,4 +375,35 @@ test("credits list the music asset, each sound effect, and each stock clip the s
   const custom = assetsOf(asset({ credit: "Trilha: Easy Baby (Pixabay)" }));
   assert.equal(credits({ config, voice: false, music: "easy-baby.mp3", assets: custom, lang: "en" }), "Credits\nTrilha: Easy Baby (Pixabay)");
   assert.equal(credits({ config, voice: false, music: "city-sunshine.mp3" }), 'Créditos\nMúsica: "City Sunshine", Kevin MacLeod (FreePD, CC0).');
+});
+
+test("render and credits load the profile's campaign_brief when --assets is absent; --assets overrides it", () => {
+  const profileText = (params) => `# P\n\n## Parameters\n\n\`\`\`json\n${JSON.stringify(params)}\n\`\`\`\n`;
+  const root = tempDir({
+    "a/city.mp4": "clip",
+    "a/easy-baby.mp3": "music",
+    "docs/brief.md": brief([clipAsset, asset()]),
+    "docs/tampered.json": JSON.stringify({ version: 1, assets: [{ ...clipAsset, sha256: sha("other") }] }),
+    "docs/profile.md": profileText({ language: "pt-BR", campaign_brief: "docs/brief.md", video: { screen_disclaimer: DISCLAIMER, tts: { engine: "azure", voices: ["pt-BR-FranciscaNeural"] } } }),
+    "spec.json": JSON.stringify({ id: "v", music: "a/easy-baby.mp3", scenes: [{ id: "rua", kind: "footage", video: "a/city.mp4" }] }),
+  });
+  const args = ["--spec", join(root, "spec.json"), "--out", "x.mp4", "--profile", join(root, "docs/profile.md")];
+  const { spec, config, assets, errors } = loadInputs(args, root);
+  assert.deepEqual(errors, []);
+  assert.deepEqual(assets.assets.map((entry) => entry.id), ["city-clip", "easy-baby"]);
+  const props = buildProps(spec, { config, root, jobDir: join(root, "job"), jobPublic: "job/v", voice: {}, music: null, assets, cut: () => 4 });
+  assert.deepEqual([props.scenes[0].stock, props.scenes[0].disclaimer, props.scenes[0].label], [true, undefined, "Vídeo: Pixabay"]);
+  assert.deepEqual(loadInputs([...args, "--assets", "docs/tampered.json"], root).errors, [`asset city-clip: a/city.mp4 does not match the sha256 in the campaign brief (got ${sha("clip")}); download it again with drive.mjs download-assets`]);
+  const cwd = process.cwd();
+  process.chdir(root);
+  try {
+    const out = { lines: [], write(text) { this.lines.push(text); } };
+    assert.equal(creditsMain(["--profile", "docs/profile.md", "--spec", "spec.json"], { out }), 0);
+    assert.equal(out.lines.join(""), 'Créditos\nMúsica: "Easy Baby", GreenRocketAudio (Pixabay, Pixabay Content License).\nVídeo: "City", Film Co (Pixabay, Pixabay Content License).\n');
+    out.lines = [];
+    assert.equal(creditsMain(["--profile", "docs/profile.md", "--spec", "spec.json", "--no-music"], { out }), 0);
+    assert.equal(out.lines.join(""), 'Créditos\nVídeo: "City", Film Co (Pixabay, Pixabay Content License).\n');
+  } finally {
+    process.chdir(cwd);
+  }
 });

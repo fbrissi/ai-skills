@@ -1,16 +1,17 @@
 #!/usr/bin/env node
 // Credits text for a video description: the Piper voice's license chain and the music track.
 // Usage: credits.mjs [--profile <profile.md>] [--voice <id>] [--music <file or title>] [--lang pt-BR|en]
-//        [--assets <campaign brief>] [--spec <video.json>]
-// With --assets, music may also be a music asset of the campaign brief, and --spec adds a line for each sound
-// effect and stock clip asset the spec uses (its music too when --music is not given).
+//        [--assets <campaign brief>] [--spec <video.json>] [--no-music] [--no-voice]
+// With a campaign brief (--assets, else the profile's campaign_brief), music may also be a music asset of the brief,
+// and --spec adds a line for each sound effect and stock clip asset the spec uses (its music too when --music is not
+// given). Pass the same --spec and --no-music as the render so the credits match what it used.
 // Piper voices other than the built-in ones need their credit in the profile (video.voice_credits[<voice>][<lang>]).
 // Azure AI Speech voices (video.tts.engine azure) get a credit line only when the profile has one for the voice.
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { basename } from "node:path";
 import { isMain, readProfileConfig, ttsConfig } from "./social-manifest.mjs";
-import { assetCredit, findAsset, loadAssets, musicFromAsset } from "./social-assets.mjs";
+import { assetCredit, findAsset, musicFromAsset, resolveAssets } from "./social-assets.mjs";
 
 export const DEFAULT_VOICE = "pt_BR-faber-medium";
 
@@ -113,9 +114,11 @@ export function main(argv, { out = process.stdout } = {}) {
   };
   try {
     const config = value("profile") ? readProfileConfig(value("profile")) : null;
-    const assets = value("assets") ? loadAssets(value("assets")) : null;
-    const spec = value("spec") ? JSON.parse(readFileSync(value("spec"), "utf8")) : null;
-    const text = credits({ config, voice: argv.includes("--no-voice") ? false : value("voice") ?? null, music: value("music") ?? null, lang: value("lang") ?? null, assets, spec });
+    const assets = resolveAssets({ assetsPath: value("assets") ?? null, config });
+    const read = value("spec") ? JSON.parse(readFileSync(value("spec"), "utf8")) : null;
+    const noMusic = argv.includes("--no-music");
+    const spec = read && noMusic ? { ...read, music: undefined } : read;
+    const text = credits({ config, voice: argv.includes("--no-voice") ? false : value("voice") ?? null, music: noMusic ? null : value("music") ?? null, lang: value("lang") ?? null, assets, spec });
     if (text) out.write(`${text}\n`);
     return 0;
   } catch (error) {

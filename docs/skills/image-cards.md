@@ -9,7 +9,7 @@ Renders social image cards from HTML/CSS templates to PNG or JPEG with Chromium 
 | Input | Values | Default |
 | --- | --- | --- |
 | Cards | headline, kicker, lead, highlight, badge, screenshot | from the brief |
-| Photos | stock `photo` assets of the profile's `campaign_brief`, as background or illustration (`render.sh --assets`) | none |
+| Photos | stock `photo` assets of the profile's `campaign_brief`, as background or illustration, hash-checked; photos need a brief (`--assets` overrides it) | none |
 | Formats | `ig-portrait`, `ig-square`, `story`, `fb-portrait`, `fb-landscape`, `yt-thumbnail` | per platform |
 | Profile | path | `docs/ai/social-content.md` |
 

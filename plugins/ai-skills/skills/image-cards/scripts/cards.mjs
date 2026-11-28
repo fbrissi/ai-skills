@@ -237,12 +237,12 @@ export function buildPage(card, formatName, brand, root = process.cwd()) {
 export function layoutCheck({ maxEmptyShare = 0.35, minShotScale = 0.6 } = {}) {
   const warnings = [];
   const safe = document.querySelector(".safe").getBoundingClientRect();
-  for (const el of document.querySelectorAll(".safe h1, .safe .lead, .safe .kicker, .safe .foot, .safe .logo, .safe .shot, .safe .pic, .safe .photo-credit")) {
+  for (const el of document.querySelectorAll(".safe h1, .safe .lead, .safe .kicker, .safe .foot, .safe .logo, .safe .shot, .safe .pic, .safe .pic-credit, .safe .photo-credit")) {
     const r = el.getBoundingClientRect();
     if (r.top < safe.top - 1 || r.bottom > safe.bottom + 1 || r.left < safe.left - 1 || r.right > safe.right + 1) warnings.push(`${el.className || el.tagName} leaves the safe area`);
     if (el.scrollWidth > el.clientWidth + 1 && el.tagName !== "IMG") warnings.push(`${el.className || el.tagName} overflows horizontally`);
   }
-  const spans = [...document.querySelectorAll(".safe h1, .safe .lead, .safe .kicker, .safe .foot, .safe .logo, .safe .shot, .safe .pic, .safe .photo-credit")]
+  const spans = [...document.querySelectorAll(".safe h1, .safe .lead, .safe .kicker, .safe .foot, .safe .logo, .safe .shot, .safe .pic, .safe .pic-credit, .safe .photo-credit")]
     .map((el) => el.getBoundingClientRect())
     .filter((r) => r.height > 0)
     .map((r) => [Math.max(r.top, safe.top), Math.min(r.bottom, safe.bottom)])

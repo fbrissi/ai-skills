@@ -5,7 +5,7 @@
 // lacks it. Without it (opt-in) product screens render bare and the render warns.
 // Usage: render.mjs --spec <video.json> --out <file.mp4> [--profile <profile.md>] [--work .cache/video-shorts]
 //        [--studio <dir with node_modules>] [--no-music] [--allow-cut-edges] [--assets <campaign brief>]
-// With --assets (the profile's campaign_brief), the spec may use the brief's music, sound effects (sfx) and stock
+// With --assets, or else the profile's campaign_brief (resolved from the repository root), the spec may use the brief's music, sound effects (sfx) and stock
 // clips (footage scenes whose video is a video asset); each file must match its recorded sha256. Without it, sfx are
 // refused. Stock clips are not product screens: no screen disclaimer, and their label defaults to "Vídeo: <source>".
 // Screen focus/pan_to frames whose edges slice UI text or controls are refused (luminance scan of the screenshot);
@@ -20,7 +20,7 @@ import { fileURLToPath } from "node:url";
 import { imageSize, isMain, readProfileConfig, videoInfo } from "./social-manifest.mjs";
 import { FPS, sceneTiming, totalSeconds } from "./timing.mjs";
 import { musicEntry, specAssets } from "./credits.mjs";
-import { findAsset, loadAssets, sha256File, videoLabel } from "./social-assets.mjs";
+import { findAsset, resolveAssets, sha256File, videoLabel } from "./social-assets.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const TEMPLATE = resolve(here, "../assets/studio");
@@ -374,16 +374,20 @@ export function buildProps(spec, { config, root, jobDir, jobPublic, voice, music
   };
 }
 
-export function main(argv) {
-  const value = (name) => {
-    const index = argv.indexOf(`--${name}`);
-    return index >= 0 ? argv[index + 1] : undefined;
-  };
-  if (!value("spec") || !value("out")) throw new RenderError("usage: render.mjs --spec <video.json> --out <file.mp4> [--profile <md>] [--work <dir>] [--studio <dir>] [--no-music] [--allow-cut-edges] [--assets <brief>]");
-  const root = process.cwd();
-  const spec = JSON.parse(readFileSync(value("spec"), "utf8"));
-  const config = value("profile") ? readProfileConfig(value("profile")) : null;
-  const assets = value("assets") ? loadAssets(value("assets")) : null;
+const argValue = (argv, name) => {
+  const index = argv.indexOf(`--${name}`);
+  return index >= 0 ? argv[index + 1] : undefined;
+};
+
+/**
+ * Spec, profile, campaign assets (--assets, else the profile's campaign_brief from the repository root), and every
+ * spec error, before anything is rendered.
+ */
+export function loadInputs(argv, root = process.cwd()) {
+  const value = (name) => argValue(argv, name);
+  const spec = JSON.parse(readFileSync(resolve(root, value("spec")), "utf8"));
+  const config = value("profile") ? readProfileConfig(resolve(root, value("profile"))) : null;
+  const assets = resolveAssets({ assetsPath: value("assets") ?? null, config, root });
   const allowCuts = argv.includes("--allow-cut-edges");
   const pixels = (path) => {
     const gray = readGray(path);
@@ -397,6 +401,14 @@ export function main(argv) {
     const error = info?.width && info?.height ? footageFitError(`scene ${scene.id}`, info.width, info.height) : null;
     if (error) errors.push(error);
   }
+  return { spec, config, assets, errors };
+}
+
+export function main(argv) {
+  const value = (name) => argValue(argv, name);
+  if (!value("spec") || !value("out")) throw new RenderError("usage: render.mjs --spec <video.json> --out <file.mp4> [--profile <md>] [--work <dir>] [--studio <dir>] [--no-music] [--allow-cut-edges] [--assets <brief>]");
+  const root = process.cwd();
+  const { spec, config, assets, errors } = loadInputs(argv, root);
   if (errors.length) throw new RenderError(`invalid video spec:\n- ${errors.join("\n- ")}`);
   const work = resolve(value("work") ?? ".cache/video-shorts");
   const voiceDir = join(work, "voice", spec.id);

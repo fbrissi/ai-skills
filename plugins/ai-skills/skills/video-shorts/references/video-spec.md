@@ -39,10 +39,10 @@ A JSON file per video. Paths are relative to the repository root (the directory 
 
 ## Campaign assets
 
-With `render.mjs --assets <brief>` (the profile's `campaign_brief`, format in [campaign-assets.md](campaign-assets.md)), the spec may use the brief's stock assets, each downloaded with `drive.mjs download-assets` and checked against its `sha256` before rendering:
+With a campaign brief (the profile's `campaign_brief`, resolved from the repository root when `--profile` is given, or `render.mjs --assets <brief>`, which overrides it; format in [campaign-assets.md](campaign-assets.md)), the spec may use the brief's stock assets, each downloaded with `drive.mjs download-assets` and checked against its `sha256` before rendering:
 
 - `music`: a file whose name matches a `music` asset is accepted with that asset's license evidence, besides the profile's `video.music.tracks` (a profile track of the same name wins). The render output's `music` is the asset's entry.
-- `sfx`: optional list of sound effects, each a `sfx` asset. Without `--assets`, a spec with `sfx` is refused.
+- `sfx`: optional list of sound effects, each a `sfx` asset. Without a brief, a spec with `sfx` is refused.
 
   ```json
   "sfx": [{ "file": ".cache/social-assets/whoosh.wav", "scene": "lote", "at": 0.4, "volume": 0.6 }]
@@ -58,7 +58,7 @@ With `render.mjs --assets <brief>` (the profile's `campaign_brief`, format in [c
   Effects start at `scene start + at` (rounded to a frame), play to their end over everything, and are never ducked by the narration.
 - Stock clips: a `footage` scene whose `video` is a `video` asset. It is not a product screen: no `video.screen_disclaimer` and no footnote, `label` defaults to `Vídeo: <source>` (`Video: <source>` when the profile language is not Portuguese), and `synthetic` stays false (stock assets are not AI-generated). Crop it to 1000:720 like any footage.
 
-The render output lists the ids of the assets used in `assets`; record them in the item `notes`, and pass the same brief and spec to `credits.mjs` (`--assets <brief> --spec <spec>`) so every music, sound effect, and clip asset gets its credit line.
+The render output lists the ids of the assets used in `assets`; record them in the item `notes`, and pass the same profile (or `--assets`), spec, and `--no-music` when the render had it to `credits.mjs` (`--spec <spec>`) so every music, sound effect, and clip asset gets its credit line.
 
 ## Screen disclaimer
 

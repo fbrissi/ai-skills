@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { brandFrom, buildPage, contrast, escapeHtml, FORMATS, layoutCheck, MIN_PHOTO_CONTRAST, photoOverlay, validateCard } from "../../.rulesync/skills/image-cards/scripts/cards.mjs";
-import { jobsFor } from "../../.rulesync/skills/image-cards/scripts/render-cards.mjs";
-import { asset, png, sha, tempDir } from "./helpers.mjs";
+import { jobsFor, loadInputs } from "../../.rulesync/skills/image-cards/scripts/render-cards.mjs";
+import { asset, brief, png, sha, tempDir } from "./helpers.mjs";
 
 test("formats cover every platform size", () => {
   const sizes = Object.fromEntries(Object.entries(FORMATS).map(([name, f]) => [name, `${f.w}x${f.h}:${f.type}`]));
@@ -110,15 +110,33 @@ test("an illustration photo takes the screenshot's slot with a credit chip, neve
   assert.deepEqual(validateCard({ id: "c", headline: "h", formats: ["story"], image: "shot.png", photo: { file: "cafe.jpg", mode: "background" } }), []);
 });
 
-test("card photos are checked against the campaign brief, or need an explicit credit without one", () => {
+test("card photos must be hash-checked photo assets of a campaign brief; without one they are refused", () => {
   const root = tempDir({ "cafe.jpg": "other", "free.jpg": "x" });
   const spec = (photo) => ({ cards: [{ id: "c", headline: "h", formats: ["story"], photo: { mode: "background", ...photo } }] });
   assert.throws(() => jobsFor(spec({ file: "cafe.jpg" }), { assets: { assets: [photoAsset] }, root }), /c: photo cafe\.jpg does not match the sha256 of asset cafe/);
   assert.throws(() => jobsFor(spec({ file: "free.jpg" }), { assets: { assets: [photoAsset] }, root }), /c: photo free\.jpg is not a photo asset of the campaign brief/);
   assert.throws(() => jobsFor(spec({ file: "cafe.jpg" }), { assets: { assets: [asset({ kind: "sfx", file: "cafe.jpg" })] }, root }), /cafe\.jpg is the sfx asset easy-baby, not a photo asset/);
   assert.throws(() => jobsFor(spec({ file: "missing.jpg" }), { root }), /c: photo not found: missing\.jpg/);
-  assert.throws(() => jobsFor(spec({ file: "free.jpg" }), { root }), /c: photo needs --assets \(a photo asset of the campaign brief\) or an explicit photo\.credit/);
-  assert.equal(jobsFor(spec({ file: "free.jpg", credit: "Foto: arquivo próprio" }), { root })[0].card.photo.credit, "Foto: arquivo próprio");
+  assert.throws(() => jobsFor(spec({ file: "free.jpg" }), { root }), /c: photo needs a campaign brief \(--assets, or campaign_brief in the profile\) that lists it as a photo asset/);
+  assert.throws(() => jobsFor(spec({ file: "free.jpg", credit: "Foto: arquivo próprio" }), { root }), /c: photo needs a campaign brief/);
   const [{ card }] = jobsFor(spec({ file: "cafe.jpg", credit: "Foto: Ana" }), { assets: { assets: [{ ...photoAsset, sha256: sha("other") }] }, root });
   assert.deepEqual([card.photo.credit, card.photo.asset], ["Foto: Ana", "cafe"]);
+  const [{ card: chip }] = jobsFor(spec({ file: "cafe.jpg" }), { assets: { assets: [{ ...photoAsset, sha256: sha("other"), credit: "Imagem de Ana Lima por Pixabay, uso livre sob a Pixabay Content License" }] }, root });
+  assert.equal(chip.photo.credit, "Foto: Ana Lima / Pixabay");
+  assert.equal((layoutCheck.toString().match(/\.safe \.pic-credit/g) ?? []).length, 2);
+});
+
+test("render-cards loads the profile's campaign_brief when --assets is absent; --assets overrides it", () => {
+  const root = tempDir({
+    "a/cafe.jpg": "jpg",
+    "docs/brief.md": brief([photoAsset]),
+    "docs/other.json": JSON.stringify({ version: 1, assets: [{ ...photoAsset, sha256: sha("nope") }] }),
+    "docs/profile.md": `# P\n\n## Parameters\n\n\`\`\`json\n${JSON.stringify({ campaign_brief: "docs/brief.md" })}\n\`\`\`\n`,
+    "spec.json": JSON.stringify({ cards: [{ id: "c", headline: "h", formats: ["story"], photo: { file: "a/cafe.jpg", mode: "background" } }] }),
+  });
+  const { jobs, assets } = loadInputs(["--spec", "spec.json", "--out", "out", "--profile", "docs/profile.md", "--root", root]);
+  assert.equal(assets.assets[0].id, "cafe");
+  assert.deepEqual([jobs[0].card.photo.asset, jobs[0].card.photo.credit], ["cafe", "Foto: Ana Lima / Pixabay"]);
+  assert.throws(() => loadInputs(["--spec", "spec.json", "--out", "out", "--profile", "docs/profile.md", "--assets", "docs/other.json", "--root", root]), /does not match the sha256 of asset cafe/);
+  assert.throws(() => loadInputs(["--spec", "spec.json", "--out", "out", "--root", root]), /c: photo needs a campaign brief/);
 });

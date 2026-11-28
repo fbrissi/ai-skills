@@ -46,10 +46,10 @@ Composition: every card fills its safe area with intent. A card without an image
 From the repository root:
 
 ```bash
-bash <skill-dir>/scripts/render.sh --spec <batch-dir>/specs/<item-id>.cards.json --out <batch-dir>/media --profile docs/ai/social-content.md [--assets <campaign_brief>]
+bash <skill-dir>/scripts/render.sh --spec <batch-dir>/specs/<item-id>.cards.json --out <batch-dir>/media --profile docs/ai/social-content.md [--assets <brief>]
 ```
 
-It runs `mcr.microsoft.com/playwright:v1.65.0-noble` with `--network none` (the first run installs `playwright-core` into `.cache/image-cards/` with network; add `.cache/` to `.gitignore`). Without Docker, `CARDS_NO_DOCKER=1` runs a local Node with `playwright-core`. Output: `<out>/<card-id>-<format>.<jpg|png>` and a JSON report on stdout (with the photo's `asset` id when it has one). With `--assets`, every `photo` must be a `photo` asset of the brief matching its `sha256`; without it, a `photo` needs an explicit `credit`. A `WARN` line (text outside the safe area, overflow, image area too small, more than 35% of the safe area's height blank in one stretch, a screenshot drawn below 60% of its source width, font not loaded) makes it exit 1: shorten or enlarge the copy, crop the screenshot with `image_focus`, or change the template, then render again. Pass `--allow-warnings` only for a warning you checked and accept.
+It runs `mcr.microsoft.com/playwright:v1.65.0-noble` with `--network none` (the first run installs `playwright-core` into `.cache/image-cards/` with network; add `.cache/` to `.gitignore`). Without Docker, `CARDS_NO_DOCKER=1` runs a local Node with `playwright-core`. Output: `<out>/<card-id>-<format>.<jpg|png>` and a JSON report on stdout (with the photo's `asset` id when it has one). Every `photo` must be a `photo` asset of the campaign brief matching its `sha256`: the profile's `campaign_brief` is loaded by default and `--assets <brief>` overrides it; without a brief, photos are refused. A `WARN` line (text outside the safe area, overflow, image area too small, more than 35% of the safe area's height blank in one stretch, a screenshot drawn below 60% of its source width, font not loaded) makes it exit 1: shorten or enlarge the copy, crop the screenshot with `image_focus`, or change the template, then render again. Pass `--allow-warnings` only for a warning you checked and accept.
 
 ## 3. Check and record
 
