@@ -217,7 +217,7 @@ const SceneView = ({ scene, brand }: { scene: SceneProps; brand: Brand }) => {
 
 const loadedFonts = new Set<string>();
 
-export const Short = ({ brand, music, musicVolume, footnote, scenes }: ShortProps) => {
+export const Short = ({ brand, music, musicVolume, sfx, footnote, scenes }: ShortProps) => {
     if (brand.fontFile && !loadedFonts.has(brand.fontFile)) {
         loadedFonts.add(brand.fontFile);
         loadFont({ family: brand.fontFamily, url: staticFile(brand.fontFile), weight: "100 900" }).catch(() => undefined);
@@ -225,13 +225,18 @@ export const Short = ({ brand, music, musicVolume, footnote, scenes }: ShortProp
     return (
         <AbsoluteFill style={{ backgroundColor: brand.colors.background, fontFamily: `"${brand.fontFamily}", system-ui, sans-serif`, color: brand.colors.ink }}>
             {music && <Music src={music} scenes={scenes} volume={musicVolume} />}
+            {sfx.map((effect, index) => (
+                <Sequence key={`sfx-${index}`} from={effect.from} name={`sfx ${index + 1}`}>
+                    <Audio src={staticFile(effect.src)} volume={effect.volume} />
+                </Sequence>
+            ))}
             <Series>
                 {scenes.map((scene) => (
                     <Series.Sequence key={scene.id} name={scene.id} durationInFrames={scene.durationInFrames}>
                         <AbsoluteFill>
                             <SceneView scene={scene} brand={brand} />
                             {scene.kind !== "hook" && scene.kind !== "cta" && <Logo brand={brand} />}
-                            {footnote && (scene.kind === "screen" || scene.kind === "footage") && (
+                            {footnote && (scene.kind === "screen" || (scene.kind === "footage" && !scene.stock)) && (
                                 <div style={{ position: "absolute", top: L.footnote.y, left: 0, right: 0, textAlign: "center", fontSize: L.footnote.fontSize, color: brand.colors.muted, fontWeight: 500 }}>{footnote}</div>
                             )}
                             {scene.kind !== "hook" && scene.kind !== "cta" && scene.caption && <Captions text={scene.caption} from={scene.voiceFrom} frames={scene.voiceFrames} brand={brand} />}

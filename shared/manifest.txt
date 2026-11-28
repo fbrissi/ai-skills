@@ -15,4 +15,6 @@ references/social-manifest.md  social-content-plan copy-guard image-cards video-
 references/social-profile-template.md  social-content-plan copy-guard image-cards video-shorts social-review facebook-publish instagram-publish youtube-publish linkedin-publish
 scripts/google-auth.mjs  social-review video-shorts youtube-publish
 scripts/drive.mjs  social-review video-shorts
+scripts/social-assets.mjs  social-content-plan image-cards video-shorts social-review
+references/campaign-assets.md  social-content-plan image-cards video-shorts
 scripts/graph.mjs  facebook-publish instagram-publish

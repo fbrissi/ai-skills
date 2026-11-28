@@ -1,13 +1,16 @@
 #!/usr/bin/env node
 // Renders a cards spec to PNG/JPEG with Chromium (playwright-core). Run it through render.sh (Docker, --network none).
 // Usage: render-cards.mjs --spec <cards.json> --out <dir> [--profile <profile.md>] [--root <dir>] [--only <id>]
-//        [--type png|jpeg] [--quality 92] [--html <dir>] [--allow-warnings]
+//        [--type png|jpeg] [--quality 92] [--html <dir>] [--allow-warnings] [--assets <campaign brief>]
+// A card's photo must be a photo asset of the campaign brief (--assets, else the profile's campaign_brief) matching
+// its sha256; its credit chip defaults to "Foto: <author> / <source>". Without a brief, photos are refused.
 // Writes <out>/<card-id>-<format>.<ext> and prints a JSON report ({cards: [{id, format, path, width, height, warnings}]}).
-import { globSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, globSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { brandFrom, buildPage, FORMATS, layoutCheck, MAX_EMPTY_SHARE, MIN_SHOT_SCALE, validateCard } from "./cards.mjs";
 import { isMain, readProfileConfig } from "./social-manifest.mjs";
+import { findAsset, photoChip, resolveAssets, sha256File } from "./social-assets.mjs";
 
 async function loadChromium() {
   const base = process.env.PLAYWRIGHT_CORE_PATH;
@@ -15,21 +18,59 @@ async function loadChromium() {
   return module.chromium ?? module.default.chromium;
 }
 
-export function jobsFor(spec, { only = null } = {}) {
+/** The card with its photo's credit chip resolved from the campaign brief, and the photo's errors. */
+export function resolvePhoto(card, { assets = null, root = process.cwd() } = {}) {
+  const photo = card.photo;
+  if (!photo || typeof photo.file !== "string") return { card, errors: [] };
+  const errors = [];
+  if (!existsSync(resolve(root, photo.file))) return { card, errors: [`${card.id}: photo not found: ${photo.file} (download it with drive.mjs download-assets)`] };
+  if (!assets) return { card, errors: [`${card.id}: photo needs a campaign brief (--assets, or campaign_brief in the profile) that lists it as a photo asset`] };
+  let asset = null;
+  try {
+    asset = findAsset(assets, photo.file, "photo");
+  } catch (error) {
+    return { card, errors: [`${card.id}: ${error.message}`] };
+  }
+  if (!asset) return { card, errors: [`${card.id}: photo ${photo.file} is not a photo asset of the campaign brief`] };
+  const actual = sha256File(resolve(root, photo.file));
+  if (actual !== asset.sha256) errors.push(`${card.id}: photo ${photo.file} does not match the sha256 of asset ${asset.id} (got ${actual}); download it again with drive.mjs download-assets`);
+  return { card: { ...card, photo: { ...photo, credit: photo.credit ?? photoChip(asset, card.lang), asset: asset.id } }, errors };
+}
+
+export function jobsFor(spec, { only = null, assets = null, root = process.cwd() } = {}) {
   const errors = spec.cards.flatMap(validateCard);
+  const cards = [];
+  if (!errors.length) {
+    for (const card of spec.cards) {
+      const resolved = resolvePhoto(card, { assets, root });
+      errors.push(...resolved.errors);
+      cards.push(resolved.card);
+    }
+  }
   if (errors.length) throw new Error(`invalid cards spec:\n- ${errors.join("\n- ")}`);
-  return spec.cards.filter((card) => !only || card.id === only).flatMap((card) => card.formats.map((format) => ({ card, format })));
+  return cards.filter((card) => !only || card.id === only).flatMap((card) => card.formats.map((format) => ({ card, format })));
+}
+
+const argValue = (argv, name) => {
+  const index = argv.indexOf(`--${name}`);
+  return index >= 0 ? argv[index + 1] : undefined;
+};
+
+/** Spec, brand, and render jobs; the campaign brief is --assets, else the profile's campaign_brief (from root). */
+export function loadInputs(argv) {
+  const value = (name) => argValue(argv, name);
+  const root = resolve(value("root") ?? process.cwd());
+  const spec = JSON.parse(readFileSync(resolve(root, value("spec")), "utf8"));
+  const config = value("profile") ? readProfileConfig(resolve(root, value("profile"))) : null;
+  const brand = brandFrom(config ?? spec);
+  const assets = resolveAssets({ assetsPath: value("assets") ?? null, config, root });
+  return { root, spec, brand, assets, jobs: jobsFor(spec, { only: value("only") ?? null, assets, root }) };
 }
 
 export async function main(argv) {
-  const value = (name) => {
-    const index = argv.indexOf(`--${name}`);
-    return index >= 0 ? argv[index + 1] : undefined;
-  };
-  if (!value("spec") || !value("out")) throw new Error("usage: render-cards.mjs --spec <cards.json> --out <dir> [--profile <md>] [--root <dir>]");
-  const root = resolve(value("root") ?? process.cwd());
-  const spec = JSON.parse(readFileSync(resolve(root, value("spec")), "utf8"));
-  const brand = brandFrom(value("profile") ? readProfileConfig(resolve(root, value("profile"))) : spec);
+  const value = (name) => argValue(argv, name);
+  if (!value("spec") || !value("out")) throw new Error("usage: render-cards.mjs --spec <cards.json> --out <dir> [--profile <md>] [--root <dir>] [--assets <brief>]");
+  const { root, brand, jobs } = loadInputs(argv);
   const outDir = resolve(root, value("out"));
   const htmlDir = value("html") ? resolve(root, value("html")) : null;
   mkdirSync(outDir, { recursive: true });
@@ -39,7 +80,7 @@ export async function main(argv) {
   const browser = await chromium.launch(executablePath ? { executablePath } : {});
   const report = [];
   try {
-    for (const { card, format } of jobsFor(spec, { only: value("only") ?? null })) {
+    for (const { card, format } of jobs) {
       const size = FORMATS[format];
       const type = value("type") ?? card.type ?? size.type;
       const path = join(outDir, `${card.id}-${format}.${type === "jpeg" ? "jpg" : "png"}`);
@@ -52,7 +93,7 @@ export async function main(argv) {
       const warnings = await page.evaluate(layoutCheck, { maxEmptyShare: MAX_EMPTY_SHARE, minShotScale: MIN_SHOT_SCALE });
       await page.locator(".canvas").screenshot({ path, type, ...(type === "jpeg" ? { quality: Number(value("quality") ?? 92) } : {}) });
       await page.close();
-      report.push({ id: card.id, format, path: relative(root, path), width: size.w, height: size.h, warnings });
+      report.push({ id: card.id, format, path: relative(root, path), width: size.w, height: size.h, ...(card.photo?.asset ? { asset: card.photo.asset } : {}), warnings });
       process.stderr.write(`${warnings.length ? "WARN" : "ok  "} ${card.id}-${format}${warnings.length ? `: ${warnings.join("; ")}` : ""}\n`);
     }
   } finally {

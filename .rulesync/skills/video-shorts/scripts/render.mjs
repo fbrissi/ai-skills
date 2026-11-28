@@ -4,19 +4,23 @@
 // When the profile sets video.screen_disclaimer, every product screen gets it under it and the render stops when one
 // lacks it. Without it (opt-in) product screens render bare and the render warns.
 // Usage: render.mjs --spec <video.json> --out <file.mp4> [--profile <profile.md>] [--work .cache/video-shorts]
-//        [--studio <dir with node_modules>] [--no-music] [--allow-cut-edges]
+//        [--studio <dir with node_modules>] [--no-music] [--allow-cut-edges] [--assets <campaign brief>]
+// With --assets, or else the profile's campaign_brief (resolved from the repository root), the spec may use the brief's music, sound effects (sfx) and stock
+// clips (footage scenes whose video is a video asset); each file must match its recorded sha256. Without it, sfx are
+// refused. Stock clips are not product screens: no screen disclaimer, and their label defaults to "Vídeo: <source>".
 // Screen focus/pan_to frames whose edges slice UI text or controls are refused (luminance scan of the screenshot);
 // --allow-cut-edges skips that scan for a frame you checked by eye.
-// Prints {path, width, height, duration, synthetic_media, ai_audio, ai_audio_engine, voice, music} (music: the manifest entry with license
-// evidence, checked against its sha256). Paths in the spec are relative to the current
+// Prints {path, width, height, duration, synthetic_media, ai_audio, ai_audio_engine, voice, music, assets} (music: the manifest entry with
+// license evidence, checked against its sha256; assets: the ids of the campaign assets used). Paths in the spec are relative to the current
 // directory (the repository root).
 import { execFileSync, spawnSync } from "node:child_process";
 import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { imageSize, isMain, readProfileConfig, videoInfo } from "./social-manifest.mjs";
-import { sceneTiming, totalSeconds } from "./timing.mjs";
-import { musicEntry } from "./credits.mjs";
+import { FPS, sceneTiming, totalSeconds } from "./timing.mjs";
+import { musicEntry, specAssets } from "./credits.mjs";
+import { findAsset, resolveAssets, sha256File, videoLabel } from "./social-assets.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const TEMPLATE = resolve(here, "../assets/studio");
@@ -27,6 +31,8 @@ export class RenderError extends Error {}
 
 /** Music bed level between narration lines and under the voice (ducked), as gain in (0, 1]. */
 export const DEFAULT_MUSIC_VOLUME = { bed: 0.18, ducked: 0.07 };
+/** Sound effect gain when the spec gives none; effects play over everything and are never ducked. */
+export const DEFAULT_SFX_VOLUME = 0.6;
 
 /**
  * Music levels and their errors: the spec's music_volume {bed, ducked} over the profile's video.music.bed_volume
@@ -62,9 +68,57 @@ export function screenDisclaimer(config) {
   return typeof text === "string" && text.trim() ? text.trim() : null;
 }
 
-/** Scenes that show the product: screenshots, and recordings that are not AI-generated footage. */
+/** Scenes that show the product: screenshots, and recordings that are neither AI-generated footage nor stock clips. */
 export function showsProductScreen(scene) {
-  return scene.kind === "screen" || (scene.kind === "footage" && scene.synthetic !== true);
+  return scene.kind === "screen" || (scene.kind === "footage" && scene.synthetic !== true && scene.stock !== true);
+}
+
+/** The campaign's video asset a footage scene shows (a stock clip), or null for a recording of the product. */
+export function stockClip(scene, assets) {
+  return scene.kind === "footage" && scene.video ? findAsset(assets, scene.video, "video") : null;
+}
+
+/** Errors of the campaign assets a spec uses: sound effects (which need a brief), stock clips, and brief music, each hash-checked. */
+export function assetErrors(spec, root, assets) {
+  const errors = [];
+  const check = (asset, path) => {
+    if (!existsSync(resolve(root, path))) return;
+    const actual = sha256File(resolve(root, path));
+    if (actual !== asset.sha256) errors.push(`asset ${asset.id}: ${path} does not match the sha256 in the campaign brief (got ${actual}); download it again with drive.mjs download-assets`);
+  };
+  const guard = (fn) => {
+    try {
+      fn();
+    } catch (error) {
+      errors.push(error.message);
+    }
+  };
+  if (spec.sfx !== undefined) {
+    if (!Array.isArray(spec.sfx)) errors.push("sfx must be an array of {file, scene, at, volume}");
+    else if (spec.sfx.length && !assets) errors.push("sfx need --assets: every sound effect must be a sfx asset of the campaign brief, with its license evidence");
+    else {
+      const sceneIds = new Set((spec.scenes ?? []).map((scene) => scene.id));
+      spec.sfx.forEach((effect, index) => {
+        const where = `sfx #${index + 1}`;
+        if (!effect || typeof effect.file !== "string" || !effect.file) return errors.push(`${where}: file is required`);
+        if (!sceneIds.has(effect.scene)) errors.push(`${where}: scene ${JSON.stringify(effect.scene)} is not a scene id of the spec`);
+        if (effect.at !== undefined && (typeof effect.at !== "number" || !Number.isFinite(effect.at) || effect.at < 0)) errors.push(`${where}: at must be seconds from the scene start, 0 or more`);
+        if (effect.volume !== undefined && (typeof effect.volume !== "number" || !(effect.volume > 0) || effect.volume > 1)) errors.push(`${where}: volume must be a number greater than 0 and at most 1`);
+        if (!existsSync(resolve(root, effect.file))) return errors.push(`${where}: file not found: ${effect.file} (download it with drive.mjs download-assets)`);
+        guard(() => {
+          const asset = findAsset(assets, effect.file, "sfx");
+          if (!asset) errors.push(`${where}: ${effect.file} is not a sfx asset of the campaign brief`);
+          else check(asset, effect.file);
+        });
+      });
+    }
+  }
+  if (!assets) return errors;
+  for (const scene of spec.scenes ?? []) guard(() => {
+    const asset = stockClip(scene, assets);
+    if (asset) check(asset, scene.video);
+  });
+  return errors;
 }
 
 /** Same camera as ScreenImage in Short.tsx: the box fills the frame, never zooming out past cover nor in past 2.4x cover. */
@@ -172,7 +226,7 @@ export function footageFitError(where, width, height) {
 }
 
 /** Spec checks that keep fake product UIs, missing files, cut screens, and an oversized disclaimer out before rendering. */
-export function specErrors(spec, root = process.cwd(), config = null, { pixels = null } = {}) {
+export function specErrors(spec, root = process.cwd(), config = null, { pixels = null, assets = null } = {}) {
   const errors = [];
   const disclaimer = screenDisclaimer(config);
   if (disclaimer && disclaimer.length > DISCLAIMER_MAX) errors.push(`video.screen_disclaimer has ${disclaimer.length} characters; keep it within ${DISCLAIMER_MAX} so it fits one line under the screen`);
@@ -205,6 +259,7 @@ export function specErrors(spec, root = process.cwd(), config = null, { pixels =
   }
   if (spec.music && !existsSync(resolve(root, spec.music))) errors.push(`music not found: ${spec.music} (download it with drive.mjs download-folder)`);
   errors.push(...musicVolume(spec, config).errors);
+  errors.push(...assetErrors(spec, root, assets));
   return errors;
 }
 
@@ -261,7 +316,7 @@ export function narrationInfo(scenes, voice) {
   return { ai_audio: true, ai_audio_engine: voiced[0].engine ?? "piper", voice: voiced[0].voice ?? null };
 }
 
-export function buildProps(spec, { config, root, jobDir, jobPublic, voice, music }) {
+export function buildProps(spec, { config, root, jobDir, jobPublic, voice, music, assets = null, cut = cutClip }) {
   const brand = config?.brand ?? {};
   const disclaimer = screenDisclaimer(config);
   mkdirSync(jobDir, { recursive: true });
@@ -271,7 +326,8 @@ export function buildProps(spec, { config, root, jobDir, jobPublic, voice, music
   };
   const fontFile = brand.font?.files?.[0] ? copy(typeof brand.font.files[0] === "string" ? brand.font.files[0] : brand.font.files[0].path, `font${extname(typeof brand.font.files[0] === "string" ? brand.font.files[0] : brand.font.files[0].path)}`) : null;
   const scenes = spec.scenes.map((scene, index) => {
-    const entry = { id: scene.id, kind: scene.kind, caption: scene.voice ?? "", title: scene.title, highlight: scene.highlight, headline: scene.headline, body: scene.body, url: scene.url, label: scene.label, focus: scene.focus, panTo: scene.pan_to, synthetic: scene.synthetic === true ? true : undefined, disclaimer: disclaimer && showsProductScreen(scene) ? disclaimer : undefined };
+    const stock = stockClip(scene, assets);
+    const entry = { id: scene.id, kind: scene.kind, caption: scene.voice ?? "", title: scene.title, highlight: scene.highlight, headline: scene.headline, body: scene.body, url: scene.url, label: scene.label ?? (stock ? videoLabel(stock, config?.language) : undefined), focus: scene.focus, panTo: scene.pan_to, synthetic: scene.synthetic === true ? true : undefined, stock: stock ? true : undefined, disclaimer: disclaimer && showsProductScreen({ ...scene, stock: Boolean(stock) }) ? disclaimer : undefined };
     let clipSeconds = null;
     if (scene.image) {
       entry.image = copy(scene.image, `${index}-${basename(scene.image)}`);
@@ -280,7 +336,7 @@ export function buildProps(spec, { config, root, jobDir, jobPublic, voice, music
     }
     if (scene.video) {
       const name = `${index}-${basename(scene.video, extname(scene.video))}.mp4`;
-      clipSeconds = cutClip(scene, resolve(root, scene.video), join(jobDir, name));
+      clipSeconds = cut(scene, resolve(root, scene.video), join(jobDir, name));
       entry.video = `${jobPublic}/${name}`;
     }
     const voiced = voice[scene.id];
@@ -295,37 +351,64 @@ export function buildProps(spec, { config, root, jobDir, jobPublic, voice, music
   const logo = brand.logo ? copy(brand.logo, `logo${extname(brand.logo)}`) : null;
   const { volume, errors } = musicVolume(spec, config);
   if (errors.length) throw new RenderError(`invalid music volume:\n- ${errors.join("\n- ")}`);
+  if ((spec.sfx ?? []).length && !assets) throw new RenderError("sfx need --assets: every sound effect must be a sfx asset of the campaign brief");
+  const starts = {};
+  scenes.reduce((offset, scene) => {
+    starts[scene.id] = { from: offset, frames: scene.durationInFrames };
+    return offset + scene.durationInFrames;
+  }, 0);
+  const sfx = (spec.sfx ?? []).map((effect, index) => {
+    const scene = starts[effect.scene];
+    if (!scene) throw new RenderError(`sfx #${index + 1}: scene ${JSON.stringify(effect.scene)} is not a scene id of the spec`);
+    const at = Math.round((effect.at ?? 0) * FPS);
+    if (at >= scene.frames) throw new RenderError(`sfx #${index + 1}: at ${effect.at} s is past the end of scene ${effect.scene} (${(scene.frames / FPS).toFixed(2)} s)`);
+    return { src: copy(effect.file, `sfx-${index}-${basename(effect.file)}`), from: scene.from + at, volume: effect.volume ?? DEFAULT_SFX_VOLUME };
+  });
   return {
     brand: { colors: { ...DEFAULT_COLORS, ...(brand.colors ?? {}) }, fontFamily: brand.font?.family ?? "system-ui", fontFile, logo },
     music: music ? copy(music, `music${extname(music)}`) : null,
     musicVolume: volume,
+    sfx,
     footnote: spec.footnote ?? config?.video?.footnote ?? null,
     scenes,
   };
 }
 
-export function main(argv) {
-  const value = (name) => {
-    const index = argv.indexOf(`--${name}`);
-    return index >= 0 ? argv[index + 1] : undefined;
-  };
-  if (!value("spec") || !value("out")) throw new RenderError("usage: render.mjs --spec <video.json> --out <file.mp4> [--profile <md>] [--work <dir>] [--studio <dir>] [--no-music] [--allow-cut-edges]");
-  const root = process.cwd();
-  const spec = JSON.parse(readFileSync(value("spec"), "utf8"));
-  const config = value("profile") ? readProfileConfig(value("profile")) : null;
+const argValue = (argv, name) => {
+  const index = argv.indexOf(`--${name}`);
+  return index >= 0 ? argv[index + 1] : undefined;
+};
+
+/**
+ * Spec, profile, campaign assets (--assets, else the profile's campaign_brief from the repository root), and every
+ * spec error, before anything is rendered.
+ */
+export function loadInputs(argv, root = process.cwd()) {
+  const value = (name) => argValue(argv, name);
+  const spec = JSON.parse(readFileSync(resolve(root, value("spec")), "utf8"));
+  const config = value("profile") ? readProfileConfig(resolve(root, value("profile"))) : null;
+  const assets = resolveAssets({ assetsPath: value("assets") ?? null, config, root });
   const allowCuts = argv.includes("--allow-cut-edges");
   const pixels = (path) => {
     const gray = readGray(path);
     if (!gray) process.stderr.write(`warning: could not decode ${path} with ffmpeg; its frame edges were not scanned for cut UI text\n`);
     return gray;
   };
-  const errors = specErrors(spec, root, config, { pixels: allowCuts ? null : pixels });
+  const errors = specErrors(spec, root, config, { pixels: allowCuts ? null : pixels, assets });
   for (const scene of spec.scenes ?? []) {
     if (scene.kind !== "footage" || scene.crop || !scene.video || !existsSync(resolve(root, scene.video))) continue;
     const info = videoInfo(resolve(root, scene.video));
     const error = info?.width && info?.height ? footageFitError(`scene ${scene.id}`, info.width, info.height) : null;
     if (error) errors.push(error);
   }
+  return { spec, config, assets, errors };
+}
+
+export function main(argv) {
+  const value = (name) => argValue(argv, name);
+  if (!value("spec") || !value("out")) throw new RenderError("usage: render.mjs --spec <video.json> --out <file.mp4> [--profile <md>] [--work <dir>] [--studio <dir>] [--no-music] [--allow-cut-edges] [--assets <brief>]");
+  const root = process.cwd();
+  const { spec, config, assets, errors } = loadInputs(argv, root);
   if (errors.length) throw new RenderError(`invalid video spec:\n- ${errors.join("\n- ")}`);
   const work = resolve(value("work") ?? ".cache/video-shorts");
   const voiceDir = join(work, "voice", spec.id);
@@ -338,10 +421,10 @@ export function main(argv) {
   const jobDir = join(studio, "public", jobPublic);
   rmSync(jobDir, { recursive: true, force: true });
   const music = argv.includes("--no-music") ? null : spec.music ?? null;
-  // Music needs license evidence in the profile and must match its recorded hash before anything renders.
-  const musicInfo = music ? (config ? musicEntry(config, resolve(root, music)) : null) : null;
-  if (music && !config) throw new RenderError("music needs --profile so its license evidence can be checked");
-  const props = buildProps(spec, { config, root, jobDir, jobPublic, voice, music });
+  // Music needs license evidence (a profile track or a music asset of the brief) and must match its recorded hash before anything renders.
+  if (music && !config && !findAsset(assets, music)) throw new RenderError("music needs --profile (or --assets with it as a music asset) so its license evidence can be checked");
+  const musicInfo = music ? musicEntry(config, resolve(root, music), assets) : null;
+  const props = buildProps(spec, { config, root, jobDir, jobPublic, voice, music, assets });
   const missingDisclaimer = disclaimerErrors(props, config);
   if (missingDisclaimer.length) throw new RenderError(`invalid render props:\n- ${missingDisclaimer.join("\n- ")}`);
   const bareScreens = undisclaimedScreens(props, config);
@@ -363,6 +446,7 @@ export function main(argv) {
     synthetic_media: spec.scenes.some((scene) => scene.synthetic === true),
     ...narrationInfo(props.scenes, voice),
     music: musicInfo,
+    assets: specAssets(music ? spec : { ...spec, music: undefined }, assets, config).map((asset) => asset.id),
   };
   process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
   return 0;

@@ -67,6 +67,7 @@ Bad (never write like this):
   "language": "pt-BR",
   "timezone": "America/Sao_Paulo",
   "batches_dir": "social/batches",
+  "campaign_brief": "<optional: docs/ai/campaigns/<campaign>.md>",
   "site_domains": ["example.com"],
   "utm": { "source": "{platform}", "medium": "social", "campaign": "organic-{theme}" },
   "blackout_dates": [{ "date": "2026-12-25", "reason": "Natal" }],
@@ -119,6 +120,7 @@ Bad (never write like this):
 
 ## Field notes
 
+- `campaign_brief`: optional path (from the repository root) to the current campaign's brief: free-text requests plus an `## Assets` section listing the stock music, sound effects, photos, and video clips the project chose, with Drive ids, license evidence, and SHA-256 (format in the `campaign-assets.md` reference of `social-content-plan`, `image-cards`, and `video-shorts`). The agents read it first, follow its requests within this profile's rules (claims, blackout dates, and the copy guard always win), use its assets when they fit, and fall back to `video.music.tracks` and real screens otherwise. Omit it when there is no campaign.
 - `utm`: `{platform}` and `{theme}` are filled per item; every link to a `site_domains` host carries `utm_source`, `utm_medium`, and `utm_campaign`, with the UTM before any `#anchor`.
 - `blackout_dates` and `calendar_hooks`: list holidays and events yourself; nothing is assumed from a calendar library.
 - `platforms.<p>.days`: `mon`…`sun`; `times`: `HH:MM` in `timezone`; `per_batch`: most items per batch; `formats`: item types to rotate.

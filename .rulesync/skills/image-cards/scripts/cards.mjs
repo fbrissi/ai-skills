@@ -30,6 +30,10 @@ const MIME = { ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
 export const MAX_EMPTY_SHARE = 0.35;
 /** A screenshot drawn below this fraction of its source pixels has UI text too small to read on a phone. */
 export const MIN_SHOT_SCALE = 0.6;
+/** How a stock photo sits on a card: full-bleed under a brand overlay, or in the image slot instead of a screenshot. */
+export const PHOTO_MODES = ["background", "illustration"];
+/** WCAG AA contrast for the card text over a background photo, whatever the photo's brightness under the overlay. */
+export const MIN_PHOTO_CONTRAST = 4.5;
 
 export class CardError extends Error {}
 
@@ -43,6 +47,41 @@ export function dataUrl(path, root) {
   const mime = MIME[extname(full).toLowerCase()];
   if (!mime) throw new CardError(`unsupported file type: ${path}`);
   return `data:${mime};base64,${readFileSync(full).toString("base64")}`;
+}
+
+function rgb(hex) {
+  const value = String(hex).replace("#", "");
+  const full = value.length === 3 ? [...value].map((char) => char + char).join("") : value;
+  if (!/^[0-9a-f]{6}$/i.test(full)) throw new CardError(`not a #rrggbb color: ${hex}`);
+  return [0, 2, 4].map((at) => parseInt(full.slice(at, at + 2), 16));
+}
+
+function luminance([r, g, b]) {
+  const channel = (value) => {
+    const c = value / 255;
+    return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  };
+  return 0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b);
+}
+
+export function contrast(a, b) {
+  const [high, low] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+  return (high + 0.05) / (low + 0.05);
+}
+
+/**
+ * Opacity of the brand ink overlay over a background photo: the lowest that keeps on_primary text at
+ * MIN_PHOTO_CONTRAST over both a white and a black photo, so any photo stays legible. Throws when no opacity can.
+ */
+export function photoOverlay(colors) {
+  const ink = rgb(colors.ink);
+  const text = rgb(colors.on_primary);
+  const blend = (base, alpha) => base.map((value, index) => Math.round(ink[index] * alpha + value * (1 - alpha)));
+  for (let step = 55; step <= 95; step += 1) {
+    const alpha = step / 100;
+    if ([[255, 255, 255], [0, 0, 0]].every((base) => contrast(text, blend(base, alpha)) >= MIN_PHOTO_CONTRAST)) return alpha;
+  }
+  throw new CardError(`brand colors ink ${colors.ink} and on_primary ${colors.on_primary} cannot keep text legible over a photo (contrast below ${MIN_PHOTO_CONTRAST}:1); use mode "illustration" or darker ink`);
 }
 
 export function brandFrom(config) {
@@ -105,7 +144,15 @@ h1{font-size:${px(78)};line-height:1.06;font-weight:800;letter-spacing:-.02em;te
 .foot{display:flex;justify-content:space-between;align-items:center;gap:${px(24)};font-size:${px(28)};font-weight:700}
 .badge{background:${c.accent};color:#fff;border-radius:999px;padding:${px(10)} ${px(24)};font-size:${px(24)}}
 .counter{font-size:${px(26)};font-weight:700;color:${c.muted}}
-.on-primary .counter{color:${c.on_primary}}`;
+.on-primary .counter{color:${c.on_primary}}
+.photo-bg,.photo-overlay{position:absolute;inset:0;width:100%;height:100%}
+.photo-bg{object-fit:cover}
+.canvas.on-photo{color:${c.on_primary}}
+.on-photo .kicker,.on-photo .lead,.on-photo .counter,.on-photo .shot-label{color:${c.on_primary};opacity:1}
+.on-photo .hl{color:${c.on_primary};text-decoration:underline;text-decoration-color:${c.accent};text-decoration-thickness:.08em;text-underline-offset:.12em}
+.pic{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;border-radius:${px(18)};box-shadow:0 ${px(18)} ${px(48)} rgba(0,0,0,.16)}
+.pic-credit{position:absolute;right:${px(12)};bottom:${px(12)};background:rgba(0,0,0,.6);color:#fff;border-radius:999px;padding:${px(4)} ${px(14)};font-size:${px(18)};font-weight:600;white-space:nowrap}
+.photo-credit{align-self:flex-end;font-size:${px(18)};font-weight:600;background:rgba(0,0,0,.45);color:#fff;border-radius:999px;padding:${px(4)} ${px(14)};white-space:nowrap}`;
 }
 
 export function validateCard(card) {
@@ -119,6 +166,16 @@ export function validateCard(card) {
     const box = card.image_focus;
     if (!card.image) errors.push(`${card.id}: image_focus needs an image`);
     if (!box || !["x", "y", "w", "h"].every((key) => Number.isFinite(box[key])) || box.x < 0 || box.y < 0 || box.w <= 0 || box.h <= 0) errors.push(`${card.id}: image_focus must be {x, y, w, h} in image pixels`);
+  }
+  if (card.photo !== undefined) {
+    const photo = card.photo;
+    if (!photo || typeof photo !== "object" || Array.isArray(photo) || typeof photo.file !== "string" || !photo.file) errors.push(`${card.id}: photo must be {file, mode, position, credit}`);
+    else {
+      if (!PHOTO_MODES.includes(photo.mode)) errors.push(`${card.id}: photo.mode must be ${PHOTO_MODES.join(" or ")}`);
+      if (photo.position !== undefined && (typeof photo.position !== "string" || !/^[a-z0-9.%\s-]+$/i.test(photo.position))) errors.push(`${card.id}: photo.position must be a CSS object-position such as "center" or "50% 30%"`);
+      if (photo.credit !== undefined && (typeof photo.credit !== "string" || !photo.credit.trim())) errors.push(`${card.id}: photo.credit must be a non-empty string`);
+      if (photo.mode === "illustration" && card.image) errors.push(`${card.id}: a photo with mode "illustration" takes the screenshot's place; a card cannot have both photo and image`);
+    }
   }
   return errors;
 }
@@ -146,21 +203,30 @@ export function buildPage(card, formatName, brand, root = process.cwd()) {
   const kicker = card.kicker ? `<p class="kicker">${escapeHtml(card.kicker)}</p>` : "";
   const headline = `<h1>${highlight(card.headline, card.highlight)}</h1>`;
   const lead = card.lead ? `<p class="lead">${escapeHtml(card.lead)}</p>` : "";
+  const photo = card.photo ?? null;
+  const position = escapeHtml(photo?.position ?? "center");
+  const credit = photo?.credit ? escapeHtml(photo.credit) : "";
   const image = card.image
     ? `<div class="stage"><img class="shot" src="${shotSource(card, root)}" alt="${escapeHtml(card.alt ?? "")}">${card.image_label ? `<span class="shot-label">${escapeHtml(card.image_label)}</span>` : ""}</div>`
+    : photo?.mode === "illustration"
+      ? `<div class="stage"><img class="pic" src="${dataUrl(photo.file, root)}" alt="${escapeHtml(card.alt ?? "")}" style="object-position:${position}">${credit ? `<span class="pic-credit">${credit}</span>` : ""}</div>`
+      : "";
+  const background = photo?.mode === "background"
+    ? `<img class="photo-bg" src="${dataUrl(photo.file, root)}" alt="" style="object-position:${position}"><div class="photo-overlay" style="background:rgba(${rgb(brand.colors.ink).join(",")},${photoOverlay(brand.colors)})"></div>`
     : "";
+  const backgroundCredit = background && credit ? `<p class="photo-credit">${credit}</p>` : "";
   const footerText = card.footer ?? brand.footer;
   const counter = template === "slide" && card.index ? `<span class="counter">${escapeHtml(card.index)}${card.total ? `/${escapeHtml(card.total)}` : ""}</span>` : "";
   const foot = footerText || card.badge || counter ? `<div class="foot"><span>${escapeHtml(footerText ?? "")}</span>${card.badge ? `<span class="badge">${escapeHtml(card.badge)}</span>` : counter}</div>` : "";
   const onPrimary = template === "statement" || card.background === "primary";
   const copy = `${kicker}${headline}${lead}`;
   const body = format.row
-    ? `<div class="safe"><div class="col">${logo}${copy}<div class="grow"></div>${foot}</div>${image}</div>`
+    ? `<div class="safe"><div class="col">${logo}${copy}<div class="grow"></div>${foot}${backgroundCredit}</div>${image}</div>`
     : image
-      ? `<div class="safe">${logo}${copy}${image}${foot}</div>`
-      : `<div class="safe">${logo}<div class="grow"></div>${copy}<div class="grow"></div>${foot}</div>`;
+      ? `<div class="safe">${logo}${copy}${image}${foot}${backgroundCredit}</div>`
+      : `<div class="safe">${logo}<div class="grow"></div>${copy}<div class="grow"></div>${foot}${backgroundCredit}</div>`;
   const solo = !image && !format.row && template !== "thumbnail";
-  return `<!doctype html><html lang="${escapeHtml(card.lang ?? "pt-BR")}"><head><meta charset="utf-8"><title>${escapeHtml(card.alt ?? card.headline)}</title><style>${css(brand, format, root)}</style></head><body><main class="canvas ${template}${onPrimary ? " on-primary" : ""}${format.row ? " row" : ""}${solo ? " solo" : ""}">${body}</main></body></html>`;
+  return `<!doctype html><html lang="${escapeHtml(card.lang ?? "pt-BR")}"><head><meta charset="utf-8"><title>${escapeHtml(card.alt ?? card.headline)}</title><style>${css(brand, format, root)}</style></head><body><main class="canvas ${template}${onPrimary ? " on-primary" : ""}${background ? " on-photo" : ""}${format.row ? " row" : ""}${solo ? " solo" : ""}">${background}${body}</main></body></html>`;
 }
 
 /**
@@ -171,12 +237,12 @@ export function buildPage(card, formatName, brand, root = process.cwd()) {
 export function layoutCheck({ maxEmptyShare = 0.35, minShotScale = 0.6 } = {}) {
   const warnings = [];
   const safe = document.querySelector(".safe").getBoundingClientRect();
-  for (const el of document.querySelectorAll(".safe h1, .safe .lead, .safe .kicker, .safe .foot, .safe .logo, .safe .shot")) {
+  for (const el of document.querySelectorAll(".safe h1, .safe .lead, .safe .kicker, .safe .foot, .safe .logo, .safe .shot, .safe .pic, .safe .pic-credit, .safe .photo-credit")) {
     const r = el.getBoundingClientRect();
     if (r.top < safe.top - 1 || r.bottom > safe.bottom + 1 || r.left < safe.left - 1 || r.right > safe.right + 1) warnings.push(`${el.className || el.tagName} leaves the safe area`);
     if (el.scrollWidth > el.clientWidth + 1 && el.tagName !== "IMG") warnings.push(`${el.className || el.tagName} overflows horizontally`);
   }
-  const spans = [...document.querySelectorAll(".safe h1, .safe .lead, .safe .kicker, .safe .foot, .safe .logo, .safe .shot")]
+  const spans = [...document.querySelectorAll(".safe h1, .safe .lead, .safe .kicker, .safe .foot, .safe .logo, .safe .shot, .safe .pic, .safe .pic-credit, .safe .photo-credit")]
     .map((el) => el.getBoundingClientRect())
     .filter((r) => r.height > 0)
     .map((r) => [Math.max(r.top, safe.top), Math.min(r.bottom, safe.bottom)])

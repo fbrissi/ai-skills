@@ -18,6 +18,7 @@ export const sceneSchema = z.object({
     label: z.string().optional(),
     disclaimer: z.string().optional(),
     synthetic: z.boolean().optional(),
+    stock: z.boolean().optional(),
     image: z.string().optional(),
     imageWidth: z.number().optional(),
     imageHeight: z.number().optional(),
@@ -43,6 +44,7 @@ export const shortSchema = z.object({
     }),
     music: z.string().nullable(),
     musicVolume: z.object({ bed: z.number().gt(0).lte(1), ducked: z.number().gt(0).lte(1) }),
+    sfx: z.array(z.object({ src: z.string(), from: z.number().int().nonnegative(), volume: z.number().gt(0).lte(1) })),
     footnote: z.string().nullable(),
     scenes: z.array(sceneSchema),
 });

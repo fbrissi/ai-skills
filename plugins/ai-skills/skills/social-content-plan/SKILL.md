@@ -17,6 +17,7 @@ Turn the profile into a dated, fact-checked plan and a skeleton manifest. Never 
 - **Platform**: `facebook`, `instagram`, or `youtube`.
 - **Profile**: default `docs/ai/social-content.md`. Without it, stop: in a non-interactive run say which file is missing and that [references/social-profile-template.md](references/social-profile-template.md) is the template; interactively, offer to create it from the template with the user's answers.
 - **Window**: start date (default the Monday after today in the profile time zone) and length (default 7 days).
+- **Campaign brief**: the profile's `campaign_brief` (optional): a file with the campaign's requests and an `## Assets` section of stock music, sound effects, photos, and video clips the project chose, with license evidence ([references/campaign-assets.md](references/campaign-assets.md)).
 - **Batch directory**: default `<batches_dir>/<platform>/<publication date>-<platform>` (`batches_dir` from the profile, default `social/batches`).
 
 ## 1. Slots
@@ -29,6 +30,8 @@ It prints JSON with `slots` (date, time, `publish_at` with offset; `null` on Ins
 
 ## 2. Briefs
 
+When the profile sets `campaign_brief`, read it first and validate its assets (`node <skill-dir>/scripts/social-assets.mjs validate --assets <campaign_brief>`; an invalid brief, such as an asset with `content_id: true`, stops the plan until the project fixes it). Follow its requests within the profile's rules: Allowed and Forbidden claims, blackout dates, and the copy guard always win over the brief, and a request they forbid is reported, not followed. Never search for or choose stock assets yourself: the brief's are the only ones.
+
 Read the profile's Brand, Audience, Goal, Offer, Allowed claims, Forbidden claims, Sources, and Voice sections, and the previous four batches of the same platform when they exist (avoid repeating a theme, an opening line, or an image from them).
 
 For each slot, write a brief before any copy:
@@ -37,6 +40,7 @@ For each slot, write a brief before any copy:
 - **Claims** it will make, each with its source from the profile. A claim without a source is dropped, not softened. Read the source file or URL to confirm it says what the claim says.
 - **Hook** when the slot's date has a calendar hook; cite the hook's source.
 - **Format** from `defaults.formats` (rotate; at most one offer-led item per batch unless the profile says otherwise) and the **media** it needs: a card from `image-cards`, a short from `video-shorts`, or none.
+- **Assets** from the campaign brief that fit the item, by id (a `music` track or `sfx` for a video, a `video` clip for a non-product scene, a `photo` for a card), following each asset's `use`. Without a fitting asset, use the profile's music library and real screens. Stock photos and clips never replace a product screen. Download them with `drive.mjs download-assets --assets <campaign_brief>` (in `video-shorts` and `social-review`).
 - **Link** to a `site_domains` page with the profile UTM (`utm_source`, `utm_medium`, `utm_campaign`), the UTM before any `#anchor`.
 - **Creative brief**: who and when, the insight in the audience's words, the single-minded message, the pillar, the angle, a concrete scene, the proof (a claim above), and the call to action, following [references/creative-method.md](references/creative-method.md) (load it now). Spread angles, pillars, and offer-led closings across the batch.
 
@@ -44,7 +48,7 @@ Never use: numbers, testimonials, customers, savings, results, or "the only" unl
 
 ## 3. Hand off
 
-Record each brief in the item: `id` (`<date>-<theme>`), `type`, `sources`, `link`, and `notes` with the brief and its creative brief. The caller (an agent or the user) then writes the copy and the text of the media from the creative brief with steps 2 and 3 of [references/creative-method.md](references/creative-method.md) (the `copywriting` and `social` skills help when installed), creates the media, and runs the `copy-guard` skill. If `copy-guard` is not installed, run its rules by hand: no em dashes, no broetry, no emoji bullets, no engagement bait, no "it's not X, it's Y", no unsupported social proof, no result or savings promises.
+Record each brief in the item: `id` (`<date>-<theme>`), `type`, `sources`, `link`, and `notes` with the brief, its creative brief, and the ids of the campaign assets it uses (their credit lines go in `credits` with the media). The caller (an agent or the user) then writes the copy and the text of the media from the creative brief with steps 2 and 3 of [references/creative-method.md](references/creative-method.md) (the `copywriting` and `social` skills help when installed), creates the media, and runs the `copy-guard` skill. If `copy-guard` is not installed, run its rules by hand: no em dashes, no broetry, no emoji bullets, no engagement bait, no "it's not X, it's Y", no unsupported social proof, no result or savings promises.
 
 ## Output
 

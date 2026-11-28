@@ -17,6 +17,7 @@ const placeholder: ShortProps = {
     },
     music: null,
     musicVolume: { bed: 0.18, ducked: 0.07 },
+    sfx: [],
     footnote: null,
     scenes: [
         { id: "hook", kind: "hook", durationInFrames: 75, voiceFrom: 3, voiceFrames: 60, voiceFile: null, caption: "", title: "Render with props from render.mjs" },

@@ -3,6 +3,16 @@
 All notable changes to this project are documented here. Release versions follow
 [Semantic Versioning](https://semver.org/).
 
+## v0.18.0
+
+### Added
+
+- Campaign assets for the social skills. The profile's optional `campaign_brief` points to a Markdown brief whose `## Assets` section lists, in one JSON block, the stock music, sound effects, photos, and video clips the project chose for a campaign, each with its Drive file id, author, source, license, `license_url`, license `evidence`, `sha256`, and `content_id` (format in the new `campaign-assets.md` reference). The skills never pick a provider: they use the brief's assets when they fit and fall back to `video.music.tracks` and real screens otherwise. The shared `social-assets.mjs` loads a brief or a plain JSON file (`loadAssets`) and refuses missing fields, unknown kinds, duplicate ids, duplicate file names (case-insensitive), Drive ids with characters other than letters, digits, `_` and `-`, file names with folders, bad URLs or hashes, and any asset registered with YouTube Content ID (`content_id: true`); `social-assets.mjs validate` prints the assets.
+- `drive.mjs download-assets --assets <brief> [--out .cache/social-assets] [--kind <kind>]` downloads each asset by `drive_file_id` and checks its SHA-256, keeping matching cached files and deleting a mismatched download.
+- `video-shorts`: `render.mjs --assets <brief>` accepts a music asset as the spec's `music` (with its evidence in the render's `music` entry), mixes the spec's new `sfx` list (`{file, scene, at, volume}`, each a hash-checked `sfx` asset, at the scene start plus `at`, never ducked; refused without `--assets`), and renders `footage` scenes whose clip is a `video` asset as stock clips: no screen disclaimer or footnote, label `Vídeo: <source>` by default, never synthetic. The output lists the asset ids used in `assets`. `credits.mjs --spec <spec> [--no-music]` adds a credit line per music, sound effect, and clip asset (the asset's `credit`, or `<Kind>: "title", author (source, license).`). `render.mjs`, `credits.mjs`, and `render.sh` load the profile's `campaign_brief` (from the repository root) by default; `--assets` overrides it.
+- `image-cards`: a card's optional `photo` (`{file, mode, position, credit}`) puts a stock photo full-bleed under a brand ink overlay (`background`, the lowest opacity that keeps `on_primary` text at 4.5:1 over a white and a black photo) or in the image slot of a card without a screenshot (`illustration`), with a `Foto: <author> / <source>` credit chip. It must be a hash-checked `photo` asset of the campaign brief; without a brief, photos are refused. A card cannot combine an `illustration` photo with a screenshot.
+- `social-content-plan` and the content agents read the campaign brief first, follow its requests within the profile's claims, blackout dates, and copy guard, use its assets when they fit, and record the asset ids in the item `notes`.
+
 ## v0.17.0
 
 ### Added
