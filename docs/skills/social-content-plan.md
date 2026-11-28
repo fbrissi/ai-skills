@@ -23,9 +23,10 @@ Plans the next batch of organic posts for Facebook, Instagram, or YouTube from t
 ## What it does
 
 1. Runs `scripts/plan-slots.mjs` to turn days, times, time zone, blackout dates, and calendar hooks into dated slots (`publish_at` with offset; `null` on Instagram) and writes a skeleton `manifest.json`.
-2. Writes one brief per slot: theme, claims with their sources, hook, format, media, and a link with the profile UTM. Claims without a source are dropped.
-3. Adds a creative brief per item (insight in the audience's words, single-minded message, pillar, angle, scene, proof, call to action) from the profile's Brand section, spreading angles and closings across the batch.
-4. Hands off to the copy (written from the creative brief with `references/creative-method.md`), media, and `copy-guard` steps.
+2. Reads the profile's `campaign_brief` first when set (requests plus stock assets, validated with `scripts/social-assets.mjs`) and follows it within the profile's claims, blackout dates, and copy guard.
+3. Writes one brief per slot: theme, claims with their sources, hook, format, media, the campaign assets that fit it, and a link with the profile UTM. Claims without a source are dropped.
+4. Adds a creative brief per item (insight in the audience's words, single-minded message, pillar, angle, scene, proof, call to action) from the profile's Brand section, spreading angles and closings across the batch.
+5. Hands off to the copy (written from the creative brief with `references/creative-method.md`), media, and `copy-guard` steps.
 
 ## Side effects
 
