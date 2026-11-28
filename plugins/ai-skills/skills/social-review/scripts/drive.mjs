@@ -8,11 +8,15 @@
 //   drive.mjs list --folder <id>
 //   drive.mjs download <fileId> --out <path>
 //   drive.mjs download-folder --folder <id> --out <dir> [--match <regex>]
+//   drive.mjs download-assets --assets <brief.md|assets.json> [--out .cache/social-assets] [--kind <music|sfx|photo|video>]
+//     downloads each campaign asset by drive_file_id to <out>/<file> and checks its sha256 (a cached file that
+//     matches is kept); a mismatch deletes the download and fails.
 import { createHash } from "node:crypto";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, extname, join, resolve } from "node:path";
 import { accessToken, googleCredentials, googleJson, GoogleError } from "./google-auth.mjs";
 import { isMain } from "./social-manifest.mjs";
+import { ASSET_KINDS, ASSETS_CACHE, AssetsError, loadAssets, sha256File } from "./social-assets.mjs";
 
 export const API = "https://www.googleapis.com/drive/v3";
 export const UPLOAD = "https://www.googleapis.com/upload/drive/v3";
@@ -127,6 +131,27 @@ export class Drive {
   }
 }
 
+/** Downloads the brief's assets (optionally one kind) into outDir and checks each against its recorded sha256. */
+export async function downloadAssets(drive, assetsPath, outDir, { kind = null } = {}) {
+  if (kind && !ASSET_KINDS.includes(kind)) throw new AssetsError(`unknown kind ${kind} (${ASSET_KINDS.join(", ")})`);
+  const { assets } = loadAssets(assetsPath);
+  const files = [];
+  for (const asset of assets.filter((entry) => !kind || entry.kind === kind)) {
+    const path = join(outDir, asset.file);
+    const cached = existsSync(path) && sha256File(path) === asset.sha256;
+    if (!cached) {
+      await drive.download(asset.drive_file_id, path);
+      const actual = sha256File(path);
+      if (actual !== asset.sha256) {
+        rmSync(path, { force: true });
+        throw new AssetsError(`asset ${asset.id}: downloaded ${asset.file} has sha256 ${actual}, the brief records ${asset.sha256}; the Drive file is not the licensed one (deleted the download)`);
+      }
+    }
+    files.push({ id: asset.id, kind: asset.kind, path, sha256: asset.sha256, cached });
+  }
+  return files;
+}
+
 export const folderUrl = (id) => `https://drive.google.com/drive/folders/${id}`;
 export const fileUrl = (id) => `https://drive.google.com/file/d/${id}/view`;
 
@@ -171,7 +196,11 @@ export async function main(argv, { env = process.env, fetchImpl = fetch, out = p
     }
     return print({ files: saved });
   }
-  throw new GoogleError("usage: drive.mjs <ensure-folder|upload|list|download|download-folder> ...");
+  if (command === "download-assets") {
+    if (!flags.assets || flags.assets === true) throw new AssetsError("usage: drive.mjs download-assets --assets <brief> [--out <dir>] [--kind <kind>]");
+    return print({ files: await downloadAssets(drive, resolve(flags.assets), resolve(flags.out ?? ASSETS_CACHE), { kind: flags.kind ?? null }) });
+  }
+  throw new GoogleError("usage: drive.mjs <ensure-folder|upload|list|download|download-folder|download-assets> ...");
 }
 
 if (isMain(import.meta.url)) {

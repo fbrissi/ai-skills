@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -98,3 +99,29 @@ export function sink() {
   const lines = [];
   return { write: (text) => lines.push(text), text: () => lines.join("") };
 }
+
+export const sha = (text) => createHash("sha256").update(text).digest("hex");
+
+/** A valid campaign asset (music by default). */
+export function asset(overrides = {}) {
+  return {
+    id: "easy-baby",
+    kind: "music",
+    file: "easy-baby.mp3",
+    drive_file_id: "DRV1",
+    title: "Easy Baby",
+    author: "GreenRocketAudio",
+    source: "Pixabay",
+    source_url: "https://pixabay.com/music/easy-baby/",
+    license: "Pixabay Content License",
+    license_url: "https://pixabay.com/service/license-summary/",
+    evidence: "EVID1",
+    sha256: sha("music"),
+    content_id: false,
+    use: "bed under the whole video",
+    ...overrides,
+  };
+}
+
+/** A campaign brief whose Assets section lists the assets; a later json block must be ignored. */
+export const brief = (assets) => `# Campanha\n\nTexto livre.\n\n## Assets\n\n\`\`\`json\n${JSON.stringify({ version: 1, drive_folder_id: "FOLDER", assets }, null, 2)}\n\`\`\`\n\n## Notes\n\n\`\`\`json\n{"not": "this"}\n\`\`\`\n`;
