@@ -31,9 +31,12 @@ test("assets validation lists every error, content_id true included", () => {
     [{ content_id: "no" }, "asset easy-baby: content_id must be true or false"],
     [{ content_id: true }, "asset easy-baby: content_id is true (registered with YouTube Content ID); it would claim the video, so it cannot be used"],
     [{ content_id: undefined }, "asset easy-baby: missing content_id"],
+    [{ drive_file_id: "../x?y" }, "asset easy-baby: drive_file_id must be a Drive file id (letters, digits, _ and -)"],
+    [{ evidence: "https://drive/x" }, "asset easy-baby: evidence must be a Drive file id (letters, digits, _ and -)"],
   ];
   for (const [overrides, message] of cases) assert.deepEqual(assetsErrors({ version: 1, assets: [asset(overrides)] }), [message], message);
   assert.deepEqual(assetsErrors({ version: 1, assets: [asset(), asset({ file: "b.mp3" })] }), ["asset easy-baby: duplicate id"]);
+  assert.deepEqual(assetsErrors({ version: 1, assets: [asset(), asset({ id: "loud", kind: "sfx", file: "Easy-Baby.MP3" })] }), ["asset loud: duplicate file Easy-Baby.MP3 (also asset easy-baby)"]);
   const dir = tempDir({ "brief.md": brief([asset({ content_id: true })]) });
   assert.throws(() => loadAssets(join(dir, "brief.md")), /invalid assets in .*brief\.md:\n- asset easy-baby: content_id is true/);
 });
@@ -75,6 +78,15 @@ test("download-assets saves each asset by drive_file_id and checks its sha256", 
   const again = await downloadAssets(drive, join(dir, "brief.md"), join(dir, "cache"), { kind: "music" });
   assert.deepEqual(again.map((file) => [file.id, file.cached]), [["easy-baby", true]]);
   assert.equal(fetchImpl.calls.length, 2);
+});
+
+test("Drive ids are URL-encoded in download, share, and update paths", async () => {
+  const dir = tempDir({});
+  const fetchImpl = fakeFetch([[(url) => url.includes("/files/a%2F..%3Fb?alt=media"), () => new Response("x")], [(url) => url.includes("/files/a%2Fb/permissions"), () => ({ id: "p" })]]);
+  const drive = new Drive({ apiKey: "k", fetchImpl });
+  await drive.download("a/..?b", join(dir, "out.bin"));
+  await drive.share("a/b");
+  assert.equal(readFileSync(join(dir, "out.bin"), "utf8"), "x");
 });
 
 test("download-assets deletes a download whose sha256 differs and fails", async () => {

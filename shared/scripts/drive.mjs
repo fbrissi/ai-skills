@@ -97,7 +97,7 @@ export class Drive {
   }
 
   async share(fileId) {
-    await this.json(this.url(`${API}/files/${fileId}/permissions`, { fields: "id" }), { method: "POST", body: { role: "reader", type: "anyone" } });
+    await this.json(this.url(`${API}/files/${encodeURIComponent(fileId)}/permissions`, { fields: "id" }), { method: "POST", body: { role: "reader", type: "anyone" } });
   }
 
   /** Uploads or replaces (same id, same link) a file by name in a folder; skips unchanged content. */
@@ -106,7 +106,7 @@ export class Drive {
     const checksum = md5(localPath);
     if (existing && existing.md5Checksum === checksum) return { ...existing, unchanged: true };
     const metadata = existing ? { name } : { name, parents: [folderId] };
-    const target = existing ? `${UPLOAD}/files/${existing.id}` : `${UPLOAD}/files`;
+    const target = existing ? `${UPLOAD}/files/${encodeURIComponent(existing.id)}` : `${UPLOAD}/files`;
     const start = await this.fetch(this.url(target, { uploadType: "resumable", fields: "id,name,md5Checksum,webViewLink" }), {
       method: existing ? "PATCH" : "POST",
       headers: { authorization: `Bearer ${this.token}`, "content-type": "application/json; charset=UTF-8", "x-upload-content-type": mimeFor(localPath) },
@@ -123,7 +123,7 @@ export class Drive {
 
   async download(fileId, outPath) {
     const headers = this.token ? { authorization: `Bearer ${this.token}` } : {};
-    const response = await this.fetch(this.url(`${API}/files/${fileId}`, { alt: "media" }), { headers });
+    const response = await this.fetch(this.url(`${API}/files/${encodeURIComponent(fileId)}`, { alt: "media" }), { headers });
     if (!response.ok) throw new GoogleError(`Drive download ${response.status} for ${fileId}`, response.status);
     mkdirSync(dirname(outPath), { recursive: true });
     writeFileSync(outPath, Buffer.from(await response.arrayBuffer()));

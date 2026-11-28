@@ -7,7 +7,7 @@
 // Prints {path, drive_folder_id, assets: [{id, kind, file, title, use}]} or the list of errors.
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
-import { basename, extname } from "node:path";
+import { basename, extname, resolve } from "node:path";
 import { isMain } from "./social-manifest.mjs";
 
 export const ASSET_KINDS = ["music", "sfx", "photo", "video"];
@@ -50,6 +50,7 @@ export function assetsErrors(data) {
   if (data.drive_folder_id !== undefined && typeof data.drive_folder_id !== "string") errors.push("drive_folder_id must be a string");
   if (!Array.isArray(data.assets)) return [...errors, "assets must be an array"];
   const seen = new Set();
+  const files = new Map();
   data.assets.forEach((asset, index) => {
     const where = `asset ${asset?.id ?? `#${index + 1}`}`;
     if (!asset || typeof asset !== "object" || Array.isArray(asset)) return errors.push(`${where}: must be an object`);
@@ -62,6 +63,12 @@ export function assetsErrors(data) {
     }
     if (present(asset.kind) && !ASSET_KINDS.includes(asset.kind)) errors.push(`${where}: unknown kind ${JSON.stringify(asset.kind)} (${ASSET_KINDS.join(", ")})`);
     if (present(asset.file) && (typeof asset.file !== "string" || basename(asset.file.replaceAll("\\", "/")) !== asset.file || asset.file === "." || asset.file === "..")) errors.push(`${where}: file must be a plain file name, without folders`);
+    else if (present(asset.file)) {
+      const key = asset.file.toLowerCase();
+      if (files.has(key)) errors.push(`${where}: duplicate file ${asset.file} (also asset ${files.get(key)})`);
+      else files.set(key, asset.id ?? `#${index + 1}`);
+    }
+    for (const key of ["drive_file_id", "evidence"]) if (typeof asset[key] === "string" && asset[key] && !/^[A-Za-z0-9_-]+$/.test(asset[key])) errors.push(`${where}: ${key} must be a Drive file id (letters, digits, _ and -)`);
     for (const key of ["drive_file_id", "title", "author", "source", "license", "evidence"]) if (present(asset[key]) && typeof asset[key] !== "string") errors.push(`${where}: ${key} must be a string`);
     for (const key of ["license_url", "source_url"]) if (present(asset[key]) && !/^https?:\/\/\S+$/.test(String(asset[key]))) errors.push(`${where}: ${key} must be an http(s) URL`);
     if (present(asset.sha256) && !/^[0-9a-f]{64}$/.test(String(asset.sha256))) errors.push(`${where}: sha256 must be 64 lowercase hex characters`);
@@ -70,6 +77,18 @@ export function assetsErrors(data) {
     for (const key of ["use", "credit"]) if (present(asset[key]) && typeof asset[key] !== "string") errors.push(`${where}: ${key} must be a string`);
   });
   return errors;
+}
+
+/** The brief path of the profile's campaign_brief, resolved from root (the repository root), or null. */
+export function profileBrief(config, root = process.cwd()) {
+  const path = config?.campaign_brief;
+  return typeof path === "string" && path.trim() ? resolve(root, path.trim()) : null;
+}
+
+/** The campaign assets to use: --assets when given, else the profile's campaign_brief, else null. */
+export function resolveAssets({ assetsPath = null, config = null, root = process.cwd() } = {}) {
+  const path = assetsPath ? resolve(root, assetsPath) : profileBrief(config, root);
+  return path ? loadAssets(path) : null;
 }
 
 /** Loads and validates a brief (.md with an Assets section) or a .json assets file; throws listing every error. */

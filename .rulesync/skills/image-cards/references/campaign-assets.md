@@ -51,7 +51,7 @@ The `## Assets` section holds one ```json block (any other block in the file is 
 | `use` | no | what the campaign wants it for |
 | `credit` | no | credit line used as is instead of the generated one |
 
-Validation lists every error and stops: a missing field, an unknown `kind`, a duplicate `id`, a `file` with folders, a non-URL `license_url`, a `sha256` that is not 64 lowercase hex characters, and any `content_id: true`.
+Validation lists every error and stops: a missing field, an unknown `kind`, a duplicate `id`, a `file` with folders, two assets with the same `file` (case-insensitive), a `drive_file_id` or `evidence` that is not a Drive id (letters, digits, `_`, `-`), a non-URL `license_url`, a `sha256` that is not 64 lowercase hex characters, and any `content_id: true`.
 
 ```bash
 node <skill-dir>/scripts/social-assets.mjs validate --assets <brief> [--kind music|sfx|photo|video]
@@ -67,9 +67,11 @@ node <skill-dir>/scripts/drive.mjs download-assets --assets <brief> [--out .cach
 
 ## Use
 
-- **Music** (`video-shorts`): a spec `music` whose file name matches a `music` asset is accepted with that asset's license evidence (`render.mjs --assets <brief>`), besides the profile's `video.music.tracks`.
+`render.mjs`, `credits.mjs`, and `render.sh` load the profile's `campaign_brief` (resolved from the repository root) when given `--profile`; `--assets <brief>` overrides it. Without a brief, sound effects and card photos are refused.
+
+- **Music** (`video-shorts`): a spec `music` whose file name matches a `music` asset is accepted with that asset's license evidence besides the profile's `video.music.tracks`.
 - **Sound effects** (`video-shorts`): the spec's `sfx` list; every file must be a `sfx` asset, so sound effects need `--assets`.
 - **Stock clips** (`video-shorts`): a `footage` scene whose `video` is a `video` asset. It is not a product screen: no screen disclaimer, and its label defaults to `Vídeo: <source>` (`Video: <source>` in English).
-- **Photos** (`image-cards`): a card's `photo`, as a full-bleed background under a brand overlay or as the illustration where a screenshot would go (`render.sh --assets <brief>`).
+- **Photos** (`image-cards`): a card's `photo`, as a full-bleed background under a brand overlay or as the illustration where a screenshot would go .
 
-Every local file is checked against its `sha256` before rendering. Stock assets are not AI-generated: they never set `synthetic_media` or `ai_audio`. `credits.mjs --assets <brief> --spec <video.json>` adds a line for each asset a video uses (`credit`, or `<Kind>: "title", author (source, license).`); cards carry a small `Foto: <author> / <source>` chip.
+Every local file is checked against its `sha256` before rendering. Stock assets are not AI-generated: they never set `synthetic_media` or `ai_audio`. `credits.mjs --spec <video.json>` (with `--no-music` when the render had it) adds a line for each asset a video uses (`credit`, or `<Kind>: "title", author (source, license).`); cards carry a small `Foto: <author> / <source>` chip.
