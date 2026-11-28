@@ -22,7 +22,7 @@ Stop with `Unable to refine: missing milestone or issue` if neither is given.
 ## 1. Load
 
 1. Load the target with comments and attachments following [references/tickets.md](references/tickets.md): for a milestone, every issue in it (`gh issue list --milestone "<title>" --state all --json number,title,labels,body,state`), so plans already written count in the conflict pass. Download and read the tracker attachments an issue lists under `## Attachments`, and open every image of the issue and its source yourself, as [Images in every stage](references/tickets.md#images-in-every-stage) says: the plan's UI and rules come from the images, not their descriptions.
-2. In scope: issues in `needs-technical-refinement`, and issues in `technical-blocked` whose questions were answered since. Leave the others as they are.
+2. In scope: issues in `needs-technical-refinement`, and issues in `technical-blocked` whose questions were answered since, on the issue or on its parent (the parent issue, or the source ticket of a milestone refined from one; an answer there binds every issue its question lists, [references/tickets.md](references/tickets.md)). A resume may name the sub-issues it resumes in its instructions. Leave the others as they are, and never plan a parent issue (one with sub-issues): its sub-issues are the tasks.
 3. Read the repository's guidance (`AGENTS.md`, `CLAUDE.md`, project docs, the profile's Code map and Context) once for the whole run.
 
 ## 2. Plan each issue
@@ -52,7 +52,7 @@ Issues in a milestone are implemented in parallel, each on its own branch from t
 2. For every pair that touches the same file, migration sequence, shared contract, or generated artifact:
    - Make them disjoint by moving the shared change into the issue that owns it, or
    - Add `Depends on #<n>` to the later one so it starts only after the other is done, or
-   - Split an issue whose parts have different dependencies, or merge two issues that cannot be separated. Splits and merges keep the business sections and acceptance criteria intact across the result, keep every resulting issue in the milestone, link the originals (on GitHub, add each new issue as a sub-issue of the issue it was split from, as `business-refinement` does), and close a merged-away issue with a comment pointing to the survivor.
+   - Split an issue whose parts have different dependencies, or merge two issues that cannot be separated. Splits and merges keep the business sections and acceptance criteria intact across the result, keep every resulting issue in the milestone, link the originals, and close a merged-away issue with a comment pointing to the survivor. On GitHub, keep one level of parents: when the split issue has no parent, it becomes the parent as `business-refinement` does (it keeps its body as context, loses its status label, and every part, the first included, is a new sub-issue); when it is already a sub-issue, keep the first part on it and add the other parts as sub-issues of the same parent.
    - Business refinement already shaped the issues by deliverable. Split or merge here only for code reasons (areas, dependencies, size), say the code reason in the linking comment, and never undo a business split or merge for a reason that is not technical.
 3. Reject dependency cycles: reorder or merge until the graph is acyclic.
 4. Never edit an issue that is already `in-progress` or later. If it conflicts, add the dependency to the other issue instead.
@@ -73,7 +73,7 @@ Values a person set change only when this refinement changed the scope, with a c
 Write the plan into the issue body as the `## Technical plan` section, after the business sections, replacing that section on a re-run (body through a temp file). Then, with [references/work-status.md](references/work-status.md):
 
 - Planned without open questions: `needs-review`.
-- Blocked: comment the questions on the issue (what is missing, why it blocks, options when known) in the stop-point format of `references/delivery-profile.md` with stage `technical-refinement`, and set `technical-blocked`.
+- Blocked: ask each question once (what is missing, why it blocks, options when known) as Questions on the parent in `references/delivery-profile.md` says, with stage `technical-refinement`: numbered on the issue's parent when it has one, listing every issue of the milestone the question blocks (a question several issues share is one question); for an issue without a GitHub parent in a milestone refined from a source ticket (for example Jira, linked in the milestone description), on that ticket through the access in [references/tickets.md](references/tickets.md), written for its readers in the language it is written in; else on the issue. Set `technical-blocked` only on the issues a question lists, each with a short blocker comment that links the question. The other issues go on to `needs-review`; an issue that depends on a blocked one keeps its `Depends on` line and goes on too.
 - The business content is wrong or contradicts the code in a way only the requester can settle: comment why and set `needs-business-refinement`.
 
 ## Output

@@ -5,9 +5,9 @@ Four skills and five agents (Claude Code and OpenCode) take a request from a sou
 ```mermaid
 flowchart TD
   SRC["Source: Jira ticket, GitHub issue,<br/>or GitHub milestone with its issues"] --> BR["business-refinement<br/>agent: business-analyst"]
-  BR -->|unclear| BB(["business-blocked<br/>questions on the source + handoff"])
+  BR -->|unclear| BB(["business-blocked, only the issues a question lists<br/>questions once on the parent + handoff"])
   BR -->|clear| TR["technical-refinement<br/>agent: tech-lead (ticket-plan per issue)"]
-  TR -->|questions| TB(["technical-blocked<br/>handoff"])
+  TR -->|questions| TB(["technical-blocked, only the issues a question lists<br/>questions once on the parent + handoff"])
   TR -->|business gap| BR
   TR -->|planned| RR["readiness-review<br/>agent: readiness-reviewer"]
   RR -->|not ready| BR
@@ -89,13 +89,14 @@ Start with one dispatch of the business refinement workflow (`source`, or `jira_
 
 | After | Labels found | Next |
 | --- | --- | --- |
-| business refinement | any `business-blocked` | handoff to a person |
-| | else any `needs-technical-refinement` | technical refinement |
-| technical refinement | any `technical-blocked` | handoff |
-| | else any `needs-business-refinement` | business refinement |
+| business refinement | each `business-blocked` | handoff to a person, for that issue only |
+| | any `needs-technical-refinement` | technical refinement |
+| | else any `needs-review` | readiness review |
+| technical refinement | each `technical-blocked` | handoff, for that issue only |
+| | any `needs-business-refinement` | business refinement |
 | | else any `needs-review` | readiness review |
 | readiness review | any `needs-business-refinement` / `needs-technical-refinement` | that refinement |
-| | else issues `ready` | orchestrate |
+| | else issues `ready` that do not depend on a blocked issue | orchestrate |
 | orchestrate | | dispatches implement per startable issue |
 | implement | escalated or failed | handoff (resume implement, or pr-fix when a PR exists) |
 
@@ -124,6 +125,8 @@ sequenceDiagram
 
 In CI no step asks or waits: every question point either uses its non-interactive default (for example `pr-fix` in `auto` mode) or ends in a blocker comment and a handoff.
 
+A blocked issue only stops itself: the other issues of the milestone keep moving through the stages, and orchestration never starts a blocked issue or one that depends on it (`Depends on #<n>`, directly or through other issues). Questions several issues share are asked once, numbered, on their parent: the original issue they were split from, which refinement keeps as the parent of its sub-issues, or the source ticket (for example Jira). Each question lists the issues that depend on it; only those become blocked, each with a short blocker comment that links the question, and an answer on the parent applies to all of them.
+
 A loop guard limits automatic dispatches per milestone and step (default 3); above it, the workflow hands off instead. A second guard limits send-backs, dispatches back to an earlier refinement step (readiness review back to technical refinement, for example), to 3 per milestone; past it the workflow hands off to the requester to investigate why refinement did not fix the issue. A resume resets both. A failed or timed-out run hands off with the run URL and moves an issue stuck in `in-progress` back to `ready`.
 
 This works because every step leaves a state a workflow can read: one status label per issue in scope, and for each blocked item one comment that starts with `<!-- ai-delivery blocker stage=<stage> -->` and `Blocked: <one line>`, followed by the questions. Each step's output ends with a `Blocked:` list (`- #<issue> <state>: <summary> | questions: <comment URL>`), which the handoff quotes.
@@ -132,7 +135,7 @@ A Jira source with open questions and no GitHub issue yet gets a tracking issue 
 
 ## Resume
 
-A handoff is one bot comment per blocked issue (or PR) that mentions `requested-by`, names the step, quotes the blocker, links the questions, and says how to continue:
+A handoff is one bot comment per blocked issue (or PR), or one on the parent for its blocked sub-issues (its marker lists them as `issues=12,14`), that mentions `requested-by`, names the step, quotes the blocker, links the questions, and says how to continue:
 
 ```md
 Reply `/ai-resume` (optionally with instructions on the next lines) to continue: technical-refinement -> readiness-review.
@@ -141,7 +144,7 @@ Reply `/ai-resume` (optionally with instructions on the next lines) to continue:
 
 Answer the questions where they were asked (the Jira comment or the issue), then post a new comment whose first line starts with `/ai-resume`:
 
-- `/ai-resume` resumes the newest open handoff on that issue or PR.
+- `/ai-resume` resumes the newest open handoff on that issue or PR. On a parent, it resumes every sub-issue the handoff lists, in one run of the stage for the milestone; on a sub-issue without a handoff of its own, it resumes only that sub-issue, and the parent's handoff stays open for the others. Only the resumed issues re-enter the chain, and the issues that depend on them start once they are done.
 - `/ai-resume <stage>` resumes that stage (for example `/ai-resume pr-fix`), with or without an open handoff.
 - Anything after the stage on the first line, and every following line, is passed to the resumed run as its `instructions`.
 
@@ -159,7 +162,7 @@ Every entry point takes an optional `instructions` input (stage workflows, `pr-f
 
 ## GitHub milestone as the source
 
-A GitHub milestone source needs no description: its existing issues are the request. Business refinement reads all of them with comments and attachments and reorganizes them in place: rewrites each body into the business format (the original text kept in a collapsed `Original request` section), rewords titles, splits an issue holding several deliverables, and merges duplicates into the oldest one (the merged-away issue is closed with a link to the survivor). It never creates a parallel set of issues, never touches issues already `in-progress` or later, and keeps the triage values people set. Technical refinement may later split or merge again, but only for code reasons (areas, dependencies, size), and both keep every issue in the milestone.
+A GitHub milestone source needs no description: its existing issues are the request. Business refinement reads all of them with comments and attachments and reorganizes them in place: rewrites each body into the business format (the original text kept in a collapsed `Original request` section), rewords titles, splits an issue holding several deliverables (the original stays as their parent, with no status of its own, and every deliverable becomes a sub-issue), and merges duplicates into the oldest one (the merged-away issue is closed with a link to the survivor). It never creates a parallel set of issues, never touches issues already `in-progress` or later, and keeps the triage values people set. Technical refinement may later split or merge again, but only for code reasons (areas, dependencies, size), and both keep every issue in the milestone.
 
 ## Branches and PRs
 

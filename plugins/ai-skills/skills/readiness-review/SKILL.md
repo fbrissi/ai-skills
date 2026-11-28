@@ -19,14 +19,14 @@ Stop with `Unable to review: missing milestone or issue` if neither is given.
 
 ## 1. Load
 
-Load the target with comments and attachments following [references/tickets.md](references/tickets.md), and open every image of the issue and its source yourself, as [Images in every stage](references/tickets.md#images-in-every-stage) says, to check that the stories, criteria, and plan match them. In scope: issues in `needs-review`. For a milestone, also load the other issues to check dependencies and overlaps.
+Load the target with comments and attachments following [references/tickets.md](references/tickets.md), with its parent's decisions (Parent and sub-issues), and open every image of the issue and its source yourself, as [Images in every stage](references/tickets.md#images-in-every-stage) says, to check that the stories, criteria, and plan match them. In scope: issues in `needs-review`. For a milestone, also load the other issues to check dependencies and overlaps. A parent issue (one with sub-issues) is never in scope.
 
 ## 2. Check each issue
 
 | Check | Fails to |
 | --- | --- |
 | User story, acceptance criteria, and out of scope are present, specific, and testable | `needs-business-refinement` |
-| No open business question in the body or comments | `needs-business-refinement` |
+| No open business question in the body, the comments, or a parent question that lists it | `needs-business-refinement` |
 | `## Technical plan` covers approach, areas, tests, and validation, and matches the code (spot-check the areas it names) | `needs-technical-refinement` |
 | Every acceptance criterion is covered by the plan and its validation | `needs-technical-refinement` |
 | Dependencies point to issues that exist in the milestone, with no cycle | `needs-technical-refinement` |
@@ -34,7 +34,7 @@ Load the target with comments and attachments following [references/tickets.md](
 | The size fits one PR; otherwise it should be split | `needs-technical-refinement` |
 | Every triage field the profile's `## Triage` section defines is set (category label, Priority, Size, Estimate, Effort, Start and Target date, as configured; see [references/triage.md](references/triage.md)), the Estimate matches the Size scale, and the Target date is not before the Start date or a dependency's Target date | `needs-technical-refinement` |
 
-When a business and a technical check both fail, send it to business refinement first. Do not fail an issue for style or wording that does not change what gets built.
+When a business and a technical check both fail, send it to business refinement first. Do not fail an issue for style or wording that does not change what gets built, nor because a dependency is blocked or not done yet: it can be `ready` and waits in orchestration.
 
 ## 3. Record
 
