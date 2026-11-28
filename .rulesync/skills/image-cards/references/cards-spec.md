@@ -39,10 +39,28 @@ A JSON file with a `cards` array. Paths are relative to the repository root (the
 | `background` | no | `primary` puts any template on the primary color |
 | `type` | no | `png` or `jpeg`, overriding the format's default |
 | `logo` | no | `false` hides the brand logo |
-| `lang` | no | page language (default `pt-BR`) |
+| `lang` | no | page language (default `pt-BR`); also the credit chip language |
+| `photo` | no | a stock photo of the campaign brief: `{file, mode, position, credit}` (see below) |
 
 Without `--profile`, a `brand` object in the spec itself sets colors, font, logo, and footer (same shape as the profile's `brand`).
 
 Without `image`, a card's copy is centered vertically between the logo and the footer, with a larger headline and lead (except row formats and `thumbnail`). The render warns when one blank stretch takes more than 35% of the safe area's height, and when a screenshot is drawn below 60% of its source width (crop it with `image_focus`).
+
+## Photos
+
+`photo` puts a stock photo (never a product screen) on the card:
+
+```json
+"photo": { "file": ".cache/social-assets/escritorio.jpg", "mode": "background", "position": "50% 30%", "credit": "Foto: Ana Lima / Pixabay" }
+```
+
+| Field | Required | Meaning |
+|---|---|---|
+| `file` | yes | the photo, downloaded with `drive.mjs download-assets` |
+| `mode` | yes | `background`: full-bleed under a brand ink overlay, text in `on_primary`; `illustration`: in the image slot where a screenshot would go |
+| `position` | no | CSS `object-position` of the crop (default `center`) |
+| `credit` | no | credit chip text; default the asset's `credit`, else `Foto: <author> / <source>` (`Photo:` when `lang` is not Portuguese) |
+
+With `render.sh --assets <brief>` (the profile's `campaign_brief`, format in [campaign-assets.md](campaign-assets.md)), the photo must be a `photo` asset of the brief whose file matches its `sha256`. Without `--assets`, `credit` is required. A card cannot have both `image` and a photo in `illustration` mode; `background` may sit under a screenshot. The overlay opacity is the lowest that keeps `on_primary` text at 4.5:1 contrast over both a white and a black photo; the render stops when the brand's `ink` and `on_primary` cannot reach it. The credit chip sits at the end of the safe area (`background`) or on the photo's corner (`illustration`). Product UI still comes only from real screenshots in `image`.
 
 A carousel is one card per slide (`template: "slide"`, same `formats`, `index` 1..n). Instagram carousels keep every slide at the same aspect ratio.

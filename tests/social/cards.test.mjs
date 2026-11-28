@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { brandFrom, buildPage, escapeHtml, FORMATS, layoutCheck, validateCard } from "../../.rulesync/skills/image-cards/scripts/cards.mjs";
+import { brandFrom, buildPage, contrast, escapeHtml, FORMATS, layoutCheck, MIN_PHOTO_CONTRAST, photoOverlay, validateCard } from "../../.rulesync/skills/image-cards/scripts/cards.mjs";
 import { jobsFor } from "../../.rulesync/skills/image-cards/scripts/render-cards.mjs";
-import { png, tempDir } from "./helpers.mjs";
+import { asset, png, sha, tempDir } from "./helpers.mjs";
 
 test("formats cover every platform size", () => {
   const sizes = Object.fromEntries(Object.entries(FORMATS).map(([name, f]) => [name, `${f.w}x${f.h}:${f.type}`]));
@@ -77,4 +77,48 @@ test("layout check warns on a mostly blank safe area and on screenshots too smal
     delete globalThis.document;
     delete globalThis.getComputedStyle;
   }
+});
+
+const photoAsset = asset({ id: "cafe", kind: "photo", file: "cafe.jpg", title: "Café", author: "Ana Lima", sha256: sha("jpg") });
+
+test("a background photo fills the card under a brand overlay that keeps the text legible", () => {
+  const root = tempDir({ "cafe.jpg": "jpg" });
+  const brand = brandFrom({});
+  const [{ card }] = jobsFor({ cards: [{ id: "c", headline: "Fechou o mês", formats: ["ig-portrait"], photo: { file: "cafe.jpg", mode: "background", position: "50% 30%" } }] }, { assets: { assets: [photoAsset] }, root });
+  assert.equal(card.photo.credit, "Foto: Ana Lima / Pixabay");
+  const html = buildPage(card, "ig-portrait", brand, root);
+  const alpha = photoOverlay(brand.colors);
+  assert.match(html, /class="canvas headline on-photo solo"><img class="photo-bg" src="data:image\/jpeg;base64,[^"]+" alt="" style="object-position:50% 30%"><div class="photo-overlay" style="background:rgba\(20,33,61,0\.\d+\)">/);
+  assert.match(html, new RegExp(`rgba\\(20,33,61,${alpha}\\)`));
+  assert.match(html, /<p class="photo-credit">Foto: Ana Lima \/ Pixabay<\/p><\/div><\/main>/);
+  for (const base of [[255, 255, 255], [0, 0, 0]]) {
+    const ink = [20, 33, 61];
+    const mixed = base.map((value, index) => Math.round(ink[index] * alpha + value * (1 - alpha)));
+    assert.ok(contrast([255, 255, 255], mixed) >= MIN_PHOTO_CONTRAST);
+  }
+  assert.throws(() => photoOverlay({ ink: "#ffffff", on_primary: "#ffffff" }), /cannot keep text legible over a photo/);
+});
+
+test("an illustration photo takes the screenshot's slot with a credit chip, never next to a screenshot", () => {
+  const root = tempDir({ "cafe.jpg": "jpg", "shot.png": png(4, 4) });
+  const [{ card }] = jobsFor({ cards: [{ id: "c", headline: "h", formats: ["fb-landscape"], lang: "en", photo: { file: "cafe.jpg", mode: "illustration" } }] }, { assets: { assets: [photoAsset] }, root });
+  const html = buildPage(card, "fb-landscape", brandFrom({}), root);
+  assert.match(html, /<div class="stage"><img class="pic" src="data:image\/jpeg;base64,[^"]+" alt="" style="object-position:center"><span class="pic-credit">Photo: Ana Lima \/ Pixabay<\/span><\/div>/);
+  assert.doesNotMatch(html, /class="canvas[^"]*on-photo|<img class="shot"/);
+  assert.deepEqual(validateCard({ id: "c", headline: "h", formats: ["story"], image: "shot.png", photo: { file: "cafe.jpg", mode: "illustration" } }), ['c: a photo with mode "illustration" takes the screenshot\'s place; a card cannot have both photo and image']);
+  assert.deepEqual(validateCard({ id: "c", headline: "h", formats: ["story"], photo: { file: "cafe.jpg", mode: "cover", position: "url(x)", credit: "" } }), ["c: photo.mode must be background or illustration", 'c: photo.position must be a CSS object-position such as "center" or "50% 30%"', "c: photo.credit must be a non-empty string"]);
+  assert.deepEqual(validateCard({ id: "c", headline: "h", formats: ["story"], image: "shot.png", photo: { file: "cafe.jpg", mode: "background" } }), []);
+});
+
+test("card photos are checked against the campaign brief, or need an explicit credit without one", () => {
+  const root = tempDir({ "cafe.jpg": "other", "free.jpg": "x" });
+  const spec = (photo) => ({ cards: [{ id: "c", headline: "h", formats: ["story"], photo: { mode: "background", ...photo } }] });
+  assert.throws(() => jobsFor(spec({ file: "cafe.jpg" }), { assets: { assets: [photoAsset] }, root }), /c: photo cafe\.jpg does not match the sha256 of asset cafe/);
+  assert.throws(() => jobsFor(spec({ file: "free.jpg" }), { assets: { assets: [photoAsset] }, root }), /c: photo free\.jpg is not a photo asset of the campaign brief/);
+  assert.throws(() => jobsFor(spec({ file: "cafe.jpg" }), { assets: { assets: [asset({ kind: "sfx", file: "cafe.jpg" })] }, root }), /cafe\.jpg is the sfx asset easy-baby, not a photo asset/);
+  assert.throws(() => jobsFor(spec({ file: "missing.jpg" }), { root }), /c: photo not found: missing\.jpg/);
+  assert.throws(() => jobsFor(spec({ file: "free.jpg" }), { root }), /c: photo needs --assets \(a photo asset of the campaign brief\) or an explicit photo\.credit/);
+  assert.equal(jobsFor(spec({ file: "free.jpg", credit: "Foto: arquivo próprio" }), { root })[0].card.photo.credit, "Foto: arquivo próprio");
+  const [{ card }] = jobsFor(spec({ file: "cafe.jpg", credit: "Foto: Ana" }), { assets: { assets: [{ ...photoAsset, sha256: sha("other") }] }, root });
+  assert.deepEqual([card.photo.credit, card.photo.asset], ["Foto: Ana", "cafe"]);
 });

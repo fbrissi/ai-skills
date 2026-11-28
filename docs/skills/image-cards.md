@@ -9,6 +9,7 @@ Renders social image cards from HTML/CSS templates to PNG or JPEG with Chromium 
 | Input | Values | Default |
 | --- | --- | --- |
 | Cards | headline, kicker, lead, highlight, badge, screenshot | from the brief |
+| Photos | stock `photo` assets of the profile's `campaign_brief`, as background or illustration (`render.sh --assets`) | none |
 | Formats | `ig-portrait`, `ig-square`, `story`, `fb-portrait`, `fb-landscape`, `yt-thumbnail` | per platform |
 | Profile | path | `docs/ai/social-content.md` |
 
@@ -23,7 +24,7 @@ Renders social image cards from HTML/CSS templates to PNG or JPEG with Chromium 
 ## What it does
 
 1. Writes a cards spec (`templates`: headline, statement, slide, thumbnail).
-2. Renders 1080x1350, 1080x1080, 1080x1920, 1200x630, and 1280x720 offline, JPEG for Instagram and thumbnails; centers cards without an image with larger type; crops screenshots to a region with `image_focus`; flags overflow, safe-area, font problems, a mostly blank safe area, and screenshots drawn too small to read.
+2. Renders 1080x1350, 1080x1080, 1080x1920, 1200x630, and 1280x720 offline, JPEG for Instagram and thumbnails; centers cards without an image with larger type; crops screenshots to a region with `image_focus`; places campaign stock photos full-bleed under a contrast-checked brand overlay or in the image slot, with a credit chip; flags overflow, safe-area, font problems, a mostly blank safe area, and screenshots drawn too small to read.
 3. Checks each image and records it in the manifest with alt text.
 
 ## Side effects
