@@ -1,0 +1,27 @@
+name: AI Complement
+
+# A new comment whose first line starts with `/ai-complement <request>` (or `/ai-complemente`), by an owner, member,
+# or collaborator, runs an agent on main with that request in the context of the issue or pull request: comments,
+# issue edits, and commits pushed to the PR head branch (never main), which then go through the AI pull-request loop.
+# The shared workflow also checks that the author has write access and never runs on fork pull requests.
+on:
+  issue_comment:
+    types: [created]
+
+permissions: {}
+
+jobs:
+  complement:
+    name: AI Complement
+    if: >-
+      startsWith(github.event.comment.body, '/ai-complement') &&
+      github.event.comment.user.type != 'Bot' &&
+      contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.comment.author_association)
+    uses: fbrissi/github-actions/.github/workflows/ai-complement.yml@v1
+    permissions: {}
+    with:
+      environment: code-review
+      ai-skills-ref: v0.18.0
+      node-version: "24"
+      install-command: npm ci
+    secrets: inherit

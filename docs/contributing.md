@@ -77,6 +77,7 @@ Why the copies: the `skills` CLI and `rulesync install` fetch one skill director
 | `pr-feedback.yml` | PR review submitted | Calls the shared quality join: once the `Code Review` and `AI QA` checks of the head have completed, dispatches PR Fix when either asks for changes and Merge Decision when both approve |
 | `pr-fix.yml` | dispatched by the quality join on `main` | Calls the shared [PR Fix](https://github.com/fbrissi/github-actions#pr-fix) workflow on `hotfix/` and `bugfix/` branches or PRs labeled `ai:auto-fix`: fixes the review threads and the QA report and pushes; after 3 passes it adds `ai:needs-human` |
 | `merge-decision.yml` | dispatched by the quality join on `main` | Calls the shared [Merge Decision](https://github.com/fbrissi/github-actions#merge-decision) workflow on the same branches with `auto-merge: false`: rates the risk with `merge-risk` and holds; a person merges after approving the head commit |
+| `ai-complement.yml` | an `/ai-complement <request>` (or `/ai-complemente`) comment by someone with write access | Calls the shared [AI Complement](https://github.com/fbrissi/github-actions#complement) workflow: the agent does the request on that issue or PR (comments, issue edits, commits on the PR head branch, pushed fast-forward by a separate job and then reviewed by the loop) |
 | `ai-dependency-update.yml` | weekly, Monday 15:00 UTC, or manually | Runs the shared `dependency-update` AI task (profile [`docs/ai/dependency-updates.md`](ai/dependency-updates.md)) with `quality-mode: separate`: it only develops and opens the `hotfix/` and `bugfix/` PRs, and the loop above follows up |
 | `release-orchestrator.yml` | PR merged into `main` | Calls the shared [release](https://github.com/fbrissi/github-actions#release) workflow, which tags the top `## vX.Y.Z` of `CHANGELOG.md` and creates the GitHub release |
 | `release.yml` | run manually | Runs the same shared release workflow for a given version |
@@ -88,7 +89,7 @@ Why the copies: the `skills` CLI and `rulesync install` fetch one skill director
 | Name | Kind | Purpose |
 | --- | --- | --- |
 | `AI_HARNESS` | variable | `claude` (default when empty) or `opencode` |
-| `AGENT_APP_CLIENT_ID`, `AGENT_APP_PRIVATE_KEY` | variable, secret | GitHub App that reviews, tests, fixes, and rates: Contents and Pull requests read and write, Issues read, Checks read, Actions read, and Commit statuses read; never Workflows |
+| `AGENT_APP_CLIENT_ID`, `AGENT_APP_PRIVATE_KEY` | variable, secret | GitHub App that reviews, tests, fixes, and rates: Contents and Pull requests read and write, Issues read (read and write for `ai-complement.yml`), Checks read, Actions read (read and write for `ai-complement.yml`), and Commit statuses read; never Workflows |
 | `OPENCODE_MODEL`, `OPENCODE_VARIANT` | variables | OpenCode model (`provider/model`) and variant; `OPENCODE_MODEL` is required for `opencode` |
 | `OPEN_AI_TOKEN` | secret | Provider key used by OpenCode |
 | `CLAUDE_MODEL`, `CLAUDE_EFFORT` | variables | Optional Claude Code model and effort |
@@ -96,7 +97,7 @@ Why the copies: the `skills` CLI and `rulesync install` fetch one skill director
 | `CODE_REVIEW_ENABLED` | variable | `false` skips the review |
 | `CI_RUNNER` | variable | Optional runner label |
 
-The review, QA, fix, and merge decision jobs run in the `code-review` environment, which GitHub creates on the first run; add protection rules there if you want them. A review that ends with `Published: skipped (...)` passes without publishing. The labels `ai:auto-fix` (opts a PR into PR Fix), `ai:needs-human` (PR Fix escalation), and `ai:needs-approval` (a sign-off before the merge decision) must exist.
+The review, QA, fix, complement, and merge decision jobs run in the `code-review` environment, which GitHub creates on the first run; add protection rules there if you want them. A review that ends with `Published: skipped (...)` passes without publishing. The labels `ai:auto-fix` (opts a PR into PR Fix), `ai:needs-human` (PR Fix escalation), and `ai:needs-approval` (a sign-off before the merge decision) must exist.
 
 ## Commands
 
