@@ -3,6 +3,13 @@
 All notable changes to this project are documented here. Release versions follow
 [Semantic Versioning](https://semver.org/).
 
+## v0.20.0
+
+### Changed
+
+- `qa-e2e`: in a CI run that sets `QA_EVIDENCE_DIR`, the skill saves the screenshots and recordings the ticket, its acceptance criteria, or the pull request asks for (and one per finding) there, with captions in `captions.txt`, so the caller (`fbrissi/github-actions` `qa.yml` v1.28.0) attaches them to the pull request and its issues with `gh pr comment --attach`. A criterion that asks for a screenshot fails when none could be saved.
+- Docs: the README lists the comment commands this repository's CI enables (`/ai-complement`) and links to the canonical `fbrissi/github-actions` comment commands table; `docs/delivery-flow.md` (Resume) and `docs/contributing.md` link to it instead of repeating the `/ai-resume` workflow behavior. No skill or agent change.
+
 ## v0.19.1
 
 ### Added
