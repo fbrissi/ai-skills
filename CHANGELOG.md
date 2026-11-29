@@ -3,6 +3,12 @@
 All notable changes to this project are documented here. Release versions follow
 [Semantic Versioning](https://semver.org/).
 
+## v0.19.1
+
+### Added
+
+- `.github/workflows/ai-complement.yml` (shared `fbrissi/github-actions` v1.27.0): a `/ai-complement <request>` (or `/ai-complemente`) comment by someone with write access runs the agent on that issue or pull request; code changes are committed to the pull request branch and go through the AI pull-request loop. No skill change.
+
 ## v0.19.0
 
 ### Changed
