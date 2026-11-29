@@ -3,6 +3,12 @@
 All notable changes to this project are documented here. Release versions follow
 [Semantic Versioning](https://semver.org/).
 
+## v0.19.2
+
+### Changed
+
+- Docs: the README lists the comment commands this repository's CI enables (`/ai-complement`) and links to the canonical `fbrissi/github-actions` comment commands table; `docs/delivery-flow.md` (Resume) and `docs/contributing.md` link to it instead of repeating the `/ai-resume` workflow behavior. No skill or agent change.
+
 ## v0.19.1
 
 ### Added

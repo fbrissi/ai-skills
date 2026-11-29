@@ -142,13 +142,7 @@ Reply `/ai-resume` (optionally with instructions on the next lines) to continue:
 <!-- ai-resume stage=technical-refinement milestone=JIRA:ABC-123 issue=42 pr= requested-by=octocat state=open -->
 ```
 
-Answer the questions where they were asked (the Jira comment or the issue), then post a new comment whose first line starts with `/ai-resume`:
-
-- `/ai-resume` resumes the newest open handoff on that issue or PR. On a parent, it resumes every sub-issue the handoff lists, in one run of the stage for the milestone; on a sub-issue without a handoff of its own, it resumes only that sub-issue, and the parent's handoff stays open for the others. Only the resumed issues re-enter the chain, and the issues that depend on them start once they are done.
-- `/ai-resume <stage>` resumes that stage (for example `/ai-resume pr-fix`), with or without an open handoff.
-- Anything after the stage on the first line, and every following line, is passed to the resumed run as its `instructions`.
-
-The `ai-resume.yml` workflow acts only on comments from people with write, maintain, or admin access (bots are ignored). It adds an `eyes` reaction, marks the handoff `state=resumed` (`Resumed by @<you> -> <run link>`) before it dispatches, so a handoff runs once, then adds a `rocket` reaction and replies with the run link, or replies with the reason when it rejects the command. With no open handoff and no stage, it replies with the stages it knows. Resuming `pr-fix` removes `ai:needs-human`. A collapsed block in the handoff has the equivalent `gh workflow run` command. There is no checkbox to tick.
+Answer the questions where they were asked (the Jira comment or the issue), then post a new comment whose first line starts with `/ai-resume [stage] [instructions]`. With no stage it resumes the newest open handoff on that issue or PR (on a parent, every sub-issue the handoff lists; on a sub-issue without a handoff of its own, only that sub-issue); with a stage it resumes that stage. Only the resumed issues re-enter the chain, and the issues that depend on them start once they are done. The command's syntax, stage names, permissions, and reactions belong to the `ai-resume.yml` workflow of fbrissi/github-actions: see its canonical [comment commands table](https://github.com/fbrissi/github-actions#comment-commands) and [Resume](https://github.com/fbrissi/github-actions#resume) section. A collapsed block in the handoff has the equivalent `gh workflow run` command. There is no checkbox to tick.
 
 Skills that stop in CI write their own blocker comment the same way: they mention `requested-by`, say what is missing, and end with the `/ai-resume` line when the repository runs the resume workflow (shared rule: [non-interactive.md](../shared/references/non-interactive.md)).
 
