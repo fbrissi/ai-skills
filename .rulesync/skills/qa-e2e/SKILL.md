@@ -93,6 +93,8 @@ Verdict: **APPROVED** when no blocker, high, or medium findings remain on the ch
 
 Write the report from [references/report-format.md](references/report-format.md) to the profile's report folder (default `docs/qa/reports/<YYYY-MM-DD>-<scope-slug>.md`), with screenshots in a sibling folder named like the report. Write it for a developer who was not watching: each finding is reproducible from its steps alone. Do not commit the report unless the user asks.
 
+**Evidence for a CI run.** When `QA_EVIDENCE_DIR` is set in the environment, the caller attaches the files in it to the pull request and its issues after you finish. Save there, at the top level, every screenshot or recording the ticket, its acceptance criteria, or the pull request asks for, and the screenshot of each finding you can show: PNG, JPEG, GIF, WebP, MP4, MOV, or WebM, named with letters, digits, dots, dashes, and underscores, at most 10 files (keep the most useful). Write one `<file name>: <short caption>` line per file to `$QA_EVIDENCE_DIR/captions.txt`. Use fictitious or seed data only, never real personal data, secrets, or tokens. List the saved files in the report's Evidence lines, and never write that a screenshot is attached: the caller does that. A criterion that asks for a screenshot fails when you could not save one, so the report never passes it without evidence.
+
 ## Output
 
 ```text
