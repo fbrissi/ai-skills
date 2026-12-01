@@ -3,6 +3,12 @@
 All notable changes to this project are documented here. Release versions follow
 [Semantic Versioning](https://semver.org/).
 
+## v0.20.1
+
+### Security
+
+- Dependencies: update `cross-spawn` to 7.1.2 in the root and the `video-shorts` studio lock files (GHSA-ghv9-86vm-4v8m, critical, command injection on Windows when spawning batch files; fixed in 7.1.0).
+
 ## v0.20.0
 
 ### Changed
