@@ -3,6 +3,12 @@
 All notable changes to this project are documented here. Release versions follow
 [Semantic Versioning](https://semver.org/).
 
+## v0.20.1
+
+### Added
+
+- `.github/workflows/branch-update.yml` (shared `fbrissi/github-actions` v1.33.0): run by hand from `main`, once per branch, it brings a branch up to date with another (`source`, default `main`), for example a release branch that missed a hotfix. An agent reviews the incoming commits read-only in the `code-review` environment, and only a `safe` verdict updates the target, with a non-forced fast-forward or a merge commit; conflicts are left for a person. `dry_run` inspects and decides without updating. No skill change.
+
 ## v0.20.0
 
 ### Changed

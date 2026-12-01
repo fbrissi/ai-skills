@@ -79,6 +79,7 @@ Why the copies: the `skills` CLI and `rulesync install` fetch one skill director
 | `merge-decision.yml` | dispatched by the quality join on `main` | Calls the shared [Merge Decision](https://github.com/fbrissi/github-actions#merge-decision) workflow on the same branches with `auto-merge: false`: rates the risk with `merge-risk` and holds; a person merges after approving the head commit |
 | `ai-complement.yml` | an `/ai-complement <request>` (or `/ai-complemente`) comment by someone with write access | Calls the shared [AI Complement](https://github.com/fbrissi/github-actions#complement) workflow: the agent does the request on that issue or PR (comments, issue edits, commits on the PR head branch, pushed fast-forward by a separate job and then reviewed by the loop); usage in the canonical [comment commands table](https://github.com/fbrissi/github-actions#comment-commands) |
 | `ai-dependency-update.yml` | weekly, Monday 15:00 UTC, or manually | Runs the shared `dependency-update` AI task (profile [`docs/ai/dependency-updates.md`](ai/dependency-updates.md)) with `quality-mode: separate`: it only develops and opens the `hotfix/` and `bugfix/` PRs, and the loop above follows up |
+| `branch-update.yml` | run manually, once per branch | Calls the shared [Branch Update](https://github.com/fbrissi/github-actions#branch-update) workflow: brings `target` up to date with `source` (default `main`), for example a release branch that missed a hotfix, only when an agent's read-only review finds it safe; a non-forced fast-forward or merge commit, never a conflict resolution (`dry_run` only inspects) |
 | `release-orchestrator.yml` | PR merged into `main` | Calls the shared [release](https://github.com/fbrissi/github-actions#release) workflow, which tags the top `## vX.Y.Z` of `CHANGELOG.md` and creates the GitHub release |
 | `release.yml` | run manually | Runs the same shared release workflow for a given version |
 
@@ -97,7 +98,7 @@ Why the copies: the `skills` CLI and `rulesync install` fetch one skill director
 | `CODE_REVIEW_ENABLED` | variable | `false` skips the review |
 | `CI_RUNNER` | variable | Optional runner label |
 
-The review, QA, fix, complement, and merge decision jobs run in the `code-review` environment, which GitHub creates on the first run; add protection rules there if you want them. A review that ends with `Published: skipped (...)` passes without publishing. The labels `ai:auto-fix` (opts a PR into PR Fix), `ai:needs-human` (PR Fix escalation), and `ai:needs-approval` (a sign-off before the merge decision) must exist.
+The review, QA, fix, complement, branch update, and merge decision jobs run in the `code-review` environment, which GitHub creates on the first run; add protection rules there if you want them. A review that ends with `Published: skipped (...)` passes without publishing. The labels `ai:auto-fix` (opts a PR into PR Fix), `ai:needs-human` (PR Fix escalation), and `ai:needs-approval` (a sign-off before the merge decision) must exist.
 
 ## Commands
 
