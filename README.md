@@ -87,9 +87,10 @@ Projects that use Rulesync can pull the skills as a declarative source instead: 
 
 ## Comment commands
 
-The comment commands of the delivery and social content flows (`/ai-resume`, `/ai-complement`, `/adjust`, `/aprove`) are run by the reusable workflows of [fbrissi/github-actions](https://github.com/fbrissi/github-actions); their usage is in its canonical [comment commands table](https://github.com/fbrissi/github-actions#comment-commands). The skills here only write the handoff and review comments those commands answer ([delivery flow](docs/delivery-flow.md#resume), [social content](docs/social-content.md)). This repository's own CI enables only:
+The comment commands of the delivery and social content flows (`/ai-resume`, `/ai-complement`, `/branch-update`, `/adjust`, `/aprove`) are run by the reusable workflows of [fbrissi/github-actions](https://github.com/fbrissi/github-actions); their usage is in its canonical [comment commands table](https://github.com/fbrissi/github-actions#comment-commands). The skills here only write the handoff and review comments those commands answer ([delivery flow](docs/delivery-flow.md#resume), [social content](docs/social-content.md)). This repository's own CI enables only:
 
 - `/ai-complement` and its alias `/ai-complemente` (`.github/workflows/ai-complement.yml`), in the `code-review` environment with the `AGENT_APP_*` App; see [docs/contributing.md](docs/contributing.md#ci-and-releases).
+- `/branch-update` (`.github/workflows/branch-update-command.yml`) on a pull request, suggested in a comment when Quality Checks fails and its branches are behind; in the `code-review` environment with the `AGENT_APP_*` App; see [docs/contributing.md](docs/contributing.md#ci-and-releases).
 
 ## Develop
 
