@@ -11,6 +11,7 @@ Load this when writing the report. Keep the headings; drop sections that are emp
 - Scenarios: <folder or tags>
 - Viewports: desktop <1440x900>, mobile <375x812>
 - Verdict: **<APPROVED | CHANGES REQUIRED>**
+- Mode: <browser | targeted validation (no E2E setup) | static checks (no runtime change) | blocked by the environment>
 
 ## Summary
 
@@ -40,7 +41,7 @@ Every document downloaded or received during the run, with only the values check
 
 - Scenario: team/invite-teammate.feature › Member cannot invite people
 - Viewport: desktop 1440x900
-- Type: functional | document | ux | console | network | exploratory
+- Type: functional | document | ux | console | network | environment | exploratory
 - Pre-existing: no | yes | unknown
 - Steps to reproduce:
   1. Sign in as the seeded "member" user.
