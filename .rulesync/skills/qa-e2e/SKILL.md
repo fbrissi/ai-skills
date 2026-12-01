@@ -4,7 +4,8 @@ description: >-
   Execute BDD scenarios end to end against a running test environment as a real
   user would, in a real browser, at desktop and mobile viewports, including
   e-mail flows through a local mail catcher, and checks the content of
-  downloaded documents (PDF, XML, CSV, JSON, TXT). Reports per-scenario results,
+  downloaded documents and attachments, reading each format with the project's
+  tool or an available document skill. Reports per-scenario results,
   UX/UI findings with screenshots, and an APPROVED or CHANGES REQUIRED verdict.
   Use when the user asks to QA, test end to end, run the BDD scenarios, or check
   a change or the app in the browser.
@@ -63,7 +64,7 @@ For each scenario, at the default desktop viewport (profile, default 1440x900):
 2. Check every `Then` against what is visible. Record `pass`, `fail`, or `blocked` (with the reason).
 3. Watch the console and network on each page: uncaught errors, failed requests (4xx/5xx not expected by the scenario), very slow requests.
 4. For `@email` steps, open the mail catcher, find the message for the test recipient, check subject, sender, and key content, and follow its link in the same browser. Check that reused or expired links are rejected when a scenario says so.
-5. When a step downloads a document or an e-mail carries an attachment (PDF, XML, CSV, JSON, TXT), save it, extract its text, and check the values the scenario or the change is about (names, amounts, dates, codes, status texts, labels), following [references/documents.md](references/documents.md). That a download happened is never enough for a `pass`. When no text can be extracted, the check is `blocked` as an environment finding.
+5. When a step delivers a document (a download, a link or `blob:` URL, a new tab showing it, or an e-mail attachment; PDF, Office and OpenDocument, CSV, JSON, XML, HTML, text, images, ZIP, ICS, VCF), capture the file, read it, and check the values the scenario or the change is about (names, amounts, dates, codes, status texts, labels), following [references/documents.md](references/documents.md). Read each format with the project's own tool, else a complementary skill available for that format (third-party ones included), else the built-in fallback. That a download happened is never enough for a `pass`. When no reader works, the check is `blocked` as an environment finding.
 6. On failure, take a screenshot, capture the console and the failing request, and write the finding before moving on. Do not fix code.
 
 ## 3. UX/UI pass across viewports

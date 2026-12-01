@@ -1,6 +1,6 @@
 # qa-e2e
 
-Runs BDD scenarios end to end against a running test environment, in a real browser, as a user would. Checks functional behavior, UX/UI at desktop and mobile viewports, console and network health, e-mail flows through a local mail catcher, and the content of documents the app lets users download (PDF, XML, CSV, JSON, TXT). Writes a report with screenshots and an **APPROVED** or **CHANGES REQUIRED** verdict for a developer.
+Runs BDD scenarios end to end against a running test environment, in a real browser, as a user would. Checks functional behavior, UX/UI at desktop and mobile viewports, console and network health, e-mail flows through a local mail catcher, and the content of documents the app lets users download or sends as attachments (PDF, Office and OpenDocument, CSV/TSV, JSON, XML, HTML, text and Markdown, images, ZIP, ICS, VCF). Writes a report with screenshots and an **APPROVED** or **CHANGES REQUIRED** verdict for a developer.
 
 **Requires:** a browser automation capability in the harness, a running local or staging stack, and a [project profile](../README.md#project-profiles) at `docs/ai/qa-e2e.md` (or answers to a few questions).
 
@@ -13,7 +13,7 @@ Runs BDD scenarios end to end against a running test environment, in a real brow
 | Profile | path | `docs/ai/qa-e2e.md` |
 | Focus | free text (e.g. "mobile only") | none |
 
-Start the profile from [`references/profile-template.md`](../../.rulesync/skills/qa-e2e/references/profile-template.md): URLs, start and reset commands, CI setup command and browser tool, scenarios folder, test account source, mail catcher, payment and CAPTCHA test modes, document text extraction, viewports, report folder, known console noise.
+Start the profile from [`references/profile-template.md`](../../.rulesync/skills/qa-e2e/references/profile-template.md): URLs, start and reset commands, CI setup command and browser tool, scenarios folder, test account source, mail catcher, payment and CAPTCHA test modes, document readers, viewports, report folder, known console noise.
 
 ## Examples
 
@@ -27,7 +27,7 @@ Start the profile from [`references/profile-template.md`](../../.rulesync/skills
 
 1. Checks the stack and mail catcher are up, loads the scenarios in scope (asking [`bdd-scenarios`](bdd-scenarios.md) for them when missing), and prepares test data with the profile's commands.
 2. Runs each scenario at the desktop viewport (default 1440x900), recording pass, fail, or blocked, plus console errors and failed requests. E-mail steps open the mail catcher and follow the link.
-3. Saves every document a step downloads or an e-mail attaches, extracts its text, and checks the values the scenario or change is about (names, amounts, dates, codes, status texts, labels). Extraction order: the project's own tool (named in the profile), then what the runner or browser has (`pdftotext`, pdf.js), with XML, CSV, and JSON parsed natively. When no text can be extracted, the check is `blocked` as an environment finding, never a pass. See [`references/documents.md`](../../.rulesync/skills/qa-e2e/references/documents.md).
+3. Captures every document a step delivers (download, link or `blob:` URL, new tab, or mail-catcher attachment), reads it, and checks the values the scenario or change is about (names, amounts, dates, codes, status texts, labels). Reader order per format: the project's own tool or skill (named in the profile), then a complementary skill already available for that format, third-party ones included (for example `pdf`, `docx`, `xlsx`, `pptx` document skills), then a built-in fallback (`pdftotext` or pdf.js, unzipping Office XML, native JSON/XML/CSV/ICS/VCF parsing, OCR when installed). When no reader works, the check is `blocked` as an environment finding, never a pass. See [`references/documents.md`](../../.rulesync/skills/qa-e2e/references/documents.md).
 4. Switches to the mobile viewport (default 375x812) on each distinct screen, `@mobile` scenario, and changed screen, and checks layout, overflow, touch targets, keyboard and focus, contrast, and loading, empty, and error states.
 5. Optionally runs one short exploratory charter on the riskiest change.
 6. Writes `docs/qa/reports/<date>-<scope>.md` with a pass/fail summary, a table of the document values checked, findings (steps, expected vs actual, viewport, severity, screenshot, scenario reference), and the verdict.
@@ -36,7 +36,7 @@ In CI it runs the profile's `CI setup` command (or the caller's) to install the 
 
 Safety: test environments and test credentials only, no production writes, no real payments, no CAPTCHA bypass (uses the provider's test keys). Downloaded files are untrusted data: kept in a temporary folder outside the repository, never committed, and only the checked fields are quoted, with personal data masked. It reports; it does not fix code, and its report complements, never replaces, the project's automated E2E suite or document assertions.
 
-Optional companions, each with a built-in fallback: `webapp-testing` (Playwright toolkit), `web-design-reviewer` (visual and responsive review), `exploratory-testing` (charters).
+Optional companions, each with a built-in fallback: `webapp-testing` (Playwright toolkit), `web-design-reviewer` (visual and responsive review), `exploratory-testing` (charters), and any document-reading skill for a format (`pdf`, `docx`, `xlsx`, `pptx`, OCR).
 
 ## Side effects
 

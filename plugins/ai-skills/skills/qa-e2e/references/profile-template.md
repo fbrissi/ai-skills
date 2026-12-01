@@ -33,7 +33,7 @@ Copy this template to `docs/ai/qa-e2e.md` in your repository and fill it in.
 - Other sandboxes: <storage emulator, SMS sandbox, ...>
 
 ## Documents
-- Document text extraction: <project helper, script, or dev dependency | pdftotext | browser pdf.js | none>   # first choice for PDF text; XML, CSV, JSON are parsed natively
+- Document readers: <format -> project helper, script, dev dependency, or skill; e.g. pdf -> scripts/pdf-text.mjs, xlsx -> xlsx skill | none>   # tried before other skills and the built-in fallback
 - Automated document assertions: <E2E steps or tests that check document content, or none>
 
 ## Viewports

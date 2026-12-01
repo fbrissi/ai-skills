@@ -26,12 +26,13 @@ Totals: <passed> passed, <failed> failed, <blocked> blocked.
 
 Every document downloaded or received during the run, with only the values checked (personal data masked; never secrets, certificates, or whole documents).
 
-| Document | Obtained by | Extraction | Value checked | Expected | Found | Result |
+| Document | Delivered by | Reader | Value checked | Expected | Found | Result |
 | --- | --- | --- | --- | --- | --- | --- |
-| invoice-1042.pdf | billing/invoice.feature › Owner downloads the invoice | pdftotext | Total | R$ 1.250,00 | R$ 1.250,00 | pass |
-| invoice-1042.pdf | same | pdftotext | Retention type label | Retido pelo tomador | Não retido | fail (F2) |
-| export.csv | reports/export.feature › Export members | CSV parser | Row count / status column | 3 / Active | 3 / Active | pass |
-| receipt.pdf | e-mail attachment, welcome flow | none available | Customer name | J*** S*** | - | blocked: no text layer, no OCR tool |
+| invoice-1042.pdf | download, billing/invoice.feature › Owner downloads the invoice | project helper scripts/pdf-text.mjs | Total | R$ 1.250,00 | R$ 1.250,00 | pass |
+| invoice-1042.pdf | same | same | Retention type label | Retido pelo tomador | Não retido | fail (F2) |
+| members.xlsx | link, reports/export.feature › Export members | `xlsx` skill | Rows / Status column | 3 / Active | 3 / Active | pass |
+| invite.ics | e-mail attachment, events/invite.feature | built-in (ICS parse) | Start | 2026-12-10 14:00 America/Sao_Paulo | 2026-12-10 14:00 America/Sao_Paulo | pass |
+| receipt.pdf | new tab, checkout.feature | none available | Customer name | J*** S*** | - | blocked: no text layer, no OCR skill or tool |
 
 ## Findings
 
