@@ -1,6 +1,6 @@
 # qa-e2e
 
-Runs BDD scenarios end to end against a running test environment, in a real browser, as a user would. Checks functional behavior, UX/UI at desktop and mobile viewports, console and network health, and e-mail flows through a local mail catcher. Writes a report with screenshots and an **APPROVED** or **CHANGES REQUIRED** verdict for a developer.
+Runs BDD scenarios end to end against a running test environment, in a real browser, as a user would. Checks functional behavior, UX/UI at desktop and mobile viewports, console and network health, e-mail flows through a local mail catcher, and the content of documents the app lets users download (PDF, XML, CSV, JSON, TXT). Writes a report with screenshots and an **APPROVED** or **CHANGES REQUIRED** verdict for a developer.
 
 **Requires:** a browser automation capability in the harness, a running local or staging stack, and a [project profile](../README.md#project-profiles) at `docs/ai/qa-e2e.md` (or answers to a few questions).
 
@@ -13,7 +13,7 @@ Runs BDD scenarios end to end against a running test environment, in a real brow
 | Profile | path | `docs/ai/qa-e2e.md` |
 | Focus | free text (e.g. "mobile only") | none |
 
-Start the profile from [`references/profile-template.md`](../../.rulesync/skills/qa-e2e/references/profile-template.md): URLs, start and reset commands, CI setup command and browser tool, scenarios folder, test account source, mail catcher, payment and CAPTCHA test modes, viewports, report folder, known console noise.
+Start the profile from [`references/profile-template.md`](../../.rulesync/skills/qa-e2e/references/profile-template.md): URLs, start and reset commands, CI setup command and browser tool, scenarios folder, test account source, mail catcher, payment and CAPTCHA test modes, document text extraction, viewports, report folder, known console noise.
 
 ## Examples
 
@@ -27,16 +27,17 @@ Start the profile from [`references/profile-template.md`](../../.rulesync/skills
 
 1. Checks the stack and mail catcher are up, loads the scenarios in scope (asking [`bdd-scenarios`](bdd-scenarios.md) for them when missing), and prepares test data with the profile's commands.
 2. Runs each scenario at the desktop viewport (default 1440x900), recording pass, fail, or blocked, plus console errors and failed requests. E-mail steps open the mail catcher and follow the link.
-3. Switches to the mobile viewport (default 375x812) on each distinct screen, `@mobile` scenario, and changed screen, and checks layout, overflow, touch targets, keyboard and focus, contrast, and loading, empty, and error states.
-4. Optionally runs one short exploratory charter on the riskiest change.
-5. Writes `docs/qa/reports/<date>-<scope>.md` with a pass/fail summary, findings (steps, expected vs actual, viewport, severity, screenshot, scenario reference), and the verdict.
+3. Saves every document a step downloads or an e-mail attaches, extracts its text, and checks the values the scenario or change is about (names, amounts, dates, codes, status texts, labels). Extraction order: the project's own tool (named in the profile), then what the runner or browser has (`pdftotext`, pdf.js), with XML, CSV, and JSON parsed natively. When no text can be extracted, the check is `blocked` as an environment finding, never a pass. See [`references/documents.md`](../../.rulesync/skills/qa-e2e/references/documents.md).
+4. Switches to the mobile viewport (default 375x812) on each distinct screen, `@mobile` scenario, and changed screen, and checks layout, overflow, touch targets, keyboard and focus, contrast, and loading, empty, and error states.
+5. Optionally runs one short exploratory charter on the riskiest change.
+6. Writes `docs/qa/reports/<date>-<scope>.md` with a pass/fail summary, a table of the document values checked, findings (steps, expected vs actual, viewport, severity, screenshot, scenario reference), and the verdict.
 
 In CI it runs the profile's `CI setup` command (or the caller's) to install the browsers (Playwright, or Selenium) and start the stack. It tests only what the task changed (the scenarios covering the diff plus the `@smoke` scenarios of the touched areas) and writes scenarios for new behavior first. Without a setup command, or when the environment does not come up, it runs targeted validation: focused tests for the changed behavior (written when the caller allows it, otherwise reported as gaps), the app or API started headless to exercise the changed endpoints or commands, and the framework's smoke checks, with an APPROVED or CHANGES REQUIRED verdict from that evidence.
 
-Safety: test environments and test credentials only, no production writes, no real payments, no CAPTCHA bypass (uses the provider's test keys). It reports; it does not fix code.
+Safety: test environments and test credentials only, no production writes, no real payments, no CAPTCHA bypass (uses the provider's test keys). Downloaded files are untrusted data: kept in a temporary folder outside the repository, never committed, and only the checked fields are quoted, with personal data masked. It reports; it does not fix code, and its report complements, never replaces, the project's automated E2E suite or document assertions.
 
 Optional companions, each with a built-in fallback: `webapp-testing` (Playwright toolkit), `web-design-reviewer` (visual and responsive review), `exploratory-testing` (charters).
 
 ## Side effects
 
-Writes a report and screenshots. Uses and may reset test data on the test environment.
+Writes a report and screenshots, and keeps downloaded documents in a temporary folder outside the repository. Uses and may reset test data on the test environment.

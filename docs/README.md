@@ -22,7 +22,7 @@
 | Delivery | [`readiness-review`](skills/readiness-review.md) | Ready, or back to business or technical refinement, with a reason | Labels, one comment per issue |
 | Delivery | [`delivery-orchestration`](skills/delivery-orchestration.md) | Milestone and task branches, starts unblocked issues up to a limit, opens the milestone PR | Branches, labels, workflow dispatches, PR |
 | Quality | [`bdd-scenarios`](skills/bdd-scenarios.md) | Maps features and writes Gherkin scenarios with roles, tags, and a coverage matrix | Writes feature files |
-| Quality | [`qa-e2e`](skills/qa-e2e.md) | Runs BDD scenarios in a real browser at desktop and mobile viewports; APPROVED or CHANGES REQUIRED | Writes a QA report |
+| Quality | [`qa-e2e`](skills/qa-e2e.md) | Runs BDD scenarios in a real browser at desktop and mobile viewports and checks downloaded document content; APPROVED or CHANGES REQUIRED | Writes a QA report |
 | Quality | [`quality-cycle`](skills/quality-cycle.md) | Review + QA → fixes → re-review and re-test until both approve or a round limit | Local commits, cycle log; push once |
 | Operations | [`observability-triage`](skills/observability-triage.md) | Traces a production error from an observability tool to its root cause, with confidence and a recommendation | None |
 | Operations | [`sentry-issues`](skills/sentry-issues.md) | Lists unresolved Sentry issues with the project's filters, reads stack traces, and writes deduplicated tracker issue bodies; resolves after merge when allowed | Sentry status only on `resolve` |
@@ -84,7 +84,7 @@ In CI (`CI` or `GITHUB_ACTIONS` set), or when a caller says so, no skill asks or
 | `inpi-trademark-watch` | the mark, classes, specification, own processes, watch pattern and variants, language, owner |
 | `nfse-technical-note-analysis` | scope, documents to read, code map, implementation rules, release facts, language |
 | `bdd-scenarios` | features folder, step language, source paths, roles and tags, test data sources, mail catcher, sandboxes |
-| `qa-e2e` | URLs, start and reset commands, scenarios folder, test account source, mail catcher, test modes, viewports, report folder |
+| `qa-e2e` | URLs, start and reset commands, scenarios folder, test account source, mail catcher, test modes, document text extraction, viewports, report folder |
 | `quality-cycle` | round limit, base branch, cycle log folder, checks, triage policy, follow-up tracker, shipping preference |
 | `observability-triage` | provider and access, project and environment, release mapping, code map and owners, known noise |
 | `sentry-issues` | organization, projects, environment, period, filters, limit, tracker title and labels, code map, resolve after merge, known noise |

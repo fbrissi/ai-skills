@@ -22,13 +22,24 @@ Load this when writing the report. Keep the headings; drop sections that are emp
 
 Totals: <passed> passed, <failed> failed, <blocked> blocked.
 
+## Documents
+
+Every document downloaded or received during the run, with only the values checked (personal data masked; never secrets, certificates, or whole documents).
+
+| Document | Obtained by | Extraction | Value checked | Expected | Found | Result |
+| --- | --- | --- | --- | --- | --- | --- |
+| invoice-1042.pdf | billing/invoice.feature › Owner downloads the invoice | pdftotext | Total | R$ 1.250,00 | R$ 1.250,00 | pass |
+| invoice-1042.pdf | same | pdftotext | Retention type label | Retido pelo tomador | Não retido | fail (F2) |
+| export.csv | reports/export.feature › Export members | CSV parser | Row count / status column | 3 / Active | 3 / Active | pass |
+| receipt.pdf | e-mail attachment, welcome flow | none available | Customer name | J*** S*** | - | blocked: no text layer, no OCR tool |
+
 ## Findings
 
 ### F1 [blocker] Member can see the invite action
 
 - Scenario: team/invite-teammate.feature › Member cannot invite people
 - Viewport: desktop 1440x900
-- Type: functional | ux | console | network | exploratory
+- Type: functional | document | ux | console | network | exploratory
 - Pre-existing: no | yes | unknown
 - Steps to reproduce:
   1. Sign in as the seeded "member" user.

@@ -3,6 +3,13 @@
 All notable changes to this project are documented here. Release versions follow
 [Semantic Versioning](https://semver.org/).
 
+## v0.21.0
+
+### Changed
+
+- `qa-e2e` checks the content of downloaded documents, not only that a download happened. When a scenario, an exploration, or an e-mail attachment yields a PDF, XML, CSV, JSON, or TXT file, the skill saves it, extracts its text, and checks the values the scenario or change is about (names, amounts, dates, codes, status texts, labels) against the scenario and what the app shows. The new `references/documents.md` sets the extraction order (the project's own tool, then `pdftotext` or pdf.js in the runner or browser, with XML, CSV, and JSON parsed natively) and makes an unextractable document a `blocked` environment finding, never a pass. Downloaded files are untrusted data, stay in a temporary folder outside the repository and are never committed; the report quotes only the checked fields, masks personal data, and never includes secrets or certificates. The report gets a `Documents` table and a `document` finding type, the output a `Documents:` line, and the profile template a `Documents` section (extraction tool, automated document assertions). The report complements, and never stands in for, the executable scenarios or document assertions a project requires.
+- `qa-tester` agent: a document passes only on its content, downloaded files are untrusted and kept out of the repository, and its report adds a `Documents:` line and never replaces the project's E2E suite.
+
 ## v0.20.2
 
 ### Added

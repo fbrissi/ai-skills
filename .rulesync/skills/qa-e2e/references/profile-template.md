@@ -32,6 +32,10 @@ Copy this template to `docs/ai/qa-e2e.md` in your repository and fill it in.
 - CAPTCHA or bot checks: <test keys configured locally, or "disabled locally">
 - Other sandboxes: <storage emulator, SMS sandbox, ...>
 
+## Documents
+- Document text extraction: <project helper, script, or dev dependency | pdftotext | browser pdf.js | none>   # first choice for PDF text; XML, CSV, JSON are parsed natively
+- Automated document assertions: <E2E steps or tests that check document content, or none>
+
 ## Viewports
 - Desktop: <1440x900>
 - Mobile: <375x812>
