@@ -3,12 +3,18 @@
 All notable changes to this project are documented here. Release versions follow
 [Semantic Versioning](https://semver.org/).
 
-## v0.20.1
+## v0.20.2
 
 ### Added
 
 - `.github/workflows/branch-update.yml` (shared `fbrissi/github-actions` v1.34.0): run by hand from `main`, once per branch, it brings a branch up to date with another (`source`, default `main`), for example a release branch that missed a hotfix. An agent reviews the incoming commits read-only in the `code-review` environment, and only a `safe` verdict updates the target, with a non-forced fast-forward or a merge commit; conflicts are left for a person. `dry_run` inspects and decides without updating.
 - `.github/workflows/branch-update-command.yml` (shared `fbrissi/github-actions` v1.35.0): when Quality Checks fails on a pull request whose `release/*` base is behind `main` or whose head is behind its base, it comments one suggestion per state that mentions the responsible people; someone with write access comments `/branch-update` (optional instructions on the next lines) to run Branch Update for `main` into the base, then the base into the head, each after a safe read-only review, never forced; a step that does not update stops the next. No skill change.
+
+## v0.20.1
+
+### Security
+
+- Dependencies: update `cross-spawn` to 7.1.2 in the root and the `video-shorts` studio lock files (GHSA-ghv9-86vm-4v8m, critical, command injection on Windows when spawning batch files; fixed in 7.1.0).
 
 ## v0.20.0
 
