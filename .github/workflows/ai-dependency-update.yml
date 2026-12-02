@@ -39,7 +39,7 @@ jobs:
       opencode-variant: ${{ vars.OPENCODE_VARIANT }}
       claude-model: ${{ vars.CLAUDE_MODEL }}
       claude-effort: ${{ vars.CLAUDE_EFFORT }}
-      ai-skills-ref: v0.15.0
+      ai-skills-ref: v0.22.0
       requested-by: ${{ inputs.requested_by }}
       instructions: ${{ inputs.instructions }}
       base-branch: main

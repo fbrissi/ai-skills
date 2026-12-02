@@ -3,6 +3,12 @@
 All notable changes to this project are documented here. Release versions follow
 [Semantic Versioning](https://semver.org/).
 
+## v0.22.1
+
+### Changed
+
+- This repository's AI workflows (QA, PR Fix, Merge Decision, AI Complement, dependency update) run the skills at `v0.22.0` instead of `v0.15.0` (`v0.18.0` for AI Complement), so its own pull requests get the QA runtime evidence gate and the other fixes since then. No skill or agent change.
+
 ## v0.22.0
 
 ### Changed
