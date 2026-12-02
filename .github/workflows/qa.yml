@@ -36,5 +36,22 @@ jobs:
       node-version: "24"
       node-cache: npm
       install-command: npm ci
+      # QA runs only when the pull request changes what users install or run: the skills, agents, and rules
+      # (.rulesync, shared copies, the generated plugin), the scripts that build them, and the dependencies
+      # (fbrissi/github-actions v1.41.0); package.json and plugin.json are left out because every release bumps their
+      # version. Docs, CI, CHANGELOG-only, and test-only pull requests get a passing check
+      # without a run. So does a sync of main into a release branch, whose commits had their QA on main.
+      run-paths: |
+        .rulesync/**
+        shared/**
+        plugins/**
+        !plugins/ai-skills/.claude-plugin/plugin.json
+        .claude-plugin/**
+        scripts/**
+        !scripts/audit-high.mjs
+        rulesync.jsonc
+        rulesync.global.jsonc
+        package-lock.json
+      skip-synced-from-default: true
       # No setup-command: there is no app to start, so QA uses targeted validation (the scripts and their tests).
     secrets: inherit
