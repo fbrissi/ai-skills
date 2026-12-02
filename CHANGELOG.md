@@ -3,6 +3,12 @@
 All notable changes to this project are documented here. Release versions follow
 [Semantic Versioning](https://semver.org/).
 
+## v0.22.2
+
+### Changed
+
+- This repository's AI QA runs only on pull requests that change the skills, agents, and rules (`.rulesync/`, `shared/`, the generated plugin), the scripts that build them, or the dependencies. Pull requests that only touch docs, CI, tests, or the release notes, and syncs of `main` into a release branch, get a passing `AI QA` check without starting the agent (`fbrissi/github-actions` v1.41.0 `run-paths` and `skip-synced-from-default`). No skill or agent change.
+
 ## v0.22.1
 
 ### Changed
