@@ -38,13 +38,15 @@ Read the profile first; [references/profile-template.md](references/profile-temp
 
 In CI nobody can start a stack by hand or answer a question. Run the CI setup command once (the caller's, for example the delivery profile's `QA in CI setup`, else the profile's `CI setup`), which installs the browsers and starts the test environment, then test as below with that browser tool (Playwright, or Selenium when the project uses it). Scope the run to what the task changed: the scenarios covering the diff against its base plus the `@smoke` scenarios of the touched areas, never the whole suite. New behavior with no scenario gets one first (the `bdd-scenarios` skill, or Given/When/Then bullets when it is not installed).
 
-When there is no setup command, the environment does not become reachable, or no browser capability exists, switch to **targeted validation** instead of stopping or asking. Validate the same scope without a browser and keep the evidence (commands and their results) for the report:
+When there is no setup command (the project has no E2E setup in CI), use **targeted validation** instead of stopping or asking. Validate the same scope without a browser and keep the evidence (commands and their results) for the report:
 
 1. **Focused tests**: run the tests that cover the changed behavior (not the whole suite; the PR checks run it). Where a behavior in scope has no test, write a focused one when the caller allows QA to write test files; otherwise report the gap as a `medium` finding for the Developer.
 2. **Exercise the change**: when feasible, start the app or API headless (the profile's start command, or the one the repository documents) and call the changed endpoints, CLI commands, or jobs with test data, checking each `Then` against the responses, including the content of any document they return ([references/documents.md](references/documents.md)).
 3. **Smoke checks**: the framework's own checks that the app builds and boots (for example a boot or health check, or a pending-migrations check), where the project has them.
 
-Judge the verdict from that evidence as in step 5, with the mode `targeted validation (no E2E setup)`. A missing E2E setup is never a failure and never a reason to escalate.
+Judge the verdict from that evidence as in step 5, with the mode `targeted validation (no E2E setup)`. A project without an E2E setup is not a failure in itself and never a reason to escalate, but the focused tests must really run: when they cannot (the toolchain or a service they need is missing), the change is blocked by the environment (step 5, [Runtime evidence gate](#runtime-evidence-gate)).
+
+When there is a setup command but it fails, the environment does not become reachable, a service the scenarios need is missing, or no browser can be driven, the scenarios that cover the change are **blocked by the environment**. Do not swap them for targeted validation: still run the focused tests and checks you can and report them, but they do not stand in for those scenarios, and the verdict follows the [Runtime evidence gate](#runtime-evidence-gate). Never stop without a verdict and never ask.
 
 ## 1. Prepare
 
@@ -55,7 +57,7 @@ Judge the verdict from that evidence as in step 5, with the mode `targeted valid
 
 ## 2. Execute functional scenarios
 
-Use a browser automation capability (a real browser you can drive and screenshot). If the `webapp-testing` skill is installed, you may use its Playwright toolkit; otherwise drive the browser directly. If no browser capability exists, stop and say so (in CI, use targeted validation): this skill does not fake browser results.
+Use a browser automation capability (a real browser you can drive and screenshot). If the `webapp-testing` skill is installed, you may use its Playwright toolkit; otherwise drive the browser directly. If no browser capability exists, stop and say so (in CI, the scenarios are blocked by the environment; see CI runs): this skill does not fake browser results.
 
 For each scenario, at the default desktop viewport (profile, default 1440x900):
 
@@ -87,9 +89,22 @@ When scripted scenarios pass and time allows, run one short exploratory charter 
 
 Mark a finding `pre-existing` when it also happens on the base branch or outside the changed area, if you can tell.
 
-A scenario the change adds or changes counts only when it can run: one with a tag the project's E2E config always excludes, so no tag selection runs it (for example `@email` on the `Feature:` line), unless the scenario needs that tag and carries the owner decision the project requires for it, is a `medium` finding. A document whose content contradicts the scenario, the ticket, or what the app shows for the same record is at least `high` (a `blocker` when it is the fiscal or legal document a `@p1` scenario produces). A scenario you could not run because of the environment (a file the run needs is missing or unreadable, a service is down) is `blocked` with the exact cause as an environment finding, so the caller can fix the environment; it counts as blocked for a reason outside the change, and you never report it as covered by other tests.
+A scenario the change adds or changes counts only when it can run: one with a tag the project's E2E config always excludes, so no tag selection runs it (for example `@email` on the `Feature:` line), unless the scenario needs that tag and carries the owner decision the project requires for it, is a `medium` finding. A document whose content contradicts the scenario, the ticket, or what the app shows for the same record is at least `high` (a `blocker` when it is the fiscal or legal document a `@p1` scenario produces). A scenario you could not run because of the environment (a file the run needs is missing or unreadable, a service is down) is `blocked` with the exact cause as an environment finding, so the caller can fix the environment; you never report it as covered by other tests, and when it covers the change the verdict follows the [Runtime evidence gate](#runtime-evidence-gate).
 
-Verdict: **APPROVED** when no blocker, high, or medium findings remain on the changed scope and every scenario in scope passed or was blocked for a reason outside the change. Otherwise **CHANGES REQUIRED**. Never approve with a failing `@p1` scenario.
+Verdict: **APPROVED** when no blocker, high, or medium findings remain on the changed scope, every scenario in scope passed or was blocked for a reason outside the change, and the runtime evidence gate below is met. Otherwise **CHANGES REQUIRED**. Never approve with a failing `@p1` scenario.
+
+### Runtime evidence gate
+
+A change that can alter runtime behavior (application code, configuration or data the app loads, dependencies, migrations and seeders, scripts, the build, or the test and E2E harness) is approved only on runtime evidence for the scenarios that cover it: those scenarios run in the test environment, or, in targeted validation (no E2E setup), the focused tests that cover the change executed and passed, with the change exercised headless where feasible.
+
+When the environment prevents that evidence (the setup command failed or the stack is not reachable, a browser cannot be driven, a service the scenarios need is missing, such as the database, cache, queue, mail catcher, API mock, or a provider's test keys, or the toolchain to run the focused tests is not available), record one `high` finding of type `environment` that names what was missing, the command or check that showed it, and what would unblock it, and give **CHANGES REQUIRED**. Static checks (reading the diff, lint, type checks, a build) never stand in for those scenarios, and the report never approves with a limitation, a caveat, or a "could not run" note. Scenarios blocked by the environment that only cover neighbouring areas go under `Not covered` and do not decide the verdict on their own. A scenario blocked by something only a person can provide (a real credential, certificate, device, or external account) stays `blocked` with what is needed, as before; it is not an environment finding.
+
+Only a change that needs no runtime validation is judged on targeted static checks, with the mode `static checks (no runtime change)` and the reason:
+
+- Documentation or comments only, or agent guidance and CI workflow files the app never loads (their own checks run on the pull request): check that the documents render and that their links, commands, and examples are right.
+- A pull request that only brings commits already QA'd on its source branch, for example a Branch Update pull request (its body has the `<!-- branch-update-pull-request` marker) or a merge of `main` into a release branch: check that the diff adds nothing beyond the source commits and left no conflict markers.
+
+When unsure whether a change needs runtime validation, it does.
 
 ## 6. Report
 
@@ -107,7 +122,7 @@ Scenarios: <passed>/<total> passed, <failed> failed, <blocked> blocked
 Documents: <checked>/<downloaded> checked (<values> values verified, <failed> failed, <blocked> blocked) | none
 Findings: <n> (<b> blocker, <h> high, <m> medium, <l> low)
 Verdict: <APPROVED | CHANGES REQUIRED>
-Mode: <browser (<tool>) | targeted validation (no E2E setup): <tests run or written, endpoints or commands exercised, smoke checks>>
+Mode: <browser (<tool>) | targeted validation (no E2E setup): <tests run or written, endpoints or commands exercised, smoke checks> | static checks (no runtime change): <why, checks run> | blocked by the environment: <what was missing>>
 Report: <path>
 1. [blocker] <scenario ref> @<viewport> - <one line>
 ```

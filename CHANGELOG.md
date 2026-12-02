@@ -3,6 +3,14 @@
 All notable changes to this project are documented here. Release versions follow
 [Semantic Versioning](https://semver.org/).
 
+## v0.22.0
+
+### Changed
+
+- `qa-e2e`: new runtime evidence gate. A change that can alter runtime behavior (application code, configuration or data the app loads, dependencies, migrations and seeders, scripts, the build, or the test and E2E harness) is approved only when the scenarios that cover it ran in the test environment, or, in a project without an E2E setup, when the focused tests that cover it ran and passed. When the environment blocks them (the setup command fails, the stack is unreachable, no browser can be driven, a service such as the database, mail catcher, API mock, or a provider's test keys is missing, or the test toolchain is not available), QA records a `high` finding of type `environment` and the verdict is CHANGES REQUIRED. Static checks never stand in for those scenarios, and a report never approves with a limitation. A configured setup that does not come up no longer falls back to targeted validation for the verdict; targeted validation stays the mode only when there is no setup command. Only changes that need no runtime validation pass on targeted static checks (mode `static checks (no runtime change)`): documentation, comments, agent guidance or CI workflow files the app never loads, and pull requests that only bring commits already QA'd on their source branch, such as a Branch Update pull request with the `<!-- branch-update-pull-request` marker. Why: the same situation (no app stack on the runner) gave `approved` on one pull request and `changes-required` on another. The report format adds a `Mode` line and the `environment` finding type.
+- `quality-cycle`: an environment finding that blocks the scenarios covering the change keeps the cycle from finishing approved; one that blocks only neighbouring scenarios is still reported as open without blocking approval.
+- `qa-tester` and `task-implementer` agents follow the same gate.
+
 ## v0.21.0
 
 ### Changed
