@@ -95,6 +95,8 @@ Why the copies: the `skills` CLI and `rulesync install` fetch one skill director
 | `OPENCODE_MODEL`, `OPENCODE_VARIANT` | variables | OpenCode model (`provider/model`) and variant; `OPENCODE_MODEL` is required for `opencode` |
 | `OPEN_AI_TOKEN` | secret | Provider key used by OpenCode |
 | `CLAUDE_MODEL`, `CLAUDE_EFFORT` | variables | Optional Claude Code model and effort |
+| `CLAUDE_MODEL_<STAGE>`, `CLAUDE_EFFORT_<STAGE>`, `OPENCODE_MODEL_<STAGE>`, `OPENCODE_VARIANT_<STAGE>` | variables | Optional per-stage override of the generic variable, which is used when unset; `<STAGE>` is `CODE_REVIEW`, `QA`, `PR_FIX`, `MERGE_DECISION`, `COMPLEMENT`, `BRANCH_UPDATE`, or `DEPENDENCY_UPDATE` |
+| `AI_RTK` | variable | `false` turns off rtk, which `fbrissi/github-actions` v1.43.0 runs in every AI stage to compact command output (on by default) |
 | `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY` | secret | Claude Code authentication; one is required for `claude` |
 | `CODE_REVIEW_ENABLED` | variable | `false` skips the review |
 | `CI_RUNNER` | variable | Optional runner label |
