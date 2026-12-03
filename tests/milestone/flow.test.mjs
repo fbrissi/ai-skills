@@ -184,6 +184,31 @@ test("a resume still open after the lag is due for one fallback dispatch", () =>
   assert.equal(done.fallbackDue, false);
 });
 
+test("resume marks belong to the handoff they were made for", () => {
+  const withHandoff = (createdAt, state = "open") => buildSnapshot(raw({
+    issues: [{ number: 12, title: "A", url: "u12", labels: { nodes: [] }, comments: { nodes: [{ body: handoffBody("orchestrate", "dispatched orchestrate automatically 3 times").replace("state=open", `state=${state}`), url: "h", createdAt }] } }],
+  }), NOW);
+  const marks = { resumed: { "12:orchestrate": "2026-12-03T08:00:00Z" }, fallback: { "12:orchestrate": "2026-12-03T08:40:00Z" } };
+
+  // The flow stopped at the same stage again after the earlier resume: a new handoff, not the resumed one.
+  const again = compare(null, withHandoff("2026-12-03T11:45:00Z"), { marks });
+  assert.deepEqual(again.pendingResumes, []);
+  assert.deepEqual(again.staleMarks, ["12:orchestrate"]);
+  assert.ok(again.stuck.some((item) => item.kind === "dispatch-limit" && item.item === "#12"));
+
+  // The earlier resume worked: no open handoff left.
+  assert.deepEqual(compare(null, withHandoff("2026-12-03T07:00:00Z", "resumed"), { marks }).staleMarks, ["12:orchestrate"]);
+
+  // A fallback made for an older handoff does not count for the one the current mark covers.
+  const current = { resumed: { "12:orchestrate": "2026-12-03T11:50:00Z" }, fallback: { "12:orchestrate": "2026-12-03T08:40:00Z" } };
+  const [pending] = compare(null, withHandoff("2026-12-03T11:45:00Z"), { marks: current }).pendingResumes;
+  assert.equal(pending.fallbackDone, false);
+  assert.equal(pending.fallbackDue, false);
+
+  // An orphan fallback mark is dropped.
+  assert.deepEqual(compare(null, withHandoff("2026-12-03T11:45:00Z"), { marks: { fallback: { "1:implement": NOW } } }).staleMarks, ["1:implement"]);
+});
+
 test("arguments, state dir, and command errors", () => {
   assert.deepEqual(parseArgs(["pause", "--milestone", "v1.2", "--dry"]), { command: "pause", opts: { milestone: "v1.2", dry: true } });
   assert.equal(stateDir("o/r", { AI_MILESTONE_STATE_DIR: "/tmp/x" }), "/tmp/x/o__r");

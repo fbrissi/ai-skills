@@ -286,21 +286,34 @@ export function compare(prev, cur, { now = cur.at, pendingMinutes = 45, lagMinut
     else if (heads.length >= 4 && failing) loops.push({ kind: "pr-fix-cycling", item: `#${pr.number}`, rounds, heads: heads.length, url: pr.url });
   }
 
-  const pendingResumes = Object.entries(marks.resumed ?? {}).map(([key, at]) => {
+  // A mark belongs to the open handoff it was made for: one posted before the mark. A key with no open handoff (the
+  // resume worked) or only a newer one (the flow stopped there again) is stale and dropped, so the new handoff is
+  // resumed and given its own wait before the fallback.
+  const pendingResumes = [];
+  const staleMarks = [];
+  for (const [key, at] of Object.entries(marks.resumed ?? {})) {
     const [item, stage] = key.split(":");
-    const stillOpen = handoffs.some((handoff) => String(handoff.item) === item && handoff.stage === stage);
-    const handoff = handoffs.find((h) => String(h.item) === item && h.stage === stage);
-    return {
+    const handoff = handoffs.findLast((h) => String(h.item) === item && h.stage === stage);
+    if (!handoff || (handoff.at && handoff.at > at)) {
+      staleMarks.push(key);
+      continue;
+    }
+    const fallbackAt = marks.fallback?.[key] ?? "";
+    const fallbackDone = Boolean(fallbackAt) && (!handoff.at || fallbackAt >= handoff.at);
+    pendingResumes.push({
       key,
       minutes: minutesBetween(at, now),
-      stillOpen,
-      fallbackDone: Boolean(marks.fallback?.[key]),
-      fallbackDue: stillOpen && !marks.fallback?.[key] && minutesBetween(at, now) >= lagMinutes,
-      command: handoff?.command ?? "",
-    };
-  });
+      stillOpen: true,
+      fallbackDone,
+      fallbackDue: !fallbackDone && minutesBetween(at, now) >= lagMinutes,
+      command: handoff.command ?? "",
+    });
+  }
+  for (const key of Object.keys(marks.fallback ?? {})) {
+    if (!marks.resumed?.[key] && !staleMarks.includes(key)) staleMarks.push(key);
+  }
 
-  return { progress, stuck, loops, mergeCandidates, pendingResumes };
+  return { progress, stuck, loops, mergeCandidates, pendingResumes, staleMarks };
 }
 
 // ---------- gh ----------
@@ -517,6 +530,10 @@ function cmdSnapshot(opts) {
     lagMinutes: Number(opts["lag-minutes"]) || 30,
     marks,
   });
+  for (const key of result.staleMarks) {
+    delete marks.resumed?.[key];
+    delete marks.fallback?.[key];
+  }
   if (notVerified.length === 0) writeJson(file, { ...cur, marks });
   return {
     milestone: cur.milestone,
