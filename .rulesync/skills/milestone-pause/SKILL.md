@@ -32,7 +32,7 @@ A named milestone that is not open: stop with `Milestone not found or closed: <t
 Run `flow support`.
 
 - `perMilestone: true`: per-milestone pause. Nothing else stops.
-- Otherwise: the repo-wide fallback. Before acting, tell the user which callers do not honor the marker and the blast radius (every milestone stops starting work, issue intake stops, follow-up dispatches to the disabled workflows post `dispatch-failed` handoffs), and ask to confirm. Without a yes, stop and suggest updating the callers to `fbrissi/github-actions` v1.46.0 or later. In a non-interactive run, do not use the fallback: report and stop.
+- Otherwise: the repo-wide fallback. Before acting, tell the user which callers do not honor the marker and the blast radius (every milestone stops starting work, issue intake stops, follow-up dispatches to the disabled workflows post `dispatch-failed` handoffs), and ask to confirm. Without a yes, stop and suggest updating the callers to `fbrissi/github-actions` v1.46.0 or later (or `mega-bilheteria/github-actions` v2.29.0). In a non-interactive run, do not use the fallback: report and stop.
 
 ## 3. Pause
 

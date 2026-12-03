@@ -31,8 +31,23 @@ export const WORK_STARTING_WORKFLOWS = [
   "ai-readiness-review.yml",
   "ai-issue-intake.yml",
 ];
-// First fbrissi/github-actions release whose ai-task.yml honors the pause marker.
-export const PAUSE_RELEASE = "v1.46.0";
+// First release of each wrapper repository whose ai-task.yml honors the pause marker. The mega-bilheteria wrapper runs
+// fbrissi's ai-delivery pause-check, so it also needs the fbrissi release.
+export const PAUSE_RELEASES = { "fbrissi/github-actions": "v1.46.0", "mega-bilheteria/github-actions": "v2.29.0" };
+const parseVersion = (ref) => /^v(\d+)(?:\.(\d+))?(?:\.(\d+))?$/.exec(ref ?? "")?.slice(1).map((part) => (part === undefined ? null : Number(part))) ?? null;
+
+// Whether an `uses:` reference to an ai-task.yml honors the pause marker, given which PAUSE_RELEASES exist.
+export function honorsPause(uses, released = {}) {
+  const [path, ref] = String(uses ?? "").split("@");
+  const owner = Object.keys(PAUSE_RELEASES).find((name) => path.startsWith(`${name}/`));
+  const version = parseVersion(ref);
+  if (!owner || !version || !released["fbrissi/github-actions"] || !released[owner]) return false;
+  const [major, minor, patch] = version;
+  const [needMajor, needMinor, needPatch] = parseVersion(PAUSE_RELEASES[owner]);
+  if (major !== needMajor) return major > needMajor;
+  if (minor === null) return true;
+  return minor > needMinor || (minor === needMinor && (patch ?? 0) >= needPatch);
+}
 const PAUSED = /\n*<!-- ai-delivery paused\b(.*?)-->/s;
 const BLOCKED_STATES = ["business-blocked", "technical-blocked"];
 const HUMAN_LABEL = "ai:needs-human";
@@ -452,29 +467,24 @@ function cmdMilestones(opts) {
 
 function cmdSupport(opts) {
   const repo = repoOf(opts);
-  const released = (() => {
+  const released = Object.fromEntries(Object.entries(PAUSE_RELEASES).map(([owner, tag]) => {
     try {
-      gh(["api", `repos/fbrissi/github-actions/git/ref/tags/${PAUSE_RELEASE}`], { retries: 1 });
-      return true;
+      gh(["api", `repos/${owner}/git/ref/tags/${tag}`], { retries: 1 });
+      return [owner, true];
     } catch {
-      return false;
+      return [owner, false];
     }
-  })();
+  }));
   const callers = PAUSED_STAGES.map((stage) => `ai-${stage}.yml`).concat("ai-orchestrate-on-merge.yml").map((file) => {
     const text = repoFile(opts, repo, `.github/workflows/${file}`);
     if (!text) return { file, present: false };
     const uses = /uses:\s*([^\s#]+ai-task\.yml@[^\s#]+)/.exec(text)?.[1] ?? "";
     // A caller that only dispatches the orchestrate caller is gated there.
     if (!uses && /gh workflow run ai-orchestrate\.yml/.test(text)) return { file, present: true, uses: "", via: "ai-orchestrate.yml", honorsPause: null };
-    const ref = uses.split("@")[1] ?? "";
-    const fbrissi = uses.startsWith("fbrissi/github-actions/");
-    const version = /^v(\d+)(?:\.(\d+))?(?:\.(\d+))?$/.exec(ref);
-    const atLeast = version && (version[2] === undefined ? Number(version[1]) === 1 && released
-      : Number(version[1]) > 1 || (Number(version[1]) === 1 && Number(version[2]) >= 46));
-    return { file, present: true, uses, honorsPause: Boolean(fbrissi && atLeast) };
+    return { file, present: true, uses, honorsPause: honorsPause(uses, released) };
   });
   const present = callers.filter((caller) => caller.present && caller.honorsPause !== null);
-  return { repo, release: PAUSE_RELEASE, released, callers, perMilestone: present.length > 0 && present.every((caller) => caller.honorsPause) };
+  return { repo, releases: PAUSE_RELEASES, released, callers, perMilestone: present.length > 0 && present.every((caller) => caller.honorsPause) };
 }
 
 function cmdPause(opts) {

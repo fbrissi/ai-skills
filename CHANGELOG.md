@@ -3,6 +3,12 @@
 All notable changes to this project are documented here. Release versions follow
 [Semantic Versioning](https://semver.org/).
 
+## v0.23.1
+
+### Fixed
+
+- `milestone-pause` (and `milestone-flow.mjs support`) recognizes the `mega-bilheteria/github-actions` `ai-task.yml` wrapper: callers at `@v2` honor the per-milestone pause once its v2.29.0 and `fbrissi/github-actions` v1.46.0 are released, so mega-bilheteria repositories no longer need the repo-wide fallback then.
+
 ## v0.23.0
 
 ### Added

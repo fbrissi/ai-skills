@@ -129,7 +129,7 @@ Every harness also picks a skill **automatically** when your request matches its
 - `sentry-issues` needs `SENTRY_AUTH_TOKEN` and `SENTRY_ORG` in the environment (optional `SENTRY_BASE_URL`), and `bash`, `curl`, and `jq` for its script, or a Sentry MCP server.
 - `dependency-updates` needs the package managers of the ecosystems it updates, and network access to their registries and release notes.
 - The Social skills need Node.js 22+; `image-cards` needs Docker (or `playwright-core`), `video-shorts` needs `ffmpeg`, `ffprobe`, and Python with `piper-tts`, and `social-review` and the publishers need the platform credentials listed in [social-content.md](social-content.md#environment).
-- The milestone skills (`milestone-pause`, `milestone-resume`, `milestone-watch`, `milestone-watch-cancel`) need Node.js 22+ and `gh` (authenticated); per-milestone pause needs the repository's stage callers on `fbrissi/github-actions` v1.46.0 or later.
+- The milestone skills (`milestone-pause`, `milestone-resume`, `milestone-watch`, `milestone-watch-cancel`) need Node.js 22+ and `gh` (authenticated); per-milestone pause needs the repository's stage callers on `fbrissi/github-actions` v1.46.0 or later, or on the `mega-bilheteria/github-actions` wrapper v2.29.0 or later.
 - `inpi-trademark-watch` needs Ruby and `unzip` to download RPI issues; `flow-video-ad` needs `ffmpeg` and `whisper-cli` to assemble the video.
 
 ## Background

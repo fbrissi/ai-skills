@@ -5,6 +5,7 @@ import {
   classifyComment,
   compare,
   handoffReason,
+  honorsPause,
   main,
   mergeReady,
   parseArgs,
@@ -207,6 +208,24 @@ test("resume marks belong to the handoff they were made for", () => {
 
   // An orphan fallback mark is dropped.
   assert.deepEqual(compare(null, withHandoff("2026-12-03T11:45:00Z"), { marks: { fallback: { "1:implement": NOW } } }).staleMarks, ["1:implement"]);
+});
+
+test("callers honor the pause from the first wrapper release that has it", () => {
+  const both = { "fbrissi/github-actions": true, "mega-bilheteria/github-actions": true };
+  const fbrissi = "fbrissi/github-actions/.github/workflows/ai-task.yml";
+  const mega = "mega-bilheteria/github-actions/.github/workflows/ai-task.yml";
+  assert.equal(honorsPause(`${fbrissi}@v1`, both), true);
+  assert.equal(honorsPause(`${fbrissi}@v1`, { "fbrissi/github-actions": false }), false);
+  assert.equal(honorsPause(`${fbrissi}@v1.46.0`, both), true);
+  assert.equal(honorsPause(`${fbrissi}@v1.45.1`, both), false);
+  assert.equal(honorsPause(`${fbrissi}@v2`, both), true);
+  assert.equal(honorsPause(`${mega}@v2`, both), true);
+  assert.equal(honorsPause(`${mega}@v2.28.1`, both), false);
+  assert.equal(honorsPause(`${mega}@v2.29.0`, both), true);
+  assert.equal(honorsPause(`${mega}@v2`, { "fbrissi/github-actions": false, "mega-bilheteria/github-actions": true }), false);
+  assert.equal(honorsPause(`${mega}@v2`, { "fbrissi/github-actions": true, "mega-bilheteria/github-actions": false }), false);
+  assert.equal(honorsPause(`other/actions/.github/workflows/ai-task.yml@v9`, both), false);
+  assert.equal(honorsPause(`${fbrissi}@main`, both), false);
 });
 
 test("arguments, state dir, and command errors", () => {
