@@ -3,6 +3,12 @@
 All notable changes to this project are documented here. Release versions follow
 [Semantic Versioning](https://semver.org/).
 
+## v0.22.3
+
+### Changed
+
+- This repository's dependency update workflow reads per-stage model variables: `CLAUDE_MODEL_DEPENDENCY_UPDATE`, `CLAUDE_EFFORT_DEPENDENCY_UPDATE`, `OPENCODE_MODEL_DEPENDENCY_UPDATE`, and `OPENCODE_VARIANT_DEPENDENCY_UPDATE` override the generic variables and fall back to them when unset, so nothing changes until one is set. `docs/contributing.md` documents the per-stage variables and `AI_RTK`. No skill or agent change.
+
 ## v0.22.2
 
 ### Changed
