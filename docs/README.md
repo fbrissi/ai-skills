@@ -21,6 +21,10 @@
 | Delivery | [`technical-refinement`](skills/technical-refinement.md) | Technical plan per issue and a cross-issue pass for safe parallel work | Issue plans, dependencies, labels |
 | Delivery | [`readiness-review`](skills/readiness-review.md) | Ready, or back to business or technical refinement, with a reason | Labels, one comment per issue |
 | Delivery | [`delivery-orchestration`](skills/delivery-orchestration.md) | Milestone and task branches, starts unblocked issues up to a limit, opens the milestone PR | Branches, labels, workflow dispatches, PR |
+| Delivery ops | [`milestone-pause`](skills/milestone-pause.md) | Stops new AI work on chosen milestones while work in flight finishes; repo-wide fallback when the callers cannot pause per milestone | Milestone description marker (or disables workflows) |
+| Delivery ops | [`milestone-resume`](skills/milestone-resume.md) | Removes the pause, re-enables workflows when safe, dispatches orchestrate, and retries dispatch-limit handoffs with consent | Milestone description, workflow dispatches, comments |
+| Delivery ops | [`milestone-watch`](skills/milestone-watch.md) | Schedules a low-token recurring watch: progress, stuck items, loops, and actions; merges task PRs into `release/*` or resumes handoffs only when opted in | Schedule; merges and comments only when authorized |
+| Delivery ops | [`milestone-watch-cancel`](skills/milestone-watch-cancel.md) | Cancels a milestone watch and reports the final state | Deletes the schedule |
 | Quality | [`bdd-scenarios`](skills/bdd-scenarios.md) | Maps features and writes Gherkin scenarios with roles, tags, and a coverage matrix | Writes feature files |
 | Quality | [`qa-e2e`](skills/qa-e2e.md) | Runs BDD scenarios in a real browser at desktop and mobile viewports and checks downloaded document content; APPROVED or CHANGES REQUIRED | Writes a QA report |
 | Quality | [`quality-cycle`](skills/quality-cycle.md) | Review + QA → fixes → re-review and re-test until both approve or a round limit | Local commits, cycle log; push once |
@@ -125,6 +129,7 @@ Every harness also picks a skill **automatically** when your request matches its
 - `sentry-issues` needs `SENTRY_AUTH_TOKEN` and `SENTRY_ORG` in the environment (optional `SENTRY_BASE_URL`), and `bash`, `curl`, and `jq` for its script, or a Sentry MCP server.
 - `dependency-updates` needs the package managers of the ecosystems it updates, and network access to their registries and release notes.
 - The Social skills need Node.js 22+; `image-cards` needs Docker (or `playwright-core`), `video-shorts` needs `ffmpeg`, `ffprobe`, and Python with `piper-tts`, and `social-review` and the publishers need the platform credentials listed in [social-content.md](social-content.md#environment).
+- The milestone skills (`milestone-pause`, `milestone-resume`, `milestone-watch`, `milestone-watch-cancel`) need Node.js 22+ and `gh` (authenticated); per-milestone pause needs the repository's stage callers on `fbrissi/github-actions` v1.46.0 or later.
 - `inpi-trademark-watch` needs Ruby and `unzip` to download RPI issues; `flow-video-ad` needs `ffmpeg` and `whisper-cli` to assemble the video.
 
 ## Background

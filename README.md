@@ -11,6 +11,7 @@ Personal library of reusable AI agent skills. Plain [Agent Skills](https://agent
 | PR | [`pr-create`](docs/skills/pr-create.md), [`pr-fix`](docs/skills/pr-fix.md), [`pr-checks`](docs/skills/pr-checks.md), [`review-changes`](docs/skills/review-changes.md) |
 | Orchestration | [`dev`](docs/skills/dev.md), [`ship`](docs/skills/ship.md), [`todo`](docs/skills/todo.md), [`work-cleanup`](docs/skills/work-cleanup.md) |
 | Delivery | [`business-refinement`](docs/skills/business-refinement.md), [`technical-refinement`](docs/skills/technical-refinement.md), [`readiness-review`](docs/skills/readiness-review.md), [`delivery-orchestration`](docs/skills/delivery-orchestration.md) |
+| Delivery ops | [`milestone-pause`](docs/skills/milestone-pause.md), [`milestone-resume`](docs/skills/milestone-resume.md), [`milestone-watch`](docs/skills/milestone-watch.md), [`milestone-watch-cancel`](docs/skills/milestone-watch-cancel.md) ([flow](docs/delivery-flow.md#operate-milestones)) |
 | Quality | [`bdd-scenarios`](docs/skills/bdd-scenarios.md), [`qa-e2e`](docs/skills/qa-e2e.md), [`quality-cycle`](docs/skills/quality-cycle.md) |
 | Operations | [`observability-triage`](docs/skills/observability-triage.md), [`sentry-issues`](docs/skills/sentry-issues.md), [`dependency-updates`](docs/skills/dependency-updates.md), [`merge-risk`](docs/skills/merge-risk.md) |
 | Brazil | [`inpi-trademark-watch`](docs/skills/inpi-trademark-watch.md), [`nfse-technical-note-analysis`](docs/skills/nfse-technical-note-analysis.md) |
