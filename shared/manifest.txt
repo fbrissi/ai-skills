@@ -18,3 +18,6 @@ scripts/drive.mjs  social-review video-shorts
 scripts/social-assets.mjs  social-content-plan image-cards video-shorts social-review
 references/campaign-assets.md  social-content-plan image-cards video-shorts
 scripts/graph.mjs  facebook-publish instagram-publish
+scripts/milestone-flow.mjs  milestone-pause milestone-resume milestone-watch milestone-watch-cancel
+references/milestone-flow.md  milestone-pause milestone-resume milestone-watch
+references/milestone-scheduling.md  milestone-watch milestone-watch-cancel

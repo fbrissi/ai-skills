@@ -3,6 +3,17 @@
 All notable changes to this project are documented here. Release versions follow
 [Semantic Versioning](https://semver.org/).
 
+## v0.23.0
+
+### Added
+
+- `milestone-pause`, `milestone-resume`, `milestone-watch`, and `milestone-watch-cancel` skills operate the AI delivery flow of a repository that uses the `fbrissi/github-actions` workflows, per milestone:
+  - `milestone-pause` writes `<!-- ai-delivery paused since=... by=... mode=... reason=... -->` in the milestone description, which stops new refinement, readiness, and orchestrate work for that milestone while work in flight finishes (needs the stage callers on `fbrissi/github-actions` v1.46.0 or later). On older callers it falls back, after confirmation, to disabling the six work-starting workflows and says that this pauses every milestone.
+  - `milestone-resume` removes the pause, re-enables the workflows when no other milestone holds a repo-wide pause, dispatches orchestrate, and resumes dispatch-limit handoffs only with consent.
+  - `milestone-watch` schedules a recurring watch (the client's scheduler, every 30 or 60 minutes) that reports progress, stuck items, loops, and actions. It only reports unless the user opts in to merging task PRs into `release/*` (approval on the head, AI QA, every check green) or resuming dispatch-limit handoffs, never merges into the base branch, and treats a failed or empty GitHub answer as not verified.
+  - `milestone-watch-cancel` deletes the watch and reports the final state.
+- Shared `scripts/milestone-flow.mjs` reads a milestone with a few targeted `gh` queries and prints compact JSON (milestones in progress or paused, pause support of the callers, pause and unpause, a snapshot compared with the previous run, watch registry), with unit tests in `tests/milestone/`.
+
 ## v0.22.3
 
 ### Changed
