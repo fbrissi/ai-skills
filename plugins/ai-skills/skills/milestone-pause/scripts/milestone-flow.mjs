@@ -6,6 +6,7 @@
 // Usage (from the repository root):
 //   milestone-flow.mjs milestones [--filter in-progress|paused|all]
 //   milestone-flow.mjs support
+//   milestone-flow.mjs report --milestone <title>
 //   milestone-flow.mjs pause --milestone <title> --by <login> --reason <text> [--mode milestone|repo-wide]
 //   milestone-flow.mjs unpause --milestone <title>
 //   milestone-flow.mjs snapshot --milestone <title> [--pending-minutes 45] [--lag-minutes 30]
@@ -454,6 +455,63 @@ function fetchRaw(repo, milestone, branch) {
   };
 }
 
+// ---------- report ----------
+
+const hoursBetween = (from, to) => Math.max(0, Math.round(((Date.parse(to) - Date.parse(from)) / 3600000) * 10) / 10);
+const percent = (part, whole) => (whole > 0 ? Math.round((part / whole) * 1000) / 10 : 0);
+
+// Progress of one milestone from its issues (REST issue objects; pull requests are ignored). Closed as not planned is
+// reported as `dropped` and left out of the totals. Active hours run from the milestone's creation (to its close, when
+// closed), minus the current pause. The estimate extrapolates the average pace so far, so it is `low` confidence under
+// 3 finished issues and absent with none.
+export function buildReport(milestone, issues, now) {
+  const own = issues.filter((issue) => !issue.pull_request);
+  const dropped = own.filter((issue) => issue.state === "closed" && issue.state_reason === "not_planned");
+  const counted = own.filter((issue) => !dropped.includes(issue));
+  const done = counted.filter((issue) => issue.state === "closed");
+  const open = counted.filter((issue) => issue.state === "open");
+  const byStatus = {};
+  for (const issue of open) {
+    const label = (issue.labels ?? []).map((item) => (typeof item === "string" ? item : item.name))
+      .find((name) => /(^|:)(needs-business-refinement|business-blocked|needs-technical-refinement|technical-blocked|needs-review|ready|in-progress|in-review)$/.test(name));
+    const status = label ? label.replace(/^.*:/, "") : "no-status";
+    byStatus[status] = (byStatus[status] ?? 0) + 1;
+  }
+  const pause = parsePause(milestone.description);
+  const end = milestone.state === "closed" && milestone.closed_at ? milestone.closed_at : now;
+  const elapsed = hoursBetween(milestone.created_at, end);
+  const pausedHours = pause?.since && milestone.state !== "closed" ? Math.min(elapsed, hoursBetween(pause.since, now)) : 0;
+  const activeHours = Math.round((elapsed - pausedHours) * 10) / 10;
+  let etaHours = null;
+  if (open.length === 0) etaHours = 0;
+  else if (done.length > 0 && activeHours > 0) etaHours = Math.round((open.length / (done.length / activeHours)) * 10) / 10;
+  const etaAt = etaHours === null || milestone.state === "closed" ? "" : new Date(Date.parse(now) + etaHours * 3600000).toISOString().replace(/\.\d+Z$/, "Z");
+  return {
+    milestone: milestone.title,
+    url: milestone.html_url,
+    state: milestone.state,
+    total: counted.length,
+    done: done.length,
+    remaining: open.length,
+    dropped: dropped.length,
+    percentDone: percent(done.length, counted.length),
+    percentRemaining: percent(open.length, counted.length),
+    remainingByStatus: byStatus,
+    blocked: (byStatus["business-blocked"] ?? 0) + (byStatus["technical-blocked"] ?? 0),
+    createdAt: milestone.created_at,
+    dueOn: milestone.due_on ?? "",
+    hoursSinceCreated: elapsed,
+    pausedHours,
+    activeHours,
+    paused: pause,
+    etaHours,
+    etaAt,
+    etaConfidence: etaHours === null ? "none" : open.length === 0 ? "complete" : done.length < 3 ? "low" : "ok",
+    afterDue: Boolean(etaAt && milestone.due_on && Date.parse(etaAt) > Date.parse(milestone.due_on)),
+    generatedAt: now,
+  };
+}
+
 // ---------- state ----------
 
 export function stateDir(repo, env = process.env) {
@@ -527,6 +585,13 @@ function cmdSupport(opts) {
   });
   const present = callers.filter((caller) => caller.present && caller.honorsPause !== null);
   return { repo, release: PAUSE_RELEASE, callers, unverified: callers.filter((caller) => caller.verified === false).map((caller) => caller.file), perMilestone: present.length > 0 && present.every((caller) => caller.honorsPause) };
+}
+
+function cmdReport(opts) {
+  const repo = repoOf(opts);
+  const milestone = findMilestone(repo, opts.milestone);
+  const issues = ghJson(["api", "--paginate", "--slurp", `repos/${repo}/issues?milestone=${milestone.number}&state=all&per_page=100`]).flat();
+  return buildReport(milestone, issues, new Date().toISOString().replace(/\.\d+Z$/, "Z"));
 }
 
 function cmdPause(opts) {
@@ -667,6 +732,7 @@ export function parseArgs(argv) {
 const COMMANDS = {
   milestones: cmdMilestones,
   support: cmdSupport,
+  report: cmdReport,
   pause: cmdPause,
   unpause: cmdUnpause,
   snapshot: cmdSnapshot,
@@ -675,7 +741,7 @@ const COMMANDS = {
   "watch-remove": cmdWatchRemove,
   "watch-list": cmdWatchList,
 };
-const REQUIRED = { pause: ["milestone", "by"], unpause: ["milestone"], snapshot: ["milestone"], mark: ["milestone"], "watch-add": ["milestone"], "watch-remove": ["milestone"] };
+const REQUIRED = { report: ["milestone"], pause: ["milestone", "by"], unpause: ["milestone"], snapshot: ["milestone"], mark: ["milestone"], "watch-add": ["milestone"], "watch-remove": ["milestone"] };
 
 export function main(argv = process.argv.slice(2)) {
   const { command, opts } = parseArgs(argv);

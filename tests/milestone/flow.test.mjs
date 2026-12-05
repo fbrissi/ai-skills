@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  buildReport,
   buildSnapshot,
   classifyComment,
   compare,
@@ -269,6 +270,43 @@ test("fbrissi callers are judged by version without reading files", () => {
 test("the profile can declare per-milestone pause", () => {
   assert.equal(readProfile("- Pause: per-milestone\n").pause, "per-milestone");
   assert.equal(readProfile("").pause, "");
+});
+
+test("report counts finished and remaining issues and estimates the time left", () => {
+  const issue = (number, state, labels = [], extra = {}) => ({ number, state, labels: labels.map((name) => ({ name })), ...extra });
+  const milestone = { title: "v1.2", state: "open", created_at: "2026-12-01T00:00:00Z", due_on: "2026-12-10T00:00:00Z", description: "", html_url: "u" };
+  const issues = [
+    issue(1, "closed"), issue(2, "closed"), issue(3, "closed"),
+    issue(4, "closed", [], { state_reason: "not_planned" }),
+    issue(5, "open", ["ai:in-progress"]), issue(6, "open", ["ai:ready"]), issue(7, "open", ["ai:technical-blocked"]), issue(8, "open"),
+    issue(9, "open", [], { pull_request: {} }),
+  ];
+  const report = buildReport(milestone, issues, "2026-12-03T00:00:00Z");
+  assert.deepEqual([report.total, report.done, report.remaining, report.dropped], [7, 3, 4, 1]);
+  assert.deepEqual([report.percentDone, report.percentRemaining], [42.9, 57.1]);
+  assert.deepEqual(report.remainingByStatus, { "in-progress": 1, ready: 1, "technical-blocked": 1, "no-status": 1 });
+  assert.equal(report.blocked, 1);
+  assert.equal(report.activeHours, 48);
+  assert.equal(report.etaHours, 64);
+  assert.equal(report.etaAt, "2026-12-05T16:00:00Z");
+  assert.equal(report.etaConfidence, "ok");
+  assert.equal(report.afterDue, false);
+
+  // The current pause is not active time.
+  const paused = buildReport({ ...milestone, description: "<!-- ai-delivery paused since=2026-12-02T00:00:00Z by=a mode=milestone reason=x -->" }, issues, "2026-12-03T00:00:00Z");
+  assert.deepEqual([paused.pausedHours, paused.activeHours, paused.etaHours], [24, 24, 32]);
+
+  // Nothing finished: no estimate. Everything finished: zero.
+  assert.equal(buildReport(milestone, [issue(1, "open")], NOW).etaHours, null);
+  assert.equal(buildReport(milestone, [issue(1, "open")], NOW).etaConfidence, "none");
+  assert.equal(buildReport(milestone, [issue(1, "closed", [], {}), issue(2, "closed")], NOW).etaConfidence, "complete");
+  assert.equal(buildReport(milestone, [issue(1, "closed"), issue(2, "open")], NOW).etaConfidence, "low");
+
+  // A closed milestone stops counting at its close; an empty one has no percentages.
+  const closed = buildReport({ ...milestone, state: "closed", closed_at: "2026-12-02T00:00:00Z" }, [issue(1, "closed")], NOW);
+  assert.deepEqual([closed.activeHours, closed.etaAt], [24, ""]);
+  assert.equal(buildReport(milestone, [], NOW).percentDone, 0);
+  assert.throws(() => main(["report"]), /report needs --milestone/);
 });
 
 test("arguments, state dir, and command errors", () => {

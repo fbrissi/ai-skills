@@ -3,7 +3,11 @@
 All notable changes to this project are documented here. Release versions follow
 [Semantic Versioning](https://semver.org/).
 
-## v0.23.1
+## v0.24.0
+
+### Added
+
+- `milestone-report` skill reports the progress of one or more milestones: issues done and remaining as counts and percentages, remaining work by status, hours active, and an estimate of the time left (average pace so far, with a confidence level). Read-only, backed by a new `milestone-flow.mjs report` command.
 
 ### Fixed
 

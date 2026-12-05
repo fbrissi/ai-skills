@@ -148,12 +148,13 @@ Skills that stop in CI write their own blocker comment the same way: they mentio
 
 ## Operate milestones
 
-Four skills operate a running flow per milestone from a person's session, with `gh`:
+Five skills operate a running flow per milestone from a person's session, with `gh`:
 
 - [`milestone-pause`](skills/milestone-pause.md) writes `<!-- ai-delivery paused since=... by=... mode=... reason=... -->` in the milestone description. With the stage callers on `fbrissi/github-actions` v1.46.0 or later (or a wrapper whose `ai-task.yml` gates on the marker), refinement, readiness, and orchestrate skip that milestone while implement, review, QA, PR Fix, and merge decision finish ([Pause a milestone](https://github.com/fbrissi/github-actions#pause-a-milestone)). On older callers it falls back, with confirmation, to disabling the six work-starting workflows, which pauses every milestone.
 - [`milestone-resume`](skills/milestone-resume.md) removes the marker (re-enabling the workflows when no other milestone holds a repo-wide pause), dispatches orchestrate, and resumes dispatch-limit handoffs only when you agree.
 - [`milestone-watch`](skills/milestone-watch.md) schedules a recurring watch (every 30 or 60 minutes) that reports progress, stuck items, loops, and actions with links. It only reports unless you opt in to merging task PRs into `release/*` (approval on the head, AI QA, and every check green) or resuming dispatch-limit handoffs; it never merges into the base branch.
 - [`milestone-watch-cancel`](skills/milestone-watch-cancel.md) stops it and reports the final state.
+- [`milestone-report`](skills/milestone-report.md) reports a milestone's progress on demand: issues done and remaining (counts and percentages), remaining work by status, hours active, and an estimated time left. Read-only.
 
 ## Instructions
 
