@@ -27,12 +27,22 @@ Stop with `Missing implementation request` if there is no source.
 ## 2. Implement
 
 - Make the smallest change that fully meets the acceptance criteria. Follow existing patterns.
-- Add or update tests where the project has tests for that area.
+- Add or update tests where the project has tests for that area, covering the branches (success, error, empty, and edge paths) of every new or changed file.
 - Note follow-ups that are out of scope instead of doing them.
 
 ## 3. Validate
 
 Run the narrowest relevant project-native checks: changed-area tests, lint, typecheck, build. Use documented commands (`package.json`, `Makefile`, `AGENTS.md`). If a category has no command, say so instead of inventing one. **Stop** on failure: report it, and do not ship.
+
+### Never reduce existing coverage
+
+Test coverage may not go down. Before you hand off or open or update a PR, run the project's coverage commands for every stack you touched (the ones the project documents in its profile, `AGENTS.md`, `package.json`, or CI workflow; for example a frontend and a backend coverage script) and compare with the base:
+
+1. The global figures must not fall below the base branch's or the project's configured threshold, whichever is higher. A change that lowers a global figure is not done, even when every test passes and the threshold still holds; never lower or bypass a threshold, and never exclude files to make it pass.
+2. Every new or changed file must have its branches covered by tests you wrote. Add the missing tests, then run coverage again.
+3. If a coverage command cannot run, or the project has none for the touched stack, say so under `Validation` instead of skipping silently. When coverage is already below the threshold on the base, do not make it worse, and report the gap.
+
+A coverage failure caught here costs minutes; caught in CI it costs a whole fix round.
 
 ## 4. Ship (only if requested)
 
@@ -44,6 +54,7 @@ If the `ship` skill is available, follow it, passing the ticket URL. Otherwise: 
 Implemented: <brief>
 Changed: <files or areas>
 Validation: <commands and results>
+Coverage: <commands, global before -> after per stack, or why not run>
 Follow-ups: <out-of-scope items, if any>
 Next: <ready to ship on <branch> | PR <url>>
 ```

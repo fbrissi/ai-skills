@@ -34,7 +34,7 @@ Save `loadedAt` as the **checkpoint**. Never run extra `gh` calls just to redisc
 ## 2. Align the branch
 
 1. Stop if `git status --porcelain` shows uncommitted changes; ask the user to commit or stash them first (non-interactive: a blocker comment on the PR). Then `gh pr checkout <number>`. Stop if the current branch is not `pr.head`.
-2. `git fetch origin <pr.base>`. If `git merge-base --is-ancestor origin/<pr.base> HEAD` fails, merge (never rebase or force-push) and resolve conflicts from repo context. Stop if conflicts cannot be resolved safely.
+2. `git fetch origin <pr.base>`. If `git merge-base --is-ancestor origin/<pr.base> HEAD` fails, merge (never rebase or force-push) and resolve conflicts from repo context. Stop if conflicts cannot be resolved safely. A merge can drop coverage on its own (the base brings code your branch's tests do not cover, or the merge resolution loses tests), so after every base merge run the project's coverage commands for the stacks the PR touches (as the `dev` skill's `Never reduce existing coverage` says: the project documents them in its profile, `AGENTS.md`, `package.json`, or CI workflow) **before you push**. If a global figure fell below the base's or the configured threshold, add the missing tests for the merged code first. Never push a merge that lowers coverage, and never lower or bypass a threshold.
 3. Get the diff in scope: `git diff --stat origin/<pr.base>...HEAD`, plus `git diff origin/<pr.base>...HEAD -- <path>` for the files that the feedback touches.
 
 ## 3. Assess each item
@@ -64,7 +64,20 @@ Read the **whole thread**: later replies often settle or change the request. Whe
 - Fix only `actionable` items and confirmed CI failures. Order: correctness, security, contracts, required CI, then the rest.
 - Minimal changes, following existing patterns. No drive-by refactors.
 - Run the narrowest relevant project checks (changed-area tests, lint, typecheck, build). If a category has no command, say so instead of inventing one.
+- A fix never reduces coverage: when the PR touches code, run the coverage commands too (step 2.2) and cover the branches of every file you add or change. For a failing coverage check, read the log for the figure and the files below the threshold, and write tests for those branches rather than only re-running.
+- **Verify what failed before you push.** Run the exact thing that failed, not only the nearest suite: the specific scenario with the runner's filter (for example a BDD or Playwright title or tag filter), the failing test file, or the coverage command limited to the touched files. Push only when it passes. When it cannot run here (missing service, browser, credential, or stack), do not push a guess: record in the ledger and the reply why it could not run and what evidence you have instead, and treat the item as unverified. A fix pushed without running its own failure is how one scenario consumes several rounds.
 - **Stop** before committing or replying if validation fails.
+
+## 4b. Ledger and diagnostic round
+
+Keep one **ledger** per PR: a single PR comment (created once, edited in place, never duplicated) whose first line is `<!-- ai-pr-fix-ledger v1 -->` and last line `<!-- /ai-pr-fix-ledger -->`, with a table, one row per finding: `id | source | finding | attempts (round: what was tried -> result) | status`, where status is `open`, `fixed`, `refused`, `env`, or `escalated`. Update it after every round, before the replies. A round starts by reading it: never retry an attempt the ledger already shows failed, and never rediscover a finding it lists.
+
+**Round 4 (and any later one) is diagnostic.** Rounds 1 to 3 fix; a fourth means the loop does not converge. Do not push another guess. Read the ledger and the PR, then:
+
+1. Classify why it does not converge, with evidence per finding: `environment` (the check fails for a limit outside the diff), `false positive` (the finding does not hold on the current head; verify locally, as `review-changes` says), `conflicting demands` (two reviews or checks ask for incompatible things), or `scope too big` (the PR does more than one reviewer can settle).
+2. You may **refuse** a finding when the evidence shows it is a false positive, an environment limit, or out of scope: mark it `refused` in the ledger and reply with the justification (what you ran, what it showed).
+3. For what remains, take the smallest step that can converge: ask for a re-review of **only the open findings** (name them), or propose splitting the PR or reverting the part that keeps failing. Do it only inside the PR's scope; a split or revert that changes scope is proposed, not done.
+4. If the next pass would still be a guess, **escalate** with a closed question and a recommendation: post one comment with the ledger summary, the classification, and two options (A: recommended, B: the alternative), each with its consequence, and mention the requester. Mark the open rows `escalated` and stop, as [references/non-interactive.md](references/non-interactive.md) says for blockers. An escalation never waits silently: a run that ends without a push ends with this comment.
 
 ## 5. Approval gate (`review` mode only)
 
@@ -101,5 +114,18 @@ PR #<n>: <complete | waiting for clarification | stopped: reason>
 - Fixed: <count>  Declined: <count>  Awaiting clarification: <count>
 - Replies posted: <count>
 - Validation: <commands and results>
+- Verified before push: <the failing scenario/test/coverage command and result | could not run: why>
+- Ledger: <comment URL, rows open/fixed/refused/env/escalated>  Diagnostic round: <no | yes: classification, escalated A/B>
 - Pushed: <yes/no>  Passes: <n> (loop only)
 ```
+
+In a non-interactive run, finish the final message with these machine-read lines (a workflow gate parses them; keep each on one line, exactly in this form), after the block above:
+
+```text
+pr-fix-fixed: <id>: <what was fixed>                      (one per fixed finding)
+pr-fix-unfixed: <environment|defect>: <id>: <reason>      (one per finding left open)
+pr-fix-diagnosis: <environment|false-positive|conflicting-requirements|scope>   (diagnostic round only)
+pr-fix-question: <closed question, options A) and B), recommendation>           (diagnostic round that escalates; single line)
+```
+
+`environment` means the finding fails for a limit outside the diff; `defect` means a real problem you could not fix. A run signalled as a diagnostic round ("This is a diagnostic round" in the prompt) follows step 4b even before round 4.

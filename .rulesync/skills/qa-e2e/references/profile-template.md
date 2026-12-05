@@ -36,6 +36,10 @@ Copy this template to `docs/ai/qa-e2e.md` in your repository and fill it in.
 - Document readers: <format -> project helper, script, dev dependency, or skill; e.g. pdf -> scripts/pdf-text.mjs, xlsx -> xlsx skill | none>   # tried before other skills and the built-in fallback
 - Automated document assertions: <E2E steps or tests that check document content, or none>
 
+## Environment limits
+- <@tag -> what the stack lacks and the command that runs it on demand | none>   # for example: @fiscal -> no signing certificate or external provider on the CI stack; @cron -> no scheduler on the stack, run the job with <command to run one scheduled job>; @external-lambda -> no function runtime on the CI stack
+- Run the whole schedule: <command, only on a disposable, freshly seeded stack with test data | never>   # `@cron` scenarios trigger the job on demand; failures caused only by these limits are reported as known gaps, never as CHANGES REQUIRED
+
 ## Viewports
 - Desktop: <1440x900>
 - Mobile: <375x812>

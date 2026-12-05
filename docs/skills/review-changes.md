@@ -23,6 +23,7 @@ High-signal code review with a 1-5 star grade and severity-ranked findings. Work
 ## What it does
 
 1. Loads the scope: git diff, or `scripts/pr-context.sh` plus a referenced ticket for PRs. If the ticket cannot be loaded (for example a Jira key in CI with no Jira access), it reviews the diff alone and adds a `Ticket: <ref> not loaded` line instead of stopping.
+   The diff is always computed locally (`git fetch`, then `git diff origin/<base>...<head>`), never taken from the hosting API, which can lag after a push or merge. A claim that a merge removed or reverted code is checked with `git diff <previously approved parent> <head> -- <files>` first; an empty diff drops the finding.
 2. Reads the nearest `AGENTS.md`/`CLAUDE.md` (binding criteria) and every changed file in full.
 3. Reports only material defects that have a concrete failure mode: correctness, security, contracts, migrations, concurrency, partial updates, stale references.
 4. On PRs it skips concerns that are already settled (resolved threads, author-declined items, its own earlier reviews) unless new code reopens them. On a re-review it publishes, it resolves its own earlier threads whose finding the current head fixes (with a one-line reply), and never touches threads people started.

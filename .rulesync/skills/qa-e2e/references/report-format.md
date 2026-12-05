@@ -11,6 +11,7 @@ Load this when writing the report. Keep the headings; drop sections that are emp
 - Scenarios: <folder or tags>
 - Viewports: desktop <1440x900>, mobile <375x812>
 - Verdict: **<APPROVED | CHANGES REQUIRED>**
+- Known gaps: <n | none>
 - Mode: <browser | targeted validation (no E2E setup) | static checks (no runtime change) | blocked by the environment>
 
 ## Summary
@@ -50,6 +51,14 @@ Every document downloaded or received during the run, with only the values check
 - Actual: the "Invite" button is shown and opens the invite form.
 - Evidence: <report-name>/f1-member-invite.png; console: none; request: none
 - Suggested area: <route, view, or permission check, if obvious; otherwise omit>
+
+## Known gaps
+
+Scenarios the stack cannot run because of a documented environment limit, proven not to come from the change (criteria in `known-gaps.md`). They do not affect the verdict.
+
+| Scenario | Tag | Environment limit | Proof | Diff check |
+| --- | --- | --- | --- | --- |
+| [Issue a service invoice](docs/bdd/billing/invoice.feature) | @fiscal | no signing certificate on the CI stack | same failure on base `<sha>`: <run or log link> | changed files do not touch billing |
 
 ## Not covered
 

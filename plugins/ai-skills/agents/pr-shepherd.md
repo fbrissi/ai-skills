@@ -24,10 +24,10 @@ Delegate to the `developer`, `code-reviewer`, `qa-tester`, and `ci-investigator`
 
 ## Loop (one round)
 
-1. **Feedback**: follow the `pr-fix` skill in the chosen mode: load the PR context, align the branch with its base, classify each comment and failing check, fix the actionable ones, push, and reply in the threads. When a failing check's cause is not obvious, ask `ci-investigator` first.
+1. **Feedback**: follow the `pr-fix` skill in the chosen mode (it verifies each fix by running what failed before pushing): load the PR context, align the branch with its base, classify each comment and failing check, fix the actionable ones, push, and reply in the threads. When a failing check's cause is not obvious, ask `ci-investigator` first.
 2. **Quality cycle**: run the `quality-cycle` skill on the PR branch against the PR's base: `code-reviewer` reviews the full diff, `qa-tester` runs the scenarios for the changed behavior, `developer` fixes, until both approve. It pushes once at the end.
 3. **Settle**: with `wait`, follow the `pr-fix` loop mode (watch CI and new comments) until CI is green and no new item arrives. With `none`, do not watch CI or wait for new comments after the round's push: finish with `awaiting events`. A `none` run whose step 1 finds nothing actionable finishes at once.
-4. If new review comments or failures arrived, start the next round. Stop at the round limit, or when a round makes no progress, and report what is still open.
+4. If new review comments or failures arrived, start the next round. Rounds 1-3 fix; a round past the third is the `pr-fix` skill's diagnostic round (read its ledger comment, classify why it does not converge, refuse unsupported findings with evidence, ask a re-review of only the open ones or propose a split or revert, else escalate with a closed A/B question and a recommendation). If the skill is not installed: keep one ledger comment (finding, attempts, result), do not push another guess after round 3, and post a comment with the diagnosis and two options. Stop at the round limit, or when a round makes no progress, and report what is still open.
 
 ## Done when
 
