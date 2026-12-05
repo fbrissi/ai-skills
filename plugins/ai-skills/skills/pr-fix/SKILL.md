@@ -117,3 +117,14 @@ PR #<n>: <complete | waiting for clarification | stopped: reason>
 - Ledger: <comment URL, rows open/fixed/refused/env/escalated>  Diagnostic round: <no | yes: classification, escalated A/B>
 - Pushed: <yes/no>  Passes: <n> (loop only)
 ```
+
+In a non-interactive run, finish the final message with these machine-read lines (a workflow gate parses them; keep each on one line, exactly in this form), after the block above:
+
+```text
+pr-fix-fixed: <id>: <what was fixed>                      (one per fixed finding)
+pr-fix-unfixed: <environment|defect>: <id>: <reason>      (one per finding left open)
+pr-fix-diagnosis: <environment|false-positive|conflicting-requirements|scope>   (diagnostic round only)
+pr-fix-question: <closed question, options A) and B), recommendation>           (diagnostic round that escalates; single line)
+```
+
+`environment` means the finding fails for a limit outside the diff; `defect` means a real problem you could not fix. A run signalled as a diagnostic round ("This is a diagnostic round" in the prompt) follows step 4b even before round 4.

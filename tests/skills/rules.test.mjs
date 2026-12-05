@@ -29,7 +29,7 @@ test("pr-fix: run coverage after a base merge, before the push", () => {
 });
 
 test("pr-fix: verify before push, ledger, diagnostic round", () => {
-  has("skills/pr-fix/SKILL.md", /Verify what failed before you push/, /ai-pr-fix-ledger v1/, /Round 4 .* is diagnostic/, /refuse/, /only the open findings/, /closed question and a recommendation/);
+  has("skills/pr-fix/SKILL.md", /Verify what failed before you push/, /ai-pr-fix-ledger v1/, /Round 4 .* is diagnostic/, /refuse/, /only the open findings/, /closed question and a recommendation/, /pr-fix-fixed:/, /pr-fix-unfixed:/, /pr-fix-diagnosis:/, /pr-fix-question:/, /This is a diagnostic round/);
   has("subagents/pr-shepherd.md", /diagnostic round/, /two options/);
 });
 
