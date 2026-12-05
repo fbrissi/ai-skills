@@ -20,7 +20,7 @@ jobs:
   pr-fix:
     name: PR Fix
     if: github.ref == 'refs/heads/main'
-    uses: fbrissi/github-actions/.github/workflows/pr-fix.yml@v1
+    uses: fbrissi/github-actions/.github/workflows/pr-fix.yml@v2
     permissions:
       checks: write
       issues: read
@@ -31,6 +31,8 @@ jobs:
       # The dependency updates (hotfix/ and bugfix/ into main); other pull requests opt in with the ai:auto-fix label.
       branch-prefixes: hotfix/ bugfix/
       max-rounds: 3
+      # Past max-rounds a green head gets the merge decision instead of an escalation (github-actions v2).
+      merge-workflow: merge-decision.yml
       # Also fixes the QA report of the newest failing AI QA check run on the head commit (qa.yml).
       qa-check-name: AI QA
       environment: code-review

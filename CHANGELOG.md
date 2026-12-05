@@ -3,6 +3,12 @@
 All notable changes to this project are documented here. Release versions follow
 [Semantic Versioning](https://semver.org/).
 
+## v0.25.2
+
+### Changed
+
+- This repository's workflow callers use `fbrissi/github-actions` `@v2` (was `@v1`); `pr-fix` passes `merge-workflow: merge-decision.yml`.
+
 ## v0.25.1
 
 ### Changed
