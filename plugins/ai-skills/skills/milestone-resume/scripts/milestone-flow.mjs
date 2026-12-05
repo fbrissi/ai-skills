@@ -31,22 +31,48 @@ export const WORK_STARTING_WORKFLOWS = [
   "ai-readiness-review.yml",
   "ai-issue-intake.yml",
 ];
-// First release of each wrapper repository whose ai-task.yml honors the pause marker. The mega-bilheteria wrapper runs
-// fbrissi's ai-delivery pause-check, so it also needs the fbrissi release.
-export const PAUSE_RELEASES = { "fbrissi/github-actions": "v1.46.0", "mega-bilheteria/github-actions": "v2.29.0" };
+// First fbrissi/github-actions release whose ai-task.yml honors the pause marker: it runs `ai-delivery pause-check`.
+export const PAUSE_RELEASE = "v1.46.0";
+export const PAUSE_REPO = "fbrissi/github-actions";
+const PAUSE_STEP = /\bpause-check\b/;
 const parseVersion = (ref) => /^v(\d+)(?:\.(\d+))?(?:\.(\d+))?$/.exec(ref ?? "")?.slice(1).map((part) => (part === undefined ? null : Number(part))) ?? null;
 
-// Whether an `uses:` reference to an ai-task.yml honors the pause marker, given which PAUSE_RELEASES exist.
-export function honorsPause(uses, released = {}) {
-  const [path, ref] = String(uses ?? "").split("@");
-  const owner = Object.keys(PAUSE_RELEASES).find((name) => path.startsWith(`${name}/`));
+// `owner/repo/path@ref` -> { repo, path, ref }; null for anything else.
+export function parseUses(uses) {
+  const match = /^([^/\s@]+\/[^/\s@]+)\/([^\s@]+)@([^\s#]+)$/.exec(String(uses ?? ""));
+  return match ? { repo: match[1], path: match[2], ref: match[3] } : null;
+}
+
+// Whether a version ref of PAUSE_REPO has the pause gate: true, false, or null when the ref is not a version (a branch).
+export function versionHonors(ref, released) {
   const version = parseVersion(ref);
-  if (!owner || !version || !released["fbrissi/github-actions"] || !released[owner]) return false;
+  if (!version) return null;
   const [major, minor, patch] = version;
-  const [needMajor, needMinor, needPatch] = parseVersion(PAUSE_RELEASES[owner]);
+  const [needMajor, needMinor, needPatch] = parseVersion(PAUSE_RELEASE);
   if (major !== needMajor) return major > needMajor;
-  if (minor === null) return true;
+  if (minor === null) return Boolean(released);
   return minor > needMinor || (minor === needMinor && (patch ?? 0) >= needPatch);
+}
+
+// Whether the workflow a caller `uses:` implements the pause gate, found in the wrapper itself: true, false, or null
+// when it cannot be read (not verified). PAUSE_REPO tags are judged by version. Anything else is read at its ref and
+// honors the pause when it runs `pause-check` or calls a workflow or action that does, one level down. `readFile(repo,
+// path, ref)` returns the text or "" and `released()` says whether PAUSE_RELEASE exists.
+export function honorsPause(uses, { readFile, released = () => false }, level = 0, from = null) {
+  const target = parseUses(uses) ?? (from && /^\.\/.+/.test(String(uses)) ? { ...from, path: String(uses).slice(2) } : null);
+  if (!target) return false;
+  if (target.repo === PAUSE_REPO) {
+    const byVersion = versionHonors(target.ref, released());
+    if (byVersion !== null) return byVersion;
+  }
+  const text = readFile(target.repo, target.path, target.ref);
+  if (!text) return null;
+  if (PAUSE_STEP.test(text)) return true;
+  if (level >= 1) return false;
+  const nested = [...text.matchAll(/^\s*-?\s*uses:\s*([^\s#]+)/gm)].map((match) => match[1])
+    .filter((ref) => /^\.\/.+\.ya?ml$/.test(ref) || (parseUses(ref) && /\.ya?ml@|ai-delivery/.test(ref)));
+  const found = nested.map((ref) => honorsPause(ref, { readFile, released }, level + 1, target));
+  return found.includes(true) ? true : found.includes(null) ? null : false;
 }
 const PAUSED = /\n*<!-- ai-delivery paused\b(.*?)-->/s;
 const BLOCKED_STATES = ["business-blocked", "technical-blocked"];
@@ -67,6 +93,7 @@ export function readProfile(text = "") {
   const line = (name) => new RegExp(`^\\s*-\\s*${name}:\\s*(.+?)\\s*$`, "mi").exec(text)?.[1]?.replace(/^`|`$/g, "") ?? "";
   return {
     baseBranch: line("Base branch"),
+    pause: line("Pause").toLowerCase(),
     releaseBranchTemplate: line("Release branch template") || "release/{slug}",
     implementWorkflow: line("Implement workflow") || "ai-implement.yml",
     maxParallel: Number(line("Max parallel")) || 3,
@@ -467,24 +494,39 @@ function cmdMilestones(opts) {
 
 function cmdSupport(opts) {
   const repo = repoOf(opts);
-  const released = Object.fromEntries(Object.entries(PAUSE_RELEASES).map(([owner, tag]) => {
-    try {
-      gh(["api", `repos/${owner}/git/ref/tags/${tag}`], { retries: 1 });
-      return [owner, true];
-    } catch {
-      return [owner, false];
-    }
-  }));
+  const cache = new Map();
+  const memo = (key, load) => (cache.has(key) ? cache.get(key) : cache.set(key, load()).get(key));
+  const deps = {
+    released: () => memo("released", () => {
+      try {
+        gh(["api", `repos/${PAUSE_REPO}/git/ref/tags/${PAUSE_RELEASE}`], { retries: 1 });
+        return true;
+      } catch {
+        return false;
+      }
+    }),
+    readFile: (from, path, ref) => memo(`${from}/${path}@${ref}`, () => {
+      try {
+        return Buffer.from(gh(["api", `repos/${from}/contents/${path}?ref=${encodeURIComponent(ref)}`, "--jq", ".content"], { retries: 0 }).trim(), "base64").toString("utf8");
+      } catch {
+        return "";
+      }
+    }),
+  };
+  const declared = profileOf(opts, repo).pause === "per-milestone";
   const callers = PAUSED_STAGES.map((stage) => `ai-${stage}.yml`).concat("ai-orchestrate-on-merge.yml").map((file) => {
     const text = repoFile(opts, repo, `.github/workflows/${file}`);
     if (!text) return { file, present: false };
     const uses = /uses:\s*([^\s#]+ai-task\.yml@[^\s#]+)/.exec(text)?.[1] ?? "";
     // A caller that only dispatches the orchestrate caller is gated there.
     if (!uses && /gh workflow run ai-orchestrate\.yml/.test(text)) return { file, present: true, uses: "", via: "ai-orchestrate.yml", honorsPause: null };
-    return { file, present: true, uses, honorsPause: honorsPause(uses, released) };
+    const honored = honorsPause(uses, deps);
+    // `- Pause: per-milestone` in the profile stands in for a wrapper that cannot be read.
+    if (honored === null) return { file, present: true, uses, honorsPause: declared, verified: false, ...(declared ? { declaredByProfile: true } : {}) };
+    return { file, present: true, uses, honorsPause: honored };
   });
   const present = callers.filter((caller) => caller.present && caller.honorsPause !== null);
-  return { repo, releases: PAUSE_RELEASES, released, callers, perMilestone: present.length > 0 && present.every((caller) => caller.honorsPause) };
+  return { repo, release: PAUSE_RELEASE, callers, unverified: callers.filter((caller) => caller.verified === false).map((caller) => caller.file), perMilestone: present.length > 0 && present.every((caller) => caller.honorsPause) };
 }
 
 function cmdPause(opts) {

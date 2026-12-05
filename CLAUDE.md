@@ -30,6 +30,7 @@ Require Node.js 22.22+ and bash.
 
 ## Conventions
 
+- This library is public. Never name private organizations, repositories, versions, tickets, or people in skills, scripts, tests, docs, or changelogs (including examples); use neutral placeholders such as `acme/ai-wrapper` or `<owner>/<wrapper>`, and put project-specific values in the user's profile. Reviewers (`code-review`, QA) must flag any such mention as a blocking finding.
 - Skill frontmatter has only `name` (equal to the folder, kebab-case) and `description` ("what it does. Use when…"). Do not add Rulesync's `targets` key to skills.
 - Keep skills harness-agnostic: no harness tool names in the body.
 - Skills that hand off to other skills must include a fallback for when the other skill is not installed.

@@ -6,6 +6,8 @@ import {
   compare,
   handoffReason,
   honorsPause,
+  parseUses,
+  versionHonors,
   main,
   mergeReady,
   parseArgs,
@@ -69,7 +71,7 @@ test("names follow the delivery profile slug rules", () => {
   assert.equal(releaseBranch("v0.1.0-beta.2.3"), "release/v0-1-0-beta-2-3");
   assert.equal(releaseBranch("v0.1.0-beta.2.3", "release/{name}"), "release/v0.1.0-beta.2.3");
   const profile = readProfile("## Branches\n\n- Base branch: main\n- Release branch template: release/{name}\n- Max parallel: 5\n");
-  assert.deepEqual(profile, { baseBranch: "main", releaseBranchTemplate: "release/{name}", implementWorkflow: "ai-implement.yml", maxParallel: 5 });
+  assert.deepEqual(profile, { baseBranch: "main", pause: "", releaseBranchTemplate: "release/{name}", implementWorkflow: "ai-implement.yml", maxParallel: 5 });
   assert.equal(readProfile("").releaseBranchTemplate, "release/{slug}");
 });
 
@@ -210,22 +212,63 @@ test("resume marks belong to the handoff they were made for", () => {
   assert.deepEqual(compare(null, withHandoff("2026-12-03T11:45:00Z"), { marks: { fallback: { "1:implement": NOW } } }).staleMarks, ["1:implement"]);
 });
 
-test("callers honor the pause from the first wrapper release that has it", () => {
-  const both = { "fbrissi/github-actions": true, "mega-bilheteria/github-actions": true };
-  const fbrissi = "fbrissi/github-actions/.github/workflows/ai-task.yml";
-  const mega = "mega-bilheteria/github-actions/.github/workflows/ai-task.yml";
-  assert.equal(honorsPause(`${fbrissi}@v1`, both), true);
-  assert.equal(honorsPause(`${fbrissi}@v1`, { "fbrissi/github-actions": false }), false);
-  assert.equal(honorsPause(`${fbrissi}@v1.46.0`, both), true);
-  assert.equal(honorsPause(`${fbrissi}@v1.45.1`, both), false);
-  assert.equal(honorsPause(`${fbrissi}@v2`, both), true);
-  assert.equal(honorsPause(`${mega}@v2`, both), true);
-  assert.equal(honorsPause(`${mega}@v2.28.1`, both), false);
-  assert.equal(honorsPause(`${mega}@v2.29.0`, both), true);
-  assert.equal(honorsPause(`${mega}@v2`, { "fbrissi/github-actions": false, "mega-bilheteria/github-actions": true }), false);
-  assert.equal(honorsPause(`${mega}@v2`, { "fbrissi/github-actions": true, "mega-bilheteria/github-actions": false }), false);
-  assert.equal(honorsPause(`other/actions/.github/workflows/ai-task.yml@v9`, both), false);
-  assert.equal(honorsPause(`${fbrissi}@main`, both), false);
+test("a wrapper honors the pause when its own workflow gates on pause-check", () => {
+  const gate = "jobs:\n  gate:\n    steps:\n      - run: ai-delivery pause-check\n";
+  const files = {
+    "acme/ai-wrapper/.github/workflows/ai-task.yml@v2": gate,
+    "acme/ai-wrapper/.github/workflows/ai-task.yml@old": "jobs:\n  run:\n    steps:\n      - run: echo hi\n",
+    "acme/ai-wrapper/.github/workflows/ai-task.yml@main": "jobs:\n  run:\n    uses: ./.github/workflows/inner.yml\n",
+    "acme/ai-wrapper/.github/workflows/inner.yml@main": gate,
+    "acme/ai-wrapper/.github/workflows/ai-task.yml@deep": "jobs:\n  run:\n    uses: ./.github/workflows/a.yml\n",
+    "acme/ai-wrapper/.github/workflows/a.yml@deep": "jobs:\n  run:\n    uses: ./.github/workflows/b.yml\n",
+    "acme/ai-wrapper/.github/workflows/b.yml@deep": gate,
+  };
+  const deps = { readFile: (repo, path, ref) => files[`${repo}/${path}@${ref}`] ?? "", released: () => true };
+  const wrapper = (ref) => `acme/ai-wrapper/.github/workflows/ai-task.yml@${ref}`;
+  assert.equal(honorsPause(wrapper("v2"), deps), true);
+  assert.equal(honorsPause(wrapper("old"), deps), false);
+  assert.equal(honorsPause(wrapper("main"), deps), true);
+  assert.equal(honorsPause(wrapper("deep"), deps), false);
+  assert.equal(honorsPause(wrapper("missing"), deps), null);
+  assert.equal(honorsPause("acme/ai-wrapper/.github/workflows/ai-task.yml", deps), false);
+});
+
+test("a wrapper that calls the fbrissi ai-task.yml honors the pause from v1.46.0", () => {
+  const calling = (ref, path = "fbrissi/github-actions/.github/workflows/ai-task.yml") =>
+    `jobs:\n  run:\n    uses: ${path}@${ref}\n    secrets: inherit\n`;
+  const files = {
+    "acme/ai-wrapper/.github/workflows/ai-task.yml@new": calling("v1.46.0"),
+    "acme/ai-wrapper/.github/workflows/ai-task.yml@float": calling("v1"),
+    "acme/ai-wrapper/.github/workflows/ai-task.yml@old": calling("v1.45.1"),
+    "acme/ai-wrapper/.github/workflows/ai-task.yml@action": "steps:\n  - uses: fbrissi/github-actions/ai-delivery@v1.50.0\n",
+    "acme/ai-wrapper/.github/workflows/ai-task.yml@branch": calling("main"),
+    "fbrissi/github-actions/.github/workflows/ai-task.yml@main": "steps:\n  - run: ai-delivery pause-check\n",
+  };
+  const deps = (released) => ({ readFile: (repo, path, ref) => files[`${repo}/${path}@${ref}`] ?? "", released: () => released });
+  const wrapper = (ref) => `acme/ai-wrapper/.github/workflows/ai-task.yml@${ref}`;
+  assert.equal(honorsPause(wrapper("new"), deps(true)), true);
+  assert.equal(honorsPause(wrapper("float"), deps(true)), true);
+  assert.equal(honorsPause(wrapper("float"), deps(false)), false);
+  assert.equal(honorsPause(wrapper("old"), deps(true)), false);
+  assert.equal(honorsPause(wrapper("action"), deps(true)), true);
+  assert.equal(honorsPause(wrapper("branch"), deps(true)), true);
+});
+
+test("fbrissi callers are judged by version without reading files", () => {
+  const deps = (released) => ({ readFile: () => assert.fail("must not read"), released: () => released });
+  const uses = (ref) => `fbrissi/github-actions/.github/workflows/ai-task.yml@${ref}`;
+  assert.equal(honorsPause(uses("v1"), deps(true)), true);
+  assert.equal(honorsPause(uses("v1"), deps(false)), false);
+  assert.equal(honorsPause(uses("v1.46.0"), deps(false)), true);
+  assert.equal(honorsPause(uses("v1.45.1"), deps(true)), false);
+  assert.equal(honorsPause(uses("v2"), deps(false)), true);
+  assert.equal(versionHonors("main", true), null);
+  assert.deepEqual(parseUses(uses("v1")), { repo: "fbrissi/github-actions", path: ".github/workflows/ai-task.yml", ref: "v1" });
+});
+
+test("the profile can declare per-milestone pause", () => {
+  assert.equal(readProfile("- Pause: per-milestone\n").pause, "per-milestone");
+  assert.equal(readProfile("").pause, "");
 });
 
 test("arguments, state dir, and command errors", () => {

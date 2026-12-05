@@ -7,7 +7,11 @@ All notable changes to this project are documented here. Release versions follow
 
 ### Fixed
 
-- `milestone-pause` (and `milestone-flow.mjs support`) recognizes the `mega-bilheteria/github-actions` `ai-task.yml` wrapper: callers at `@v2` honor the per-milestone pause once its v2.29.0 and `fbrissi/github-actions` v1.46.0 are released, so mega-bilheteria repositories no longer need the repo-wide fallback then.
+- `milestone-flow.mjs support` (used by `milestone-pause`) detects per-milestone pause support for any wrapper of `ai-task.yml`, with no list of owners: it reads the wrapper's workflow at the caller's ref and checks for the `ai-delivery pause-check` gate or a call to `fbrissi/github-actions` at v1.46.0 or later (one level of nesting). A wrapper it cannot read is reported `not verified` and falls back to the repo-wide pause, unless the profile declares `- Pause: per-milestone`.
+
+### Changed
+
+- `AGENTS.md` and the review guidance state that the library is public: no private organizations, repositories, versions, tickets, or people in skills, scripts, tests, docs, or changelogs.
 
 ## v0.23.0
 
