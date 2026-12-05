@@ -28,6 +28,11 @@ test("pr-fix: run coverage after a base merge, before the push", () => {
   assert.ok(text.indexOf("## 6. Commit, push, reply") > merge, "the rule belongs to the align step");
 });
 
+test("pr-fix: verify before push, ledger, diagnostic round", () => {
+  has("skills/pr-fix/SKILL.md", /Verify what failed before you push/, /ai-pr-fix-ledger v1/, /Round 4 .* is diagnostic/, /refuse/, /only the open findings/, /closed question and a recommendation/);
+  has("subagents/pr-shepherd.md", /diagnostic round/, /two options/);
+});
+
 test("review-changes and code-reviewer: local diff, verify removal claims", () => {
   has("skills/review-changes/SKILL.md", /Always compute the diff locally/, /never from the hosting API's diff/, /git diff <parent> <head> -- <files>/, /drop the finding/);
   assert.doesNotMatch(read("skills/review-changes/SKILL.md"), /or use `gh pr diff/, "the PR row must not offer the API diff");

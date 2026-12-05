@@ -13,6 +13,7 @@ All notable changes to this project are documented here. Release versions follow
 
 ### Changed
 
+- `pr-fix` verifies each fix by running what failed (specific scenario, test, or coverage on touched files) before pushing, keeps a ledger comment (`<!-- ai-pr-fix-ledger v1 -->`) of findings, attempts, and results, and makes round 4 diagnostic: classify why it does not converge, refuse unsupported findings with evidence, ask a re-review of only the open ones or propose a split or revert, else escalate with a closed A/B question. `pr-shepherd` follows it.
 - `dev`, `developer`, and `task-implementer` must not reduce existing test coverage: run the project's coverage commands before handing off or opening the PR, cover the branches of new or changed files, and never lower or bypass a threshold. `task-implementer` has a coverage gate before the PR.
 - `pr-fix` runs the coverage commands after merging the base and before pushing, since a base merge can lower coverage.
 - `review-changes` and `code-reviewer` compute the diff locally (`git fetch` and `git diff origin/<base>...<head>`) instead of using the hosting API's diff, and check `git diff <previously approved parent> <head> -- <files>` before claiming that a merge removed code.
