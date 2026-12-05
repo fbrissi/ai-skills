@@ -29,7 +29,7 @@ jobs:
     name: AI Dependency Update
     # Skipped while the client-id variable is empty; a missing private key fails the run (AGENT_APP_CLIENT_ID variable and AGENT_APP_PRIVATE_KEY secret).
     if: github.ref == 'refs/heads/main' && vars.AGENT_APP_CLIENT_ID != ''
-    uses: fbrissi/github-actions/.github/workflows/ai-task.yml@v1
+    uses: fbrissi/github-actions/.github/workflows/ai-task.yml@v2
     permissions:
       contents: read
     with:

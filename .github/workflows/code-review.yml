@@ -14,7 +14,7 @@ permissions: {}
 jobs:
   code-review:
     name: Code Review
-    uses: fbrissi/github-actions/.github/workflows/code-review.yml@v1
+    uses: fbrissi/github-actions/.github/workflows/code-review.yml@v2
     permissions:
       checks: write
       contents: read
@@ -46,7 +46,7 @@ jobs:
     steps:
       # One App (AGENT_APP_*) reviews and fixes, so its bot is not ignored; replies to existing threads never ask for
       # a fix.
-      - uses: fbrissi/github-actions/actions/pr-gate@v1
+      - uses: fbrissi/github-actions/actions/pr-gate@v2
         with:
           command: quality-join
           pr-number: ${{ inputs.pr_number }}

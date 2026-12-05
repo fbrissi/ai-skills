@@ -21,7 +21,7 @@ jobs:
   qa:
     name: QA
     if: github.ref == 'refs/heads/main'
-    uses: fbrissi/github-actions/.github/workflows/qa.yml@v1
+    uses: fbrissi/github-actions/.github/workflows/qa.yml@v2
     permissions:
       actions: write
       checks: write

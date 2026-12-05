@@ -22,7 +22,7 @@ permissions: {}
 jobs:
   release:
     name: Release
-    uses: fbrissi/github-actions/.github/workflows/release.yml@v1
+    uses: fbrissi/github-actions/.github/workflows/release.yml@v2
     permissions:
       actions: write
       contents: write

@@ -18,7 +18,7 @@ jobs:
   suggest:
     name: Suggest Branch Update
     if: github.event_name == 'workflow_run' && github.ref == 'refs/heads/main'
-    uses: fbrissi/github-actions/.github/workflows/branch-update-suggest.yml@v1
+    uses: fbrissi/github-actions/.github/workflows/branch-update-suggest.yml@v2
     permissions:
       contents: read
       pull-requests: write
@@ -34,7 +34,7 @@ jobs:
       startsWith(github.event.comment.body, '/branch-update') &&
       github.event.comment.user.type != 'Bot' &&
       contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.comment.author_association)
-    uses: fbrissi/github-actions/.github/workflows/branch-update-command.yml@v1
+    uses: fbrissi/github-actions/.github/workflows/branch-update-command.yml@v2
     permissions:
       contents: write
       pull-requests: write
