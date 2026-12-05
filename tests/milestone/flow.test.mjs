@@ -355,7 +355,7 @@ test("the script prints its JSON when run through a symlinked scripts directory"
   const realDir = dirname(realpathSync(new URL("../../shared/scripts/milestone-flow.mjs", import.meta.url).pathname));
   const dir = mkdtempSync(join(tmpdir(), "mf-link-"));
   symlinkSync(realDir, join(dir, "scripts"));
-  const out = execFileSync(process.execPath, [join(dir, "scripts", "milestone-flow.mjs"), "watch-list"], {
+  const out = execFileSync(process.execPath, [join(dir, "scripts", "milestone-flow.mjs"), "watch-list", "--repo", "owner/name"], {
     encoding: "utf8",
     env: { ...process.env, AI_MILESTONE_STATE_DIR: join(dir, "state") },
   });
