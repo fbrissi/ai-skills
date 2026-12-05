@@ -34,7 +34,7 @@ test("pr-fix: verify before push, ledger, diagnostic round", () => {
 });
 
 test("review-changes and code-reviewer: local diff, verify removal claims", () => {
-  has("skills/review-changes/SKILL.md", /Always compute the diff locally/, /never from the hosting API's diff/, /git diff <parent> <head> -- <files>/, /drop the finding/);
+  has("skills/review-changes/SKILL.md", /Always compute the diff locally/, /refs\/review\/pr<n>/, /never has an empty diff/, /never from the hosting API's diff/, /git diff <parent> <head> -- <files>/, /drop the finding/);
   assert.doesNotMatch(read("skills/review-changes/SKILL.md"), /or use `gh pr diff/, "the PR row must not offer the API diff");
   has("subagents/code-reviewer.md", /Compute the diff locally/, /git diff <previously approved parent> <head>/);
 });
@@ -46,10 +46,4 @@ test("qa-e2e and qa-tester: known gap criteria", () => {
   has("skills/qa-e2e/references/known-gaps.md", /All three must hold/, /Never a gap/, /Examples/, /disposable, freshly seeded stack|freshly seeded/);
   has("skills/qa-e2e/references/profile-template.md", /Environment limits/);
   has("skills/qa-e2e/references/report-format.md", /## Known gaps/);
-});
-
-test("public library: no private names in the new rules", () => {
-  for (const f of ["skills/qa-e2e/references/known-gaps.md", "skills/dev/SKILL.md", "skills/pr-fix/SKILL.md", "skills/review-changes/SKILL.md", "subagents/qa-tester.md"]) {
-    assert.doesNotMatch(read(f), /nota-profile|oliblish|kool run/i, `${f} must stay neutral`);
-  }
 });

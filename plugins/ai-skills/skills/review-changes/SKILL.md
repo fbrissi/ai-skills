@@ -24,7 +24,7 @@ Never switch branches or move `HEAD` during a review. If the content you need is
 | --- | --- |
 | uncommitted | `git status --short`; `git diff HEAD --stat`; `git diff HEAD -- <path>` |
 | branch | base = the given branch or `git symbolic-ref --short refs/remotes/origin/HEAD`; `git log --oneline <base>..HEAD`; `git diff --stat <base>...HEAD` |
-| PR | `<skill-dir>/scripts/pr-context.sh <pr> --all-threads` (absolute path, run from the repo root; needs `bash`, `gh`, `jq`); then `git fetch origin <pr.base> pull/<n>/head` (works for forks too) and diff `origin/<pr.base>...FETCH_HEAD`, reading PR files with `git show FETCH_HEAD:<path>`. If the PR head is already checked out, diff against `HEAD` instead |
+| PR | `<skill-dir>/scripts/pr-context.sh <pr> --all-threads` (absolute path, run from the repo root; needs `bash`, `gh`, `jq`); then `git fetch origin <pr.base>` and `git fetch origin pull/<n>/head:refs/review/pr<n>` (two separate fetches, since `FETCH_HEAD` would resolve to the base; works for forks too) and diff `origin/<pr.base>...refs/review/pr<n>`, reading PR files with `git show refs/review/pr<n>:<path>`. A PR that has changed files never has an empty diff: if it is empty, the fetch is wrong, so stop and fix it before reviewing. If the PR head is already checked out, diff against `HEAD` instead |
 
 **Always compute the diff locally** (`git fetch`, then `git diff origin/<base>...<head>`), never from the hosting API's diff (`gh pr diff`, the pull request files endpoint): the API diff can lag behind a push or a merge and show a stale change set, which produces findings about code that is not in the head. Take the head from the fetched ref, not from a cached diff, and state the head sha you reviewed.
 
