@@ -1,10 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  buildReport,
   buildSnapshot,
   classifyComment,
   compare,
   handoffReason,
+  honorsPause,
+  parseUses,
+  versionHonors,
   main,
   mergeReady,
   parseArgs,
@@ -68,7 +72,7 @@ test("names follow the delivery profile slug rules", () => {
   assert.equal(releaseBranch("v0.1.0-beta.2.3"), "release/v0-1-0-beta-2-3");
   assert.equal(releaseBranch("v0.1.0-beta.2.3", "release/{name}"), "release/v0.1.0-beta.2.3");
   const profile = readProfile("## Branches\n\n- Base branch: main\n- Release branch template: release/{name}\n- Max parallel: 5\n");
-  assert.deepEqual(profile, { baseBranch: "main", releaseBranchTemplate: "release/{name}", implementWorkflow: "ai-implement.yml", maxParallel: 5 });
+  assert.deepEqual(profile, { baseBranch: "main", pause: "", releaseBranchTemplate: "release/{name}", implementWorkflow: "ai-implement.yml", maxParallel: 5 });
   assert.equal(readProfile("").releaseBranchTemplate, "release/{slug}");
 });
 
@@ -207,6 +211,116 @@ test("resume marks belong to the handoff they were made for", () => {
 
   // An orphan fallback mark is dropped.
   assert.deepEqual(compare(null, withHandoff("2026-12-03T11:45:00Z"), { marks: { fallback: { "1:implement": NOW } } }).staleMarks, ["1:implement"]);
+});
+
+test("a wrapper honors the pause when its own workflow gates on pause-check", () => {
+  const gate = "jobs:\n  gate:\n    steps:\n      - run: ai-delivery pause-check\n";
+  const files = {
+    "acme/ai-wrapper/.github/workflows/ai-task.yml@v2": gate,
+    "acme/ai-wrapper/.github/workflows/ai-task.yml@old": "jobs:\n  run:\n    steps:\n      - run: echo hi\n",
+    "acme/ai-wrapper/.github/workflows/ai-task.yml@main": "jobs:\n  run:\n    uses: ./.github/workflows/inner.yml\n",
+    "acme/ai-wrapper/.github/workflows/inner.yml@main": gate,
+    "acme/ai-wrapper/.github/workflows/ai-task.yml@deep": "jobs:\n  run:\n    uses: ./.github/workflows/a.yml\n",
+    "acme/ai-wrapper/.github/workflows/a.yml@deep": "jobs:\n  run:\n    uses: ./.github/workflows/b.yml\n",
+    "acme/ai-wrapper/.github/workflows/b.yml@deep": gate,
+  };
+  const deps = { readFile: (repo, path, ref) => files[`${repo}/${path}@${ref}`] ?? "", released: () => true };
+  const wrapper = (ref) => `acme/ai-wrapper/.github/workflows/ai-task.yml@${ref}`;
+  assert.equal(honorsPause(wrapper("v2"), deps), true);
+  assert.equal(honorsPause(wrapper("old"), deps), false);
+  assert.equal(honorsPause(wrapper("main"), deps), true);
+  assert.equal(honorsPause(wrapper("deep"), deps), false);
+  assert.equal(honorsPause(wrapper("missing"), deps), null);
+  assert.equal(honorsPause("acme/ai-wrapper/.github/workflows/ai-task.yml", deps), false);
+});
+
+test("a wrapper that calls the fbrissi ai-task.yml honors the pause from v1.46.0", () => {
+  const calling = (ref, path = "fbrissi/github-actions/.github/workflows/ai-task.yml") =>
+    `jobs:\n  run:\n    uses: ${path}@${ref}\n    secrets: inherit\n`;
+  const files = {
+    "acme/ai-wrapper/.github/workflows/ai-task.yml@new": calling("v1.46.0"),
+    "acme/ai-wrapper/.github/workflows/ai-task.yml@float": calling("v1"),
+    "acme/ai-wrapper/.github/workflows/ai-task.yml@old": calling("v1.45.1"),
+    "acme/ai-wrapper/.github/workflows/ai-task.yml@action": "steps:\n  - uses: fbrissi/github-actions/ai-delivery@v1.50.0\n",
+    "acme/ai-wrapper/.github/workflows/ai-task.yml@branch": calling("main"),
+    "fbrissi/github-actions/.github/workflows/ai-task.yml@main": "steps:\n  - run: ai-delivery pause-check\n",
+  };
+  const deps = (released) => ({ readFile: (repo, path, ref) => files[`${repo}/${path}@${ref}`] ?? "", released: () => released });
+  const wrapper = (ref) => `acme/ai-wrapper/.github/workflows/ai-task.yml@${ref}`;
+  assert.equal(honorsPause(wrapper("new"), deps(true)), true);
+  assert.equal(honorsPause(wrapper("float"), deps(true)), true);
+  assert.equal(honorsPause(wrapper("float"), deps(false)), false);
+  assert.equal(honorsPause(wrapper("old"), deps(true)), false);
+  assert.equal(honorsPause(wrapper("action"), deps(true)), true);
+  assert.equal(honorsPause(wrapper("branch"), deps(true)), true);
+
+  // Another fbrissi workflow at v1.46.0+ has no gate; a commented pause-check is not a gate.
+  const other = {
+    "acme/ai-wrapper/.github/workflows/ai-task.yml@qa": calling("v1.50.0", "fbrissi/github-actions/.github/workflows/qa.yml"),
+    "fbrissi/github-actions/.github/workflows/qa.yml@v1.50.0": "steps:\n  - run: echo qa\n",
+    "acme/ai-wrapper/.github/workflows/ai-task.yml@comment": "steps:\n  # pause-check not implemented\n  - run: echo hi # ai-delivery pause-check\n",
+    "acme/ai-wrapper/.github/workflows/ai-task.yml@gate": "steps:\n  - run: ai-delivery pause-check # gate\n",
+  };
+  const otherDeps = { readFile: (repo, path, ref) => other[`${repo}/${path}@${ref}`] ?? "", released: () => true };
+  assert.equal(honorsPause(wrapper("qa"), otherDeps), false);
+  assert.equal(honorsPause(wrapper("comment"), otherDeps), false);
+  assert.equal(honorsPause(wrapper("gate"), otherDeps), true);
+});
+
+test("fbrissi callers are judged by version without reading files", () => {
+  const deps = (released) => ({ readFile: () => assert.fail("must not read"), released: () => released });
+  const uses = (ref) => `fbrissi/github-actions/.github/workflows/ai-task.yml@${ref}`;
+  assert.equal(honorsPause(uses("v1"), deps(true)), true);
+  assert.equal(honorsPause(uses("v1"), deps(false)), false);
+  assert.equal(honorsPause(uses("v1.46.0"), deps(false)), true);
+  assert.equal(honorsPause(uses("v1.45.1"), deps(true)), false);
+  assert.equal(honorsPause(uses("v2"), deps(false)), true);
+  assert.equal(versionHonors("main", true), null);
+  assert.deepEqual(parseUses(uses("v1")), { repo: "fbrissi/github-actions", path: ".github/workflows/ai-task.yml", ref: "v1" });
+});
+
+test("the profile can declare per-milestone pause", () => {
+  assert.equal(readProfile("- Pause: per-milestone\n").pause, "per-milestone");
+  assert.equal(readProfile("").pause, "");
+});
+
+test("report counts finished and remaining issues and estimates the time left", () => {
+  const issue = (number, state, labels = [], extra = {}) => ({ number, state, labels: labels.map((name) => ({ name })), ...extra });
+  const milestone = { title: "v1.2", state: "open", created_at: "2026-12-01T00:00:00Z", due_on: "2026-12-10T00:00:00Z", description: "", html_url: "u" };
+  const issues = [
+    issue(1, "closed"), issue(2, "closed"), issue(3, "closed"),
+    issue(4, "closed", [], { state_reason: "not_planned" }),
+    issue(5, "open", ["ai:in-progress"]), issue(6, "open", ["ai:ready"]), issue(7, "open", ["ai:technical-blocked"]), issue(8, "open"),
+    issue(9, "open", [], { pull_request: {} }),
+  ];
+  const report = buildReport(milestone, issues, "2026-12-03T00:00:00Z");
+  assert.deepEqual([report.total, report.done, report.remaining, report.dropped], [7, 3, 4, 1]);
+  assert.deepEqual([report.percentDone, report.percentRemaining], [42.9, 57.1]);
+  assert.deepEqual(report.remainingByStatus, { "in-progress": 1, ready: 1, "technical-blocked": 1, "no-status": 1 });
+  assert.equal(report.blocked, 1);
+  assert.equal(report.activeHours, 48);
+  assert.equal(report.etaHours, 64);
+  assert.equal(report.etaAt, "2026-12-05T16:00:00Z");
+  assert.equal(report.etaConfidence, "ok");
+  assert.equal(report.afterDue, false);
+
+  // The current pause is not active time.
+  const paused = buildReport({ ...milestone, description: "<!-- ai-delivery paused since=2026-12-02T00:00:00Z by=a mode=milestone reason=x -->" }, issues, "2026-12-03T00:00:00Z");
+  assert.deepEqual([paused.pausedHours, paused.activeHours, paused.etaHours], [24, 24, 32]);
+
+  // Nothing finished: no estimate. Everything finished: zero.
+  assert.equal(buildReport(milestone, [issue(1, "open")], NOW).etaHours, null);
+  assert.equal(buildReport(milestone, [issue(1, "open")], NOW).etaConfidence, "none");
+  assert.equal(buildReport(milestone, [issue(1, "closed", [], {}), issue(2, "closed")], NOW).etaConfidence, "complete");
+  assert.equal(buildReport(milestone, [issue(1, "closed"), issue(2, "open")], NOW).etaConfidence, "low");
+
+  // A closed milestone stops counting at its close; an empty one has no percentages.
+  const closed = buildReport({ ...milestone, state: "closed", closed_at: "2026-12-02T00:00:00Z" }, [issue(1, "closed")], NOW);
+  assert.deepEqual([closed.activeHours, closed.etaAt], [24, ""]);
+  assert.equal(buildReport(milestone, [], NOW).percentDone, 0);
+  assert.equal(buildReport(milestone, [], NOW).etaConfidence, "none");
+  assert.equal(buildReport(milestone, [issue(1, "closed", [], { state_reason: "not_planned" })], NOW).etaHours, null);
+  assert.throws(() => main(["report"]), /report needs --milestone/);
 });
 
 test("arguments, state dir, and command errors", () => {

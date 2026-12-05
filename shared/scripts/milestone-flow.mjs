@@ -6,6 +6,7 @@
 // Usage (from the repository root):
 //   milestone-flow.mjs milestones [--filter in-progress|paused|all]
 //   milestone-flow.mjs support
+//   milestone-flow.mjs report --milestone <title>
 //   milestone-flow.mjs pause --milestone <title> --by <login> --reason <text> [--mode milestone|repo-wide]
 //   milestone-flow.mjs unpause --milestone <title>
 //   milestone-flow.mjs snapshot --milestone <title> [--pending-minutes 45] [--lag-minutes 30]
@@ -31,8 +32,53 @@ export const WORK_STARTING_WORKFLOWS = [
   "ai-readiness-review.yml",
   "ai-issue-intake.yml",
 ];
-// First fbrissi/github-actions release whose ai-task.yml honors the pause marker.
+// First fbrissi/github-actions release whose ai-task.yml honors the pause marker: it runs `ai-delivery pause-check`.
 export const PAUSE_RELEASE = "v1.46.0";
+export const PAUSE_REPO = "fbrissi/github-actions";
+const PAUSE_STEP = /\bpause-check\b/;
+// The gate itself: ai-task.yml or the ai-delivery action. Other workflows of PAUSE_REPO (qa.yml, ai-implement.yml) have none.
+const PAUSE_GATE_PATH = /(^|\/)(ai-task\.yml|ai-delivery(\/|$))/;
+// `pause-check` on a line that is not a comment.
+const hasPauseStep = (text) => text.split("\n").some((line) => PAUSE_STEP.test(line.replace(/(^|\s)#.*$/, "")));
+const parseVersion = (ref) => /^v(\d+)(?:\.(\d+))?(?:\.(\d+))?$/.exec(ref ?? "")?.slice(1).map((part) => (part === undefined ? null : Number(part))) ?? null;
+
+// `owner/repo/path@ref` -> { repo, path, ref }; null for anything else.
+export function parseUses(uses) {
+  const match = /^([^/\s@]+\/[^/\s@]+)\/([^\s@]+)@([^\s#]+)$/.exec(String(uses ?? ""));
+  return match ? { repo: match[1], path: match[2], ref: match[3] } : null;
+}
+
+// Whether a version ref of PAUSE_REPO has the pause gate: true, false, or null when the ref is not a version (a branch).
+export function versionHonors(ref, released) {
+  const version = parseVersion(ref);
+  if (!version) return null;
+  const [major, minor, patch] = version;
+  const [needMajor, needMinor, needPatch] = parseVersion(PAUSE_RELEASE);
+  if (major !== needMajor) return major > needMajor;
+  if (minor === null) return Boolean(released);
+  return minor > needMinor || (minor === needMinor && (patch ?? 0) >= needPatch);
+}
+
+// Whether the workflow a caller `uses:` implements the pause gate, found in the wrapper itself: true, false, or null
+// when it cannot be read (not verified). PAUSE_REPO tags of its gate (ai-task.yml, ai-delivery) are judged by version. Anything else is read at its ref and
+// honors the pause when it runs `pause-check` or calls a workflow or action that does, one level down. `readFile(repo,
+// path, ref)` returns the text or "" and `released()` says whether PAUSE_RELEASE exists.
+export function honorsPause(uses, { readFile, released = () => false }, level = 0, from = null) {
+  const target = parseUses(uses) ?? (from && /^\.\/.+/.test(String(uses)) ? { ...from, path: String(uses).slice(2) } : null);
+  if (!target) return false;
+  if (target.repo === PAUSE_REPO && PAUSE_GATE_PATH.test(target.path)) {
+    const byVersion = versionHonors(target.ref, released());
+    if (byVersion !== null) return byVersion;
+  }
+  const text = readFile(target.repo, target.path, target.ref);
+  if (!text) return null;
+  if (hasPauseStep(text)) return true;
+  if (level >= 1) return false;
+  const nested = [...text.matchAll(/^\s*-?\s*uses:\s*([^\s#]+)/gm)].map((match) => match[1])
+    .filter((ref) => /^\.\/.+\.ya?ml$/.test(ref) || (parseUses(ref) && /\.ya?ml@|ai-delivery/.test(ref)));
+  const found = nested.map((ref) => honorsPause(ref, { readFile, released }, level + 1, target));
+  return found.includes(true) ? true : found.includes(null) ? null : false;
+}
 const PAUSED = /\n*<!-- ai-delivery paused\b(.*?)-->/s;
 const BLOCKED_STATES = ["business-blocked", "technical-blocked"];
 const HUMAN_LABEL = "ai:needs-human";
@@ -52,6 +98,7 @@ export function readProfile(text = "") {
   const line = (name) => new RegExp(`^\\s*-\\s*${name}:\\s*(.+?)\\s*$`, "mi").exec(text)?.[1]?.replace(/^`|`$/g, "") ?? "";
   return {
     baseBranch: line("Base branch"),
+    pause: line("Pause").toLowerCase(),
     releaseBranchTemplate: line("Release branch template") || "release/{slug}",
     implementWorkflow: line("Implement workflow") || "ai-implement.yml",
     maxParallel: Number(line("Max parallel")) || 3,
@@ -412,6 +459,63 @@ function fetchRaw(repo, milestone, branch) {
   };
 }
 
+// ---------- report ----------
+
+const hoursBetween = (from, to) => Math.max(0, Math.round(((Date.parse(to) - Date.parse(from)) / 3600000) * 10) / 10);
+const percent = (part, whole) => (whole > 0 ? Math.round((part / whole) * 1000) / 10 : 0);
+
+// Progress of one milestone from its issues (REST issue objects; pull requests are ignored). Closed as not planned is
+// reported as `dropped` and left out of the totals. Active hours run from the milestone's creation (to its close, when
+// closed), minus the current pause. The estimate extrapolates the average pace so far, so it is `low` confidence under
+// 3 finished issues and absent with none.
+export function buildReport(milestone, issues, now) {
+  const own = issues.filter((issue) => !issue.pull_request);
+  const dropped = own.filter((issue) => issue.state === "closed" && issue.state_reason === "not_planned");
+  const counted = own.filter((issue) => !dropped.includes(issue));
+  const done = counted.filter((issue) => issue.state === "closed");
+  const open = counted.filter((issue) => issue.state === "open");
+  const byStatus = {};
+  for (const issue of open) {
+    const label = (issue.labels ?? []).map((item) => (typeof item === "string" ? item : item.name))
+      .find((name) => /(^|:)(needs-business-refinement|business-blocked|needs-technical-refinement|technical-blocked|needs-review|ready|in-progress|in-review)$/.test(name));
+    const status = label ? label.replace(/^.*:/, "") : "no-status";
+    byStatus[status] = (byStatus[status] ?? 0) + 1;
+  }
+  const pause = parsePause(milestone.description);
+  const end = milestone.state === "closed" && milestone.closed_at ? milestone.closed_at : now;
+  const elapsed = hoursBetween(milestone.created_at, end);
+  const pausedHours = pause?.since && milestone.state !== "closed" ? Math.min(elapsed, hoursBetween(pause.since, now)) : 0;
+  const activeHours = Math.round((elapsed - pausedHours) * 10) / 10;
+  let etaHours = null;
+  if (open.length === 0) etaHours = done.length > 0 ? 0 : null;
+  else if (done.length > 0 && activeHours > 0) etaHours = Math.round((open.length / (done.length / activeHours)) * 10) / 10;
+  const etaAt = etaHours === null || milestone.state === "closed" ? "" : new Date(Date.parse(now) + etaHours * 3600000).toISOString().replace(/\.\d+Z$/, "Z");
+  return {
+    milestone: milestone.title,
+    url: milestone.html_url,
+    state: milestone.state,
+    total: counted.length,
+    done: done.length,
+    remaining: open.length,
+    dropped: dropped.length,
+    percentDone: percent(done.length, counted.length),
+    percentRemaining: percent(open.length, counted.length),
+    remainingByStatus: byStatus,
+    blocked: (byStatus["business-blocked"] ?? 0) + (byStatus["technical-blocked"] ?? 0),
+    createdAt: milestone.created_at,
+    dueOn: milestone.due_on ?? "",
+    hoursSinceCreated: elapsed,
+    pausedHours,
+    activeHours,
+    paused: pause,
+    etaHours,
+    etaAt,
+    etaConfidence: etaHours === null ? "none" : open.length === 0 ? "complete" : done.length < 3 ? "low" : "ok",
+    afterDue: Boolean(etaAt && milestone.due_on && Date.parse(etaAt) > Date.parse(milestone.due_on)),
+    generatedAt: now,
+  };
+}
+
 // ---------- state ----------
 
 export function stateDir(repo, env = process.env) {
@@ -452,29 +556,46 @@ function cmdMilestones(opts) {
 
 function cmdSupport(opts) {
   const repo = repoOf(opts);
-  const released = (() => {
-    try {
-      gh(["api", `repos/fbrissi/github-actions/git/ref/tags/${PAUSE_RELEASE}`], { retries: 1 });
-      return true;
-    } catch {
-      return false;
-    }
-  })();
+  const cache = new Map();
+  const memo = (key, load) => (cache.has(key) ? cache.get(key) : cache.set(key, load()).get(key));
+  const deps = {
+    released: () => memo("released", () => {
+      try {
+        gh(["api", `repos/${PAUSE_REPO}/git/ref/tags/${PAUSE_RELEASE}`], { retries: 1 });
+        return true;
+      } catch {
+        return false;
+      }
+    }),
+    readFile: (from, path, ref) => memo(`${from}/${path}@${ref}`, () => {
+      try {
+        return Buffer.from(gh(["api", `repos/${from}/contents/${path}?ref=${encodeURIComponent(ref)}`, "--jq", ".content"], { retries: 0 }).trim(), "base64").toString("utf8");
+      } catch {
+        return "";
+      }
+    }),
+  };
+  const declared = profileOf(opts, repo).pause === "per-milestone";
   const callers = PAUSED_STAGES.map((stage) => `ai-${stage}.yml`).concat("ai-orchestrate-on-merge.yml").map((file) => {
     const text = repoFile(opts, repo, `.github/workflows/${file}`);
     if (!text) return { file, present: false };
     const uses = /uses:\s*([^\s#]+ai-task\.yml@[^\s#]+)/.exec(text)?.[1] ?? "";
     // A caller that only dispatches the orchestrate caller is gated there.
     if (!uses && /gh workflow run ai-orchestrate\.yml/.test(text)) return { file, present: true, uses: "", via: "ai-orchestrate.yml", honorsPause: null };
-    const ref = uses.split("@")[1] ?? "";
-    const fbrissi = uses.startsWith("fbrissi/github-actions/");
-    const version = /^v(\d+)(?:\.(\d+))?(?:\.(\d+))?$/.exec(ref);
-    const atLeast = version && (version[2] === undefined ? Number(version[1]) === 1 && released
-      : Number(version[1]) > 1 || (Number(version[1]) === 1 && Number(version[2]) >= 46));
-    return { file, present: true, uses, honorsPause: Boolean(fbrissi && atLeast) };
+    const honored = honorsPause(uses, deps);
+    // `- Pause: per-milestone` in the profile stands in for a wrapper that cannot be read.
+    if (honored === null) return { file, present: true, uses, honorsPause: declared, verified: false, ...(declared ? { declaredByProfile: true } : {}) };
+    return { file, present: true, uses, honorsPause: honored };
   });
   const present = callers.filter((caller) => caller.present && caller.honorsPause !== null);
-  return { repo, release: PAUSE_RELEASE, released, callers, perMilestone: present.length > 0 && present.every((caller) => caller.honorsPause) };
+  return { repo, release: PAUSE_RELEASE, callers, unverified: callers.filter((caller) => caller.verified === false).map((caller) => caller.file), perMilestone: present.length > 0 && present.every((caller) => caller.honorsPause) };
+}
+
+function cmdReport(opts) {
+  const repo = repoOf(opts);
+  const milestone = findMilestone(repo, opts.milestone);
+  const issues = ghJson(["api", "--paginate", "--slurp", `repos/${repo}/issues?milestone=${milestone.number}&state=all&per_page=100`]).flat();
+  return buildReport(milestone, issues, new Date().toISOString().replace(/\.\d+Z$/, "Z"));
 }
 
 function cmdPause(opts) {
@@ -615,6 +736,7 @@ export function parseArgs(argv) {
 const COMMANDS = {
   milestones: cmdMilestones,
   support: cmdSupport,
+  report: cmdReport,
   pause: cmdPause,
   unpause: cmdUnpause,
   snapshot: cmdSnapshot,
@@ -623,7 +745,7 @@ const COMMANDS = {
   "watch-remove": cmdWatchRemove,
   "watch-list": cmdWatchList,
 };
-const REQUIRED = { pause: ["milestone", "by"], unpause: ["milestone"], snapshot: ["milestone"], mark: ["milestone"], "watch-add": ["milestone"], "watch-remove": ["milestone"] };
+const REQUIRED = { report: ["milestone"], pause: ["milestone", "by"], unpause: ["milestone"], snapshot: ["milestone"], mark: ["milestone"], "watch-add": ["milestone"], "watch-remove": ["milestone"] };
 
 export function main(argv = process.argv.slice(2)) {
   const { command, opts } = parseArgs(argv);

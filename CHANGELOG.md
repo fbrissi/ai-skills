@@ -3,6 +3,20 @@
 All notable changes to this project are documented here. Release versions follow
 [Semantic Versioning](https://semver.org/).
 
+## v0.24.0
+
+### Added
+
+- `milestone-report` skill reports the progress of one or more milestones: issues done and remaining as counts and percentages, remaining work by status, hours active, and an estimate of the time left (average pace so far, with a confidence level). Read-only, backed by a new `milestone-flow.mjs report` command.
+
+### Fixed
+
+- `milestone-flow.mjs support` (used by `milestone-pause`) detects per-milestone pause support for any wrapper of `ai-task.yml`, with no list of owners: it reads the wrapper's workflow at the caller's ref and checks for the `ai-delivery pause-check` gate or a call to `fbrissi/github-actions` at v1.46.0 or later (one level of nesting). A wrapper it cannot read is reported `not verified` and falls back to the repo-wide pause, unless the profile declares `- Pause: per-milestone`.
+
+### Changed
+
+- `AGENTS.md` and the review guidance state that the library is public: no private organizations, repositories, versions, tickets, or people in skills, scripts, tests, docs, or changelogs.
+
 ## v0.23.0
 
 ### Added
