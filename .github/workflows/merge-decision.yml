@@ -36,5 +36,5 @@ jobs:
       branch-prefixes: hotfix/ bugfix/
       fix-branch-prefixes: hotfix/ bugfix/
       environment: code-review
-      ai-skills-ref: v0.22.0
+      ai-skills-ref: v0.25.0
     secrets: inherit
