@@ -3,6 +3,12 @@
 All notable changes to this project are documented here. Release versions follow
 [Semantic Versioning](https://semver.org/).
 
+## v0.24.1
+
+### Fixed
+
+- `milestone-flow.mjs` runs when the skill is installed as a symlink (`~/.claude/skills/<skill>` pointing at `~/.agents/skills/<skill>`). The entry-point check compared the symlink path with the real module path, was false, and the script exited 0 printing nothing. It now compares real paths, and a direct run that still fails the check exits 1 with an error instead of staying silent.
+
 ## v0.24.0
 
 ### Added
