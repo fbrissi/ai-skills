@@ -253,6 +253,18 @@ test("a wrapper that calls the fbrissi ai-task.yml honors the pause from v1.46.0
   assert.equal(honorsPause(wrapper("old"), deps(true)), false);
   assert.equal(honorsPause(wrapper("action"), deps(true)), true);
   assert.equal(honorsPause(wrapper("branch"), deps(true)), true);
+
+  // Another fbrissi workflow at v1.46.0+ has no gate; a commented pause-check is not a gate.
+  const other = {
+    "acme/ai-wrapper/.github/workflows/ai-task.yml@qa": calling("v1.50.0", "fbrissi/github-actions/.github/workflows/qa.yml"),
+    "fbrissi/github-actions/.github/workflows/qa.yml@v1.50.0": "steps:\n  - run: echo qa\n",
+    "acme/ai-wrapper/.github/workflows/ai-task.yml@comment": "steps:\n  # pause-check not implemented\n  - run: echo hi # ai-delivery pause-check\n",
+    "acme/ai-wrapper/.github/workflows/ai-task.yml@gate": "steps:\n  - run: ai-delivery pause-check # gate\n",
+  };
+  const otherDeps = { readFile: (repo, path, ref) => other[`${repo}/${path}@${ref}`] ?? "", released: () => true };
+  assert.equal(honorsPause(wrapper("qa"), otherDeps), false);
+  assert.equal(honorsPause(wrapper("comment"), otherDeps), false);
+  assert.equal(honorsPause(wrapper("gate"), otherDeps), true);
 });
 
 test("fbrissi callers are judged by version without reading files", () => {
@@ -306,6 +318,8 @@ test("report counts finished and remaining issues and estimates the time left", 
   const closed = buildReport({ ...milestone, state: "closed", closed_at: "2026-12-02T00:00:00Z" }, [issue(1, "closed")], NOW);
   assert.deepEqual([closed.activeHours, closed.etaAt], [24, ""]);
   assert.equal(buildReport(milestone, [], NOW).percentDone, 0);
+  assert.equal(buildReport(milestone, [], NOW).etaConfidence, "none");
+  assert.equal(buildReport(milestone, [issue(1, "closed", [], { state_reason: "not_planned" })], NOW).etaHours, null);
   assert.throws(() => main(["report"]), /report needs --milestone/);
 });
 

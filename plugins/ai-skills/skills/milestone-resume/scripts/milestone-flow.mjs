@@ -36,6 +36,10 @@ export const WORK_STARTING_WORKFLOWS = [
 export const PAUSE_RELEASE = "v1.46.0";
 export const PAUSE_REPO = "fbrissi/github-actions";
 const PAUSE_STEP = /\bpause-check\b/;
+// The gate itself: ai-task.yml or the ai-delivery action. Other workflows of PAUSE_REPO (qa.yml, ai-implement.yml) have none.
+const PAUSE_GATE_PATH = /(^|\/)(ai-task\.yml|ai-delivery(\/|$))/;
+// `pause-check` on a line that is not a comment.
+const hasPauseStep = (text) => text.split("\n").some((line) => PAUSE_STEP.test(line.replace(/(^|\s)#.*$/, "")));
 const parseVersion = (ref) => /^v(\d+)(?:\.(\d+))?(?:\.(\d+))?$/.exec(ref ?? "")?.slice(1).map((part) => (part === undefined ? null : Number(part))) ?? null;
 
 // `owner/repo/path@ref` -> { repo, path, ref }; null for anything else.
@@ -56,19 +60,19 @@ export function versionHonors(ref, released) {
 }
 
 // Whether the workflow a caller `uses:` implements the pause gate, found in the wrapper itself: true, false, or null
-// when it cannot be read (not verified). PAUSE_REPO tags are judged by version. Anything else is read at its ref and
+// when it cannot be read (not verified). PAUSE_REPO tags of its gate (ai-task.yml, ai-delivery) are judged by version. Anything else is read at its ref and
 // honors the pause when it runs `pause-check` or calls a workflow or action that does, one level down. `readFile(repo,
 // path, ref)` returns the text or "" and `released()` says whether PAUSE_RELEASE exists.
 export function honorsPause(uses, { readFile, released = () => false }, level = 0, from = null) {
   const target = parseUses(uses) ?? (from && /^\.\/.+/.test(String(uses)) ? { ...from, path: String(uses).slice(2) } : null);
   if (!target) return false;
-  if (target.repo === PAUSE_REPO) {
+  if (target.repo === PAUSE_REPO && PAUSE_GATE_PATH.test(target.path)) {
     const byVersion = versionHonors(target.ref, released());
     if (byVersion !== null) return byVersion;
   }
   const text = readFile(target.repo, target.path, target.ref);
   if (!text) return null;
-  if (PAUSE_STEP.test(text)) return true;
+  if (hasPauseStep(text)) return true;
   if (level >= 1) return false;
   const nested = [...text.matchAll(/^\s*-?\s*uses:\s*([^\s#]+)/gm)].map((match) => match[1])
     .filter((ref) => /^\.\/.+\.ya?ml$/.test(ref) || (parseUses(ref) && /\.ya?ml@|ai-delivery/.test(ref)));
@@ -483,7 +487,7 @@ export function buildReport(milestone, issues, now) {
   const pausedHours = pause?.since && milestone.state !== "closed" ? Math.min(elapsed, hoursBetween(pause.since, now)) : 0;
   const activeHours = Math.round((elapsed - pausedHours) * 10) / 10;
   let etaHours = null;
-  if (open.length === 0) etaHours = 0;
+  if (open.length === 0) etaHours = done.length > 0 ? 0 : null;
   else if (done.length > 0 && activeHours > 0) etaHours = Math.round((open.length / (done.length / activeHours)) * 10) / 10;
   const etaAt = etaHours === null || milestone.state === "closed" ? "" : new Date(Date.parse(now) + etaHours * 3600000).toISOString().replace(/\.\d+Z$/, "Z");
   return {
