@@ -18,7 +18,7 @@ It writes `<!-- ai-delivery paused since=<time> by=<login> mode=<milestone|repo-
 
 | Harness | Example |
 | --- | --- |
-| Claude Code / Cursor / Copilot | `/milestone-pause v0.1.0-beta.2.2.49 QA env is down`, `/milestone-pause` |
+| Claude Code / Cursor / Copilot | `/milestone-pause v1.2 QA env is down`, `/milestone-pause` |
 | Codex CLI | `$milestone-pause v0.1.0-beta.2.3` |
 | OpenCode | "use the milestone-pause skill on v0.1.0-beta.2.3" |
 

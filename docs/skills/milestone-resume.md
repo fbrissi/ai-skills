@@ -16,7 +16,7 @@ Resumes milestones paused by [`milestone-pause`](milestone-pause.md) ([operate m
 
 | Harness | Example |
 | --- | --- |
-| Claude Code / Cursor / Copilot | `/milestone-resume v0.1.0-beta.2.2.49`, `/milestone-resume` |
+| Claude Code / Cursor / Copilot | `/milestone-resume v1.2`, `/milestone-resume` |
 | Codex CLI | `$milestone-resume v0.1.0-beta.2.3` |
 | OpenCode | "use the milestone-resume skill" |
 

@@ -15,7 +15,7 @@ Cancels the [`milestone-watch`](milestone-watch.md) of given milestones ([operat
 
 | Harness | Example |
 | --- | --- |
-| Claude Code / Cursor / Copilot | `/milestone-watch-cancel v0.1.0-beta.2.2.49`, `/milestone-watch-cancel` |
+| Claude Code / Cursor / Copilot | `/milestone-watch-cancel v1.2`, `/milestone-watch-cancel` |
 | Codex CLI | `$milestone-watch-cancel` |
 | OpenCode | "use the milestone-watch-cancel skill" |
 

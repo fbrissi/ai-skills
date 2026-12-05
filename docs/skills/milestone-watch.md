@@ -26,7 +26,7 @@ Authority is opt-in at setup; by default it only reports. You may allow it to me
 
 | Harness | Example |
 | --- | --- |
-| Claude Code / Cursor / Copilot | `/milestone-watch v0.1.0-beta.2.2.49 every 30 minutes`, `/milestone-watch` |
+| Claude Code / Cursor / Copilot | `/milestone-watch v1.2 every 30 minutes`, `/milestone-watch` |
 | Codex CLI | `$milestone-watch v0.1.0-beta.2.3` |
 | OpenCode | "use the milestone-watch skill on v0.1.0-beta.2.3, report only" |
 
