@@ -330,3 +330,35 @@ test("arguments, state dir, and command errors", () => {
   assert.throws(() => main(["nope"]), /Unknown command 'nope'/);
   assert.throws(() => main(["pause", "--milestone", "v1.2"]), /pause needs --by/);
 });
+
+test("isMainModule compares real paths so a symlinked entry path still counts", async () => {
+  const { mkdtempSync, symlinkSync, realpathSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { pathToFileURL } = await import("node:url");
+  const { isMainModule } = await import("../../shared/scripts/milestone-flow.mjs");
+  const real = realpathSync(new URL("../../shared/scripts/milestone-flow.mjs", import.meta.url).pathname);
+  const dir = mkdtempSync(join(tmpdir(), "mf-link-"));
+  const link = join(dir, "milestone-flow.mjs");
+  symlinkSync(real, link);
+  assert.equal(isMainModule(link, pathToFileURL(real).href), true);
+  assert.equal(isMainModule(real, pathToFileURL(real).href), true);
+  assert.equal(isMainModule(join(dir, "other.mjs"), pathToFileURL(real).href), false);
+  assert.equal(isMainModule(undefined, pathToFileURL(real).href), false);
+});
+
+test("the script prints its JSON when run through a symlinked scripts directory", async () => {
+  const { execFileSync } = await import("node:child_process");
+  const { mkdtempSync, symlinkSync, realpathSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { dirname, join } = await import("node:path");
+  const realDir = dirname(realpathSync(new URL("../../shared/scripts/milestone-flow.mjs", import.meta.url).pathname));
+  const dir = mkdtempSync(join(tmpdir(), "mf-link-"));
+  symlinkSync(realDir, join(dir, "scripts"));
+  const out = execFileSync(process.execPath, [join(dir, "scripts", "milestone-flow.mjs"), "watch-list", "--repo", "owner/name"], {
+    encoding: "utf8",
+    env: { ...process.env, AI_MILESTONE_STATE_DIR: join(dir, "state") },
+  });
+  assert.notEqual(out.trim(), "");
+  assert.ok(JSON.parse(out));
+});

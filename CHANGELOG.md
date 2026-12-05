@@ -18,6 +18,12 @@ All notable changes to this project are documented here. Release versions follow
 - `pr-fix` runs the coverage commands after merging the base and before pushing, since a base merge can lower coverage.
 - `review-changes` and `code-reviewer` compute the diff locally (`git fetch` and `git diff origin/<base>...<head>`) instead of using the hosting API's diff, and check `git diff <previously approved parent> <head> -- <files>` before claiming that a merge removed code.
 
+## v0.24.1
+
+### Fixed
+
+- `milestone-flow.mjs` runs when the skill is installed as a symlink (`~/.claude/skills/<skill>` pointing at `~/.agents/skills/<skill>`). The entry-point check compared the symlink path with the real module path, was false, and the script exited 0 printing nothing. It now compares real paths, and a direct run that still fails the check exits 1 with an error instead of staying silent.
+
 ## v0.24.0
 
 ### Added

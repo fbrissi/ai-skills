@@ -16,10 +16,10 @@
 //   milestone-flow.mjs watch-list
 // Common options: --repo <owner/name> (default: the current repository), --profile <path> (default docs/ai/delivery.md).
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
-import { pathToFileURL } from "node:url";
+import { basename, join } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 export const PAUSED_STAGES = ["business-refinement", "technical-refinement", "readiness-review", "orchestrate"];
 // The callers a repo-wide pause disables: they start new work. implement, code review, QA, PR Fix, merge decision, and
@@ -756,11 +756,29 @@ export function main(argv = process.argv.slice(2)) {
   return run(opts);
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+const realFileUrl = (path) => {
+  try {
+    return pathToFileURL(realpathSync(path)).href;
+  } catch {
+    return pathToFileURL(path).href;
+  }
+};
+
+// True when this file is the entry point. Compares real paths so a symlinked skill install (the entry path is the link,
+// import.meta.url is the target) still runs instead of exiting silently.
+export function isMainModule(entry = process.argv[1], moduleUrl = import.meta.url) {
+  return Boolean(entry) && realFileUrl(entry) === realFileUrl(fileURLToPath(moduleUrl));
+}
+
+const entryPath = process.argv[1];
+if (isMainModule()) {
   try {
     process.stdout.write(`${JSON.stringify(main())}\n`);
   } catch (error) {
     process.stderr.write(`${error.message}\n`);
     process.exitCode = 1;
   }
+} else if (entryPath && basename(entryPath) === basename(fileURLToPath(import.meta.url))) {
+  process.stderr.write(`milestone-flow.mjs: could not confirm it was run directly (${entryPath}); refusing to exit silently.\n`);
+  process.exitCode = 1;
 }
