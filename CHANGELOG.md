@@ -3,6 +3,20 @@
 All notable changes to this project are documented here. Release versions follow
 [Semantic Versioning](https://semver.org/).
 
+## v0.25.0
+
+### Added
+
+- `qa-e2e` and `qa-tester` report a scenario that fails or cannot run only because of a documented environment limit (profile section `Environment limits`, for example `@fiscal`, `@cron`, `@external-lambda`) as a **known gap** instead of `CHANGES REQUIRED`. The verdict stays APPROVED when the scenario fails the same way on the base (or the environment is the proven cause), no file of the diff affects it, and no other blocker, high, or medium finding is open. Gaps are listed with links; real defects are never gaps. New `references/known-gaps.md` with criteria, exclusions, and examples, and a `Known gaps` section in the report format.
+- `qa-e2e` runs `@cron` scenarios by triggering the job on demand with the profile's command instead of waiting for the schedule.
+- `tests/skills/rules.test.mjs` guards the new rules in the skills and agents.
+
+### Changed
+
+- `dev`, `developer`, and `task-implementer` must not reduce existing test coverage: run the project's coverage commands before handing off or opening the PR, cover the branches of new or changed files, and never lower or bypass a threshold. `task-implementer` has a coverage gate before the PR.
+- `pr-fix` runs the coverage commands after merging the base and before pushing, since a base merge can lower coverage.
+- `review-changes` and `code-reviewer` compute the diff locally (`git fetch` and `git diff origin/<base>...<head>`) instead of using the hosting API's diff, and check `git diff <previously approved parent> <head> -- <files>` before claiming that a merge removed code.
+
 ## v0.24.0
 
 ### Added

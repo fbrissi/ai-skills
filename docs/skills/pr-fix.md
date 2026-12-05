@@ -25,7 +25,7 @@ Triage PR review feedback and failing CI, fix what is valid, push, and reply to 
 ## What it does
 
 1. Loads the whole PR in one call: `scripts/pr-context.sh` returns metadata, failing checks, reviews, comments and **unresolved** threads.
-2. Checks out the PR branch and merges the latest base if it is behind (never rebases or force-pushes).
+2. Checks out the PR branch and merges the latest base if it is behind (never rebases or force-pushes). After the merge it runs the project's coverage commands for the touched stacks before pushing, since a base merge can lower coverage on its own.
 3. Reads the failing CI logs, then classifies each item as `actionable`, `already-addressed`, `superseded`, `disputed` or `needs-clarification`. Project members and the PR author carry more weight on intent; bot claims must be proven in code.
 4. Fixes the actionable items, then runs the relevant tests/lint/typecheck. Stops if they fail.
 5. In `review` mode it shows a summary and waits for your approval.

@@ -34,7 +34,7 @@ Save `loadedAt` as the **checkpoint**. Never run extra `gh` calls just to redisc
 ## 2. Align the branch
 
 1. Stop if `git status --porcelain` shows uncommitted changes; ask the user to commit or stash them first (non-interactive: a blocker comment on the PR). Then `gh pr checkout <number>`. Stop if the current branch is not `pr.head`.
-2. `git fetch origin <pr.base>`. If `git merge-base --is-ancestor origin/<pr.base> HEAD` fails, merge (never rebase or force-push) and resolve conflicts from repo context. Stop if conflicts cannot be resolved safely.
+2. `git fetch origin <pr.base>`. If `git merge-base --is-ancestor origin/<pr.base> HEAD` fails, merge (never rebase or force-push) and resolve conflicts from repo context. Stop if conflicts cannot be resolved safely. A merge can drop coverage on its own (the base brings code your branch's tests do not cover, or the merge resolution loses tests), so after every base merge run the project's coverage commands for the stacks the PR touches (as the `dev` skill's `Never reduce existing coverage` says: the project documents them in its profile, `AGENTS.md`, `package.json`, or CI workflow) **before you push**. If a global figure fell below the base's or the configured threshold, add the missing tests for the merged code first. Never push a merge that lowers coverage, and never lower or bypass a threshold.
 3. Get the diff in scope: `git diff --stat origin/<pr.base>...HEAD`, plus `git diff origin/<pr.base>...HEAD -- <path>` for the files that the feedback touches.
 
 ## 3. Assess each item
@@ -64,6 +64,7 @@ Read the **whole thread**: later replies often settle or change the request. Whe
 - Fix only `actionable` items and confirmed CI failures. Order: correctness, security, contracts, required CI, then the rest.
 - Minimal changes, following existing patterns. No drive-by refactors.
 - Run the narrowest relevant project checks (changed-area tests, lint, typecheck, build). If a category has no command, say so instead of inventing one.
+- A fix never reduces coverage: when the PR touches code, run the coverage commands too (step 2.2) and cover the branches of every file you add or change. For a failing coverage check, read the log for the figure and the files below the threshold, and write tests for those branches rather than only re-running.
 - **Stop** before committing or replying if validation fails.
 
 ## 5. Approval gate (`review` mode only)

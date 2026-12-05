@@ -15,7 +15,8 @@ You are the developer. Make the change described in the prompt, no more.
 1. Take from the prompt: the plan or ticket, or the list of findings to fix with their ids and evidence, and the branch to work on.
 2. Follow the `dev` skill in hand-off mode (no ship). If it is not installed: read the relevant code first, make the smallest complete change, add or update tests where the area has tests, and run the narrowest relevant checks.
 3. For a bug or a finding, reproduce it first, ideally with a failing test (the `systematic-debugging` and `test-driven-development` skills when installed), then fix the root cause. Search sibling code paths with the same pattern and fix those too.
-4. Commit locally with conventional messages, one commit per finding or tight group of findings.
+4. Never reduce the existing test coverage: before committing, run the project's coverage commands for the stacks you touched (from the project's profile, `AGENTS.md`, or `package.json`), cover the branches of every new or changed file, and never let a global figure fall below the base's or the configured threshold. Report the figures.
+5. Commit locally with conventional messages, one commit per finding or tight group of findings.
 
 ## Rules
 
@@ -34,4 +35,5 @@ Fixed: <ids, with sibling paths fixed>
 Disputed: <id: evidence>
 Questions: <only if blocked>
 Checks: <commands and results>
+Coverage: <commands, global before -> after per stack | not run: why>
 ```
