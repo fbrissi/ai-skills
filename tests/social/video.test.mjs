@@ -462,3 +462,13 @@ test("the studio burns captions into every spoken scene, hook and CTA included, 
   const schema = readFileSync(`${studio}/schema.ts`, "utf8");
   for (const field of ["button: z.string().optional()", "qr: z.string().optional()", "callout: callout.optional()", "cursor: cursor.optional()"]) assert.ok(schema.includes(field), field);
 });
+
+test("with a profile screens list, the hook shows a hero screen and every screenshot is listed", () => {
+  const root = tempDir({ "docs/form.png": png(1000, 720), "docs/dialog.png": png(1000, 720) });
+  const profile = { screens: [{ id: "form", path: "docs/form.png", role: "hero", kind: "form", shows: "filled form" }, { id: "dialog", path: "docs/dialog.png", role: "step", kind: "dialog", shows: "confirmation" }] };
+  const spec = (hookImage, stepImage) => ({ id: "v", scenes: [{ id: "hook", kind: "hook", title: "A nota saiu", image: hookImage }, { id: "passo", kind: "screen", image: stepImage }, cta] });
+  assert.deepEqual(specErrors(spec("docs/form.png", "docs/dialog.png"), root, profile), []);
+  assert.deepEqual(specErrors(spec("docs/dialog.png", "docs/form.png"), root, profile), ["scene hook: docs/dialog.png is screen dialog (role step, dialog); the main image of a card, cover, or hook must be a hero screen that shows the mechanism's data"]);
+  assert.deepEqual(specErrors(spec("docs/form.png", "shot.png"), tempDir({ "docs/form.png": png(1000, 720), "shot.png": png(1000, 720) }), profile), ["scene passo: shot.png is not in the profile's screens list; use a listed screen that shows the mechanism's data"]);
+  assert.deepEqual(specErrors(spec("docs/dialog.png", "docs/form.png"), root, null), []);
+});

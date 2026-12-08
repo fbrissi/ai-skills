@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { main, nextMonday, planSlots, skeletonManifest, withVoices } from "../../.rulesync/skills/social-content-plan/scripts/plan-slots.mjs";
+import { main, nextMonday, planSlots, screenChoices, skeletonManifest, withVoices } from "../../.rulesync/skills/social-content-plan/scripts/plan-slots.mjs";
 import { validateManifest } from "../../shared/scripts/social-manifest.mjs";
 import { NOW, sink, tempDir } from "./helpers.mjs";
 
@@ -87,4 +87,15 @@ test("CLI --previous reads the voice the previous batch ended with", () => {
   const batch = join(dir, "batch");
   assert.equal(main(["--profile", join(dir, "p.md"), "--platform", "youtube", "--now", NOW.toISOString(), "--init", batch, "--previous", join(dir, "prev.json")], { out: sink() }), 0);
   assert.deepEqual(JSON.parse(readFileSync(join(batch, "manifest.json"), "utf8")).items.map((entry) => entry.voice), ["pt-BR-B-Neural"]);
+});
+
+test("the plan lists the profile's hero and step screens for the briefs to pick from", () => {
+  const config = { screens: [{ id: "form", path: "./docs/form.png", role: "hero", kind: "form", shows: "filled form", strengths: ["recorrencia"] }, { id: "dialog", path: "docs/dialog.png", role: "step", kind: "dialog", shows: "confirmation" }, { id: "bad", path: "x.png", role: "hero", kind: "toast", shows: "toast" }] };
+  const warnings = [];
+  assert.deepEqual(screenChoices(config, warnings).screens, {
+    hero: [{ id: "form", path: "docs/form.png", kind: "form", shows: "filled form", strengths: ["recorrencia"] }, { id: "bad", path: "x.png", kind: "toast", shows: "toast", strengths: [] }],
+    step: [{ id: "dialog", path: "docs/dialog.png", kind: "dialog", shows: "confirmation", strengths: [] }],
+  });
+  assert.deepEqual(warnings, ["profile screens[2] (bad): a toast cannot be a hero screen; it shows no mechanism alone (use role step)"]);
+  assert.deepEqual(screenChoices({}), {});
 });

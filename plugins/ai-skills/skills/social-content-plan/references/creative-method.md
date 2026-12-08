@@ -17,6 +17,7 @@ Write it in the item's `notes` (a few short lines), before writing a word of the
 - **Who and when**: the segment and the moment of their month or year (closing the month, a deadline from Calendar hooks, the recess, a new client).
 - **Insight**: one sentence the reader would say about that moment, in their words ("todo fim de mês eu emito as mesmas notas de novo"), taken from the profile's audience pains. The insight is the reader's problem, not the product's feature; the feature comes in as the mechanism.
 - **Strength** (mandatory when the profile has Strengths to feature): the id of the strength this item features, from that list.
+- **Screen** (mandatory for items with media): the id of the profile screen that shows the mechanism's data (a form with filled fields, a list with values, a catalog, a generated result), from the plan's `screens.hero` for the main image of a card, cover, or hook and `screens.step` only for later steps of a carousel or video. A confirmation dialog, modal, toast, loading or empty state, or menu alone never carries a card, cover, or hook, and neither does a crop of a screen down to one. Without a `screens` list in the profile, apply the same rule by looking at the screenshot.
 - **Mechanism** (mandatory): one concrete sentence of what the product does about the insight, as subject + verb + result ("a recorrência gera a nota do mês com o valor do contrato"), with its source (the strength's source or an allowed claim's). It names the product's real action and object, not a benefit ("mais agilidade" is not a mechanism). The item states it in the copy and shows it in the media (the field, button, or result on a real screen). No sourced mechanism, no item: pick another strength.
 - **Single-minded message**: the one thing the reader should take away, in at most twelve words.
 - **Pillar**: which of the profile's messaging pillars it serves; rotate pillars across the batch.
@@ -34,7 +35,7 @@ Write it in the item's `notes` (a few short lines), before writing a word of the
 - No product-description sentences ("O <produto> permite que você…", "<Product> lets you…") and no feature lists: name one mechanism, inside the scene, with its concrete object (the field, the list, the document).
 - Vary rhythm: mix a short sentence with a longer one; do not give every caption the same length or the same shape.
 - Card and video text come from the same brief: the headline carries the message or the mechanism's result in at most eight words, the lead the scene or the proof, never the caption repeated. The media shows the mechanism: the real screen with its field or action highlighted.
-- Headlines and sentences given as examples in the profile or the campaign brief are models of a move, never text to reuse verbatim.
+- Headlines and sentences given as examples in the profile or the campaign brief are models of a move, never text to reuse verbatim. Write each headline from the item's own mechanism and scene; `copy-guard`'s `reused-headline` rule fails a headline equal or near-equal (80% of the words) to an example, to a headline of the last four batches of any platform, or to another headline of the batch, and the item is rewritten before the batch goes to review.
 - Keep the profile's voice and its rules (forbidden words, required lines, how to write dates).
 
 ## 3. Batch pass, before the guard

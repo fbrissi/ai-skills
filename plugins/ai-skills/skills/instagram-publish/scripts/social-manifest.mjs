@@ -1152,6 +1152,57 @@ export function main(argv, { out = process.stdout, err = process.stderr } = {}) 
   }
 }
 
+/** Roles of a profile screen: hero (may be the main image of a card, cover, or hook) or step (only inside a sequence). */
+export const SCREEN_ROLES = ["hero", "step"];
+/** What a profile screen shows. The data kinds show a mechanism; the transient kinds never carry a card or hook alone. */
+export const SCREEN_DATA_KINDS = ["form", "list", "catalog", "result", "dashboard", "detail"];
+export const SCREEN_TRANSIENT_KINDS = ["dialog", "modal", "toast", "loading", "empty", "menu"];
+
+const screenPath = (path) => String(path ?? "").trim().replace(/^\.\//, "").replace(/\\/g, "/");
+
+/**
+ * The profile's screen allow-list (Parameters `screens`): [{id, path, role, kind, shows, strengths}] and its errors.
+ * declared is false when the profile has no `screens` key (nothing is enforced then).
+ */
+export function profileScreens(config) {
+  const list = config?.screens;
+  if (list === undefined || list === null) return { declared: false, screens: [], errors: [] };
+  if (!Array.isArray(list)) return { declared: true, screens: [], errors: ["screens must be a list of {id, path, role, kind, shows}"] };
+  const errors = [];
+  const ids = new Set();
+  const screens = list.map((entry, index) => {
+    const where = `screens[${index}]${entry?.id ? ` (${entry.id})` : ""}`;
+    if (!entry || typeof entry !== "object") {
+      errors.push(`${where}: must be {id, path, role, kind, shows}`);
+      return null;
+    }
+    if (!/^[a-z0-9][a-z0-9-]*$/.test(entry.id ?? "")) errors.push(`${where}: id must be kebab-case`);
+    else if (ids.has(entry.id)) errors.push(`${where}: duplicate id`);
+    ids.add(entry.id);
+    if (typeof entry.path !== "string" || !entry.path.trim()) errors.push(`${where}: path is required`);
+    if (!SCREEN_ROLES.includes(entry.role)) errors.push(`${where}: role must be ${SCREEN_ROLES.join(" or ")}`);
+    const kinds = [...SCREEN_DATA_KINDS, ...SCREEN_TRANSIENT_KINDS];
+    if (!kinds.includes(entry.kind)) errors.push(`${where}: kind must be one of ${kinds.join(", ")}`);
+    if (typeof entry.shows !== "string" || !entry.shows.trim()) errors.push(`${where}: shows is required (the data the screen shows, for example "recurrence form with the contract value filled")`);
+    if (entry.role === "hero" && SCREEN_TRANSIENT_KINDS.includes(entry.kind)) errors.push(`${where}: a ${entry.kind} cannot be a hero screen; it shows no mechanism alone (use role step)`);
+    if (entry.strengths !== undefined && (!Array.isArray(entry.strengths) || entry.strengths.some((id) => typeof id !== "string"))) errors.push(`${where}: strengths must be a list of strength ids`);
+    return { ...entry, path: screenPath(entry.path) };
+  }).filter(Boolean);
+  return { declared: true, screens, errors };
+}
+
+/**
+ * Errors for a screenshot or recording used in media: with a declared allow-list it must be listed, and the main image
+ * of a card, cover, or hook (main: true) must be a hero screen. Without a declared list nothing is enforced.
+ */
+export function screenUseErrors(where, path, allowList, { main = false } = {}) {
+  if (!allowList?.declared || !path) return [];
+  const entry = allowList.screens.find((screen) => screen.path === screenPath(path));
+  if (!entry) return [`${where}: ${path} is not in the profile's screens list; use a listed screen that shows the mechanism's data`];
+  if (main && entry.role !== "hero") return [`${where}: ${path} is screen ${entry.id} (role ${entry.role}, ${entry.kind}); the main image of a card, cover, or hook must be a hero screen that shows the mechanism's data`];
+  return [];
+}
+
 export function isMain(metaUrl) {
   if (!process.argv[1]) return false;
   try {

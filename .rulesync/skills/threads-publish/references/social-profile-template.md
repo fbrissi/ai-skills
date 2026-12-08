@@ -89,13 +89,19 @@ Extra checks `social-review` adds to its built-in visual QA checklist for every 
     "logo": "<path/to/logo.svg>",
     "footer": "example.com"
   },
+  "screens": [
+    { "id": "<kebab-case id>", "path": "<docs/screens/recorrencia-form.png>", "role": "hero", "kind": "form", "shows": "<what data the screen shows, for example the recurrence form with the contract value filled>", "strengths": ["<strength id>"] },
+    { "id": "<confirm-dialog>", "path": "<docs/screens/confirmar-emissao.png>", "role": "step", "kind": "dialog", "shows": "<confirmation of the batch issue>" }
+  ],
   "cards": { "text_only": "never", "disclaimer": "<optional: line drawn under every card screenshot, for example Tela real · dados fictícios>" },
   "copy_guard": {
     "forbidden": [{ "pattern": "\\b<TERM>\\b", "reason": "<why and what to say instead>" }],
     "disable": [],
     "max_hashtags": { "instagram": 5, "x": 1, "threads": 1, "default": 3 },
     "max_emoji": 3,
-    "allowed_numbers": []
+    "allowed_numbers": [],
+    "headline_history": 4,
+    "headline_overlap": 0.8
   },
   "review": {
     "label": "marketing-content",
@@ -137,6 +143,8 @@ Extra checks `social-review` adds to its built-in visual QA checklist for every 
 - `campaign_brief`: optional path (from the repository root) to the current campaign's brief: free-text requests plus an `## Assets` section listing the stock music, sound effects, photos, and video clips the project chose, with Drive ids, license evidence, and SHA-256 (format in the `campaign-assets.md` reference of `social-content-plan`, `image-cards`, and `video-shorts`). The agents read it first, follow its requests within this profile's rules (claims, blackout dates, and the copy guard always win), use its assets when they fit, and fall back to `video.music.tracks` and real screens otherwise. Omit it when there is no campaign.
 - Strengths to feature: the ranked table above. `Id` is what each item's creative brief cites as `Strength: <id>`; `Mechanism` is the sentence the copy states and the media shows (the field, button, or result on a real screen); `Min share per batch` is a count of items or a percentage of the batch. The plan fills the batch in rank order before a lower strength repeats, and the batch pass keeps the same strength and mechanism, and any headline, from repeating across platforms in one week.
 - `### Visual QA` (under Brand): each bullet is a check `social-review` runs on every item's media after its built-in ones and reports as its own column (P1, P2, …) in the visual QA comment of the review issue.
+- `screens`: the real screens the media may show (optional, but without it nothing stops a weak screen). `role` is `hero` (may be the main image of a card, a carousel cover, a story, or a video hook) or `step` (only later carousel slides and video steps); `kind` is `form`, `list`, `catalog`, `result`, `dashboard`, or `detail` for screens that show data, and `dialog`, `modal`, `toast`, `loading`, `empty`, or `menu` for transient ones, which can only be `step`; `shows` says what data is on it; `strengths` lists the strength ids it proves. `path` is relative to the repository root, exactly as specs reference it. The plan lists them for the briefs, and `image-cards` and `video-shorts` refuse an image off the list or a non-hero main image.
+- `copy_guard.headline_history` (default 4) and `copy_guard.headline_overlap` (default 0.8): `copy-guard` fails a headline whose words overlap by that share with example text of this profile or the campaign brief, with a headline of the last `headline_history` batches of any platform under `batches_dir`, or with another headline of the batch.
 - `cards`: optional. A profile without it renders as `{ "text_only": "never" }` with no disclaimer, so every card needs a screenshot or photo; add `"text_only": "educational"` before upgrading if the project posts educational text-only cards.
 - `cards.text_only`: when `image-cards` may render a card with no screenshot or photo (a statement, cover, or story of text): `"never"` (default) or `"educational"` (only cards marked `"educational": true`, for educational topics such as a rule or a date that has no product screen). `cards.disclaimer`: an optional line `image-cards` draws under every card screenshot, in regular weight and smaller than the headline (a card's own `disclaimer` overrides it).
 - `utm`: `{platform}` and `{theme}` are filled per item; every link to a `site_domains` host carries `utm_source`, `utm_medium`, and `utm_campaign`, with the UTM before any `#anchor`.

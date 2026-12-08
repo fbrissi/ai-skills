@@ -150,7 +150,7 @@ test("chip, callout, result badge, and CTA button draw the mechanism over the re
   assert.match(html, /<div class="stage framed"><div class="shot-box" style="width:min\(100cqw, calc\(100cqh \* 700 \/ 504\), 700px\);aspect-ratio:700 \/ 504"><img class="shot" src="data:image\/svg\+xml;base64,[^"]+" alt="">/);
   assert.match(html, /<span class="callout" style="left:10%;top:50%;width:50%;height:25%"><span class="callout-label above">Valor &lt;do&gt; contrato<\/span><\/span>/);
   assert.match(html, /<span class="result-badge"><svg [^>]+>.*?<\/svg>Nota emitida<\/span><\/div><span class="shot-label">Tela real · dados fictícios<\/span><\/div>/);
-  assert.match(html, /<div class="foot"><span class="foot-left"><span class="cta">Teste grátis<svg [^>]+>.*?<\/svg><\/span><span>example\.com<\/span><\/span><\/div>/);
+  assert.match(html, /<div class="foot"><span class="foot-left"><span class="cta">Teste grátis<svg [^>]+>.*?<\/svg><\/span><span class="foot-text">example\.com<\/span><\/span><\/div>/);
   const plain = buildPage({ id: "p", headline: "h", formats: ["ig-portrait"], image: "shot.png" }, "ig-portrait", brandFrom({}), root);
   assert.match(plain, /<div class="stage"><img class="shot" src="data:image\/png;base64,/);
   assert.deepEqual(validateCard({ id: "x", headline: "h", formats: ["story"], callout: { x: 0, y: 0, w: 0, h: 1 }, result_badge: "", chip: 3, educational: "yes" }), ["x: chip must be a non-empty string", "x: result_badge must be a non-empty string", "x: result_badge sits over the screenshot and needs an image", "x: callout highlights a field of the screenshot and needs an image", "x: callout must be {x, y, w, h, label} in image pixels", "x: educational must be true or false"]);
@@ -173,11 +173,51 @@ test("the disclaimer sits under the screenshot in regular weight, smaller than t
 
 test("text-only cards render only when the profile allows them for educational topics", () => {
   const spec = (extra) => ({ cards: [{ id: "t", template: "statement", headline: "Em 07/12 o layout muda", formats: ["story"], ...extra }] });
-  assert.deepEqual(cardRules(null), { textOnly: "never", disclaimer: null });
+  assert.deepEqual(cardRules(null), { textOnly: "never", disclaimer: null, screens: { declared: false, screens: [], errors: [] } });
   assert.throws(() => jobsFor(spec({ educational: true }), { rules: cardRules(null) }), /t: text-only card \(no screenshot or photo\): show the mechanism on a real screenshot with image \(and callout\), or the profile allows text-only cards only with cards\.text_only "educational"/);
   assert.throws(() => jobsFor(spec({}), { rules: cardRules({ cards: { text_only: "educational" } }) }), /mark it "educational": true only for an educational topic/);
   assert.equal(jobsFor(spec({ educational: true }), { rules: cardRules({ cards: { text_only: "educational" } }) }).length, 1);
   assert.throws(() => jobsFor(spec({ educational: true }), { rules: cardRules({ cards: { text_only: "always" } }) }), /cards\.text_only must be never or educational \(got "always"\)/);
   const root = tempDir({ "spec.json": JSON.stringify(spec({})), "p.md": `# P\n\n## Parameters\n\n\`\`\`json\n{}\n\`\`\`\n` });
   assert.throws(() => loadInputs(["--spec", "spec.json", "--out", "out", "--profile", "p.md", "--root", root]), /text-only card/);
+});
+
+test("the CTA button and the badge never wrap: they keep their width and the footer text gives way", () => {
+  const html = buildPage({ id: "c", headline: "h", formats: ["fb-landscape"], cta_button: "Ver os planos", badge: "Ver os planos →", footer: "example.com" }, "fb-landscape", brandFrom({}));
+  assert.match(html, /\.badge\{flex:none;white-space:nowrap;/);
+  assert.match(html, /\.cta\{flex:none;display:inline-flex;[^}]*white-space:nowrap\}/);
+  assert.match(html, /\.foot-text\{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap\}/);
+  assert.match(html, /<span class="cta">Ver os planos<svg /);
+  const rect = (top, bottom) => ({ top, bottom, left: 100, right: 400, height: bottom - top, width: 300 });
+  const el = (className, top, bottom, scroll = 0) => ({ className, tagName: "SPAN", scrollWidth: scroll, clientWidth: 0, getBoundingClientRect: () => rect(top, bottom) });
+  try {
+    const run = (elements) => {
+      globalThis.document = { querySelector: (selector) => (selector === ".safe" ? { getBoundingClientRect: () => rect(0, 600) } : null), querySelectorAll: () => elements, body: {}, fonts: [] };
+      globalThis.getComputedStyle = () => ({ fontFamily: "system-ui", fontSize: "17px" });
+      return layoutCheck({ maxEmptyShare: 1 });
+    };
+    assert.deepEqual(run([el("cta", 500, 540), el("badge", 500, 536)]), []);
+    assert.deepEqual(run([el("cta", 480, 560)]), ["cta wraps onto more than one line: shorten its text"]);
+    assert.deepEqual(run([el("foot-text", 500, 530, 400)]), ["footer text is cut to fit the CTA and badge: shorten the footer or drop the badge"]);
+  } finally {
+    delete globalThis.document;
+    delete globalThis.getComputedStyle;
+  }
+});
+
+test("with a profile screens list, card images must be listed and the main image a hero screen", () => {
+  const root = tempDir({ "docs/form.png": png(1000, 720), "docs/dialog.png": png(1000, 720), "docs/other.png": png(1000, 720) });
+  const config = { screens: [
+    { id: "recorrencia-form", path: "docs/form.png", role: "hero", kind: "form", shows: "recurrence form with the contract value filled", strengths: ["recorrencia"] },
+    { id: "confirmar-emissao", path: "./docs/dialog.png", role: "step", kind: "dialog", shows: "confirmation dialog of the batch" },
+  ] };
+  const rules = cardRules(config);
+  const card = (extra) => ({ id: "c", headline: "h", formats: ["ig-portrait"], image: "docs/form.png", ...extra });
+  assert.equal(jobsFor({ cards: [card({})] }, { root, rules }).length, 1);
+  assert.throws(() => jobsFor({ cards: [card({ image: "docs/dialog.png" })] }, { root, rules }), /c: docs\/dialog\.png is screen confirmar-emissao \(role step, dialog\); the main image of a card, cover, or hook must be a hero screen/);
+  assert.throws(() => jobsFor({ cards: [card({ image: "docs/other.png" })] }, { root, rules }), /c: docs\/other\.png is not in the profile's screens list/);
+  assert.equal(jobsFor({ cards: [card({ template: "slide", index: 2, total: 3, image: "docs/dialog.png" })] }, { root, rules }).length, 1);
+  assert.throws(() => jobsFor({ cards: [card({ template: "slide", index: 1, total: 3, image: "docs/dialog.png" })] }, { root, rules }), /must be a hero screen/);
+  assert.equal(jobsFor({ cards: [card({ image: "docs/other.png" })] }, { root, rules: cardRules({}) }).length, 1, "nothing is enforced without a screens list");
+  assert.throws(() => jobsFor({ cards: [card({})] }, { root, rules: cardRules({ screens: [{ id: "m", path: "docs/form.png", role: "hero", kind: "modal", shows: "x" }] }) }), /profile screens\[0\] \(m\): a modal cannot be a hero screen/);
 });

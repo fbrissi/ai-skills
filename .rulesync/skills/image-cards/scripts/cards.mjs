@@ -2,7 +2,7 @@
 // (fonts and images inlined as data URLs, so rendering works offline).
 import { existsSync, readFileSync } from "node:fs";
 import { extname, resolve } from "node:path";
-import { imageSize } from "./social-manifest.mjs";
+import { imageSize, profileScreens, screenUseErrors } from "./social-manifest.mjs";
 
 export const FORMATS = {
   "ig-portrait": { w: 1080, h: 1350, safe: [96, 96, 96, 96], type: "jpeg", scale: 1 },
@@ -42,10 +42,20 @@ export const TEXT_ONLY_MODES = ["never", "educational"];
 
 export class CardError extends Error {}
 
-/** The profile's card rules: cards.text_only and cards.disclaimer (the line under every card screenshot). */
+/** The profile's card rules: cards.text_only, cards.disclaimer (the line under every card screenshot), and the screens allow-list. */
 export function cardRules(config) {
   const cards = config?.cards ?? {};
-  return { textOnly: cards.text_only ?? "never", disclaimer: typeof cards.disclaimer === "string" && cards.disclaimer.trim() ? cards.disclaimer.trim() : null };
+  return { textOnly: cards.text_only ?? "never", disclaimer: typeof cards.disclaimer === "string" && cards.disclaimer.trim() ? cards.disclaimer.trim() : null, screens: profileScreens(config) };
+}
+
+/** A card whose screenshot is the main image: every card except carousel slides after the first. */
+export function isMainCard(card) {
+  return (card.template ?? "headline") !== "slide" || !(Number(card.index) > 1);
+}
+
+/** Errors of the card's screenshot against the profile's screens list (listed; a hero screen as the main image). */
+export function cardScreenErrors(card, rules) {
+  return screenUseErrors(card.id, card.image, rules?.screens, { main: isMainCard(card) });
 }
 
 /** A card that carries only text: no screenshot and no photo. */
@@ -167,7 +177,8 @@ h1{font-size:${px(78)};line-height:1.06;font-weight:800;letter-spacing:-.02em;te
 .shot-label{position:absolute;bottom:${px(-6)};left:50%;transform:translate(-50%,100%);font-size:${px(20)};color:${c.muted};white-space:nowrap}
 .grow{flex:1 1 auto}
 .foot{display:flex;justify-content:space-between;align-items:center;gap:${px(24)};font-size:${px(28)};font-weight:700}
-.badge{background:${c.accent};color:#fff;border-radius:999px;padding:${px(10)} ${px(24)};font-size:${px(24)}}
+.badge{flex:none;white-space:nowrap;background:${c.accent};color:#fff;border-radius:999px;padding:${px(10)} ${px(24)};font-size:${px(24)}}
+.foot-text{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .counter{font-size:${px(26)};font-weight:700;color:${c.muted}}
 .on-primary .counter{color:${c.on_primary}}
 .photo-bg,.photo-overlay{position:absolute;inset:0;width:100%;height:100%}
@@ -188,9 +199,9 @@ h1{font-size:${px(78)};line-height:1.06;font-weight:800;letter-spacing:-.02em;te
 .callout-label.below{top:calc(100% + ${px(10)})}
 .result-badge{position:absolute;top:${px(16)};right:${px(16)};display:flex;align-items:center;gap:${px(10)};background:${c.accent};color:#fff;border-radius:999px;padding:${px(10)} ${px(24)};font-size:${px(28)};font-weight:800;box-shadow:0 ${px(8)} ${px(24)} rgba(0,0,0,.2)}
 .result-badge svg,.cta svg{width:1em;height:1em;flex:none}
-.cta{display:inline-flex;align-items:center;gap:${px(12)};background:${c.primary};color:${c.on_primary};border-radius:999px;padding:${px(14)} ${px(30)};font-size:${px(28)};font-weight:800;white-space:nowrap}
+.cta{flex:none;display:inline-flex;align-items:center;gap:${px(12)};background:${c.primary};color:${c.on_primary};border-radius:999px;padding:${px(14)} ${px(30)};font-size:${px(28)};font-weight:800;white-space:nowrap}
 .on-primary .cta{background:${c.on_primary};color:${c.primary}}
-.foot-left{display:flex;align-items:center;gap:${px(24)};min-width:0}
+.foot-left{display:flex;align-items:center;gap:${px(24)};min-width:0;flex:1 1 auto}
 .shot-notes{font-size:${px(20)};font-weight:400;line-height:1.3;color:${c.muted};text-align:center;text-wrap:balance}
 .shot-notes b{font-weight:600}
 .on-photo .shot-notes{color:${c.on_primary}}
@@ -311,7 +322,7 @@ export function buildPage(card, formatName, brand, root = process.cwd()) {
   const footerText = card.footer ?? brand.footer;
   const counter = template === "slide" && card.index ? `<span class="counter">${escapeHtml(card.index)}${card.total ? `/${escapeHtml(card.total)}` : ""}</span>` : "";
   const cta = card.cta_button ? `<span class="cta">${escapeHtml(card.cta_button)}${ICON_ARROW}</span>` : "";
-  const left = cta ? `<span class="foot-left">${cta}<span>${escapeHtml(footerText ?? "")}</span></span>` : `<span>${escapeHtml(footerText ?? "")}</span>`;
+  const left = cta ? `<span class="foot-left">${cta}<span class="foot-text">${escapeHtml(footerText ?? "")}</span></span>` : `<span class="foot-text">${escapeHtml(footerText ?? "")}</span>`;
   const foot = footerText || card.badge || counter || cta ? `<div class="foot">${left}${card.badge ? `<span class="badge">${escapeHtml(card.badge)}</span>` : counter}</div>` : "";
   const onPrimary = template === "statement" || card.background === "primary";
   const copy = `${chip}${kicker}${headline}${lead}`;
@@ -332,10 +343,11 @@ export function buildPage(card, formatName, brand, root = process.cwd()) {
 export function layoutCheck({ maxEmptyShare = 0.35, minShotScale = 0.6 } = {}) {
   const warnings = [];
   const safe = document.querySelector(".safe").getBoundingClientRect();
-  for (const el of document.querySelectorAll(".safe h1, .safe .lead, .safe .kicker, .safe .chip, .safe .foot, .safe .logo, .safe .shot, .safe .shot-notes, .safe .pic, .safe .pic-credit, .safe .photo-credit")) {
+  for (const el of document.querySelectorAll(".safe h1, .safe .lead, .safe .kicker, .safe .chip, .safe .cta, .safe .badge, .safe .foot-text, .safe .foot, .safe .logo, .safe .shot, .safe .shot-notes, .safe .pic, .safe .pic-credit, .safe .photo-credit")) {
     const r = el.getBoundingClientRect();
+    if (/\b(?:cta|badge)\b/.test(el.className) && r.height > parseFloat(getComputedStyle(el).fontSize) * 2.6) warnings.push(`${el.className} wraps onto more than one line: shorten its text`);
     if (r.top < safe.top - 1 || r.bottom > safe.bottom + 1 || r.left < safe.left - 1 || r.right > safe.right + 1) warnings.push(`${el.className || el.tagName} leaves the safe area`);
-    if (el.scrollWidth > el.clientWidth + 1 && el.tagName !== "IMG") warnings.push(`${el.className || el.tagName} overflows horizontally`);
+    if (el.scrollWidth > el.clientWidth + 1 && el.tagName !== "IMG") warnings.push(/\bfoot-text\b/.test(el.className) ? "footer text is cut to fit the CTA and badge: shorten the footer or drop the badge" : `${el.className || el.tagName} overflows horizontally`);
   }
   const spans = [...document.querySelectorAll(".safe h1, .safe .lead, .safe .kicker, .safe .chip, .safe .foot, .safe .logo, .safe .shot, .safe .shot-notes, .safe .pic, .safe .pic-credit, .safe .photo-credit")]
     .map((el) => el.getBoundingClientRect())
