@@ -9,6 +9,7 @@ npx skills add fbrissi/ai-skills
 It records the installed skills in `skills-lock.json`. Commit that file and the skill folders so the whole team gets them; `npx skills update` updates them.
 
 - **Pin a release**: `npx skills add fbrissi/ai-skills@v0.1.0` (tags are listed in [Releases](https://github.com/fbrissi/ai-skills/releases) and [CHANGELOG.md](../CHANGELOG.md)). `npx skills check` shows available updates.
+- **Moving tags**: Releases also move the tags `vX` and `vX.Y` to the newest `vX.Y.Z` of their line. While the major version is 0, a minor release may break: pin `v0.Y` (for example `v0.26`) to get that minor line's fixes, and use `v0` only if you accept breaking changes. From `v1`, pin `vX` for every compatible release. Pin `vX.Y.Z` for a fixed version. The same tags work as the `ai-skills-ref` or `skills-ref` of the github-actions workflows.
 - **Committed installs**: by default the CLI symlinks agent folders (for example `.claude/skills/<name>`) to `.agents/skills/<name>`. Teammates on Windows with `core.symlinks=false` get broken links, so add `--copy` for installs you commit.
 - **Name clashes**: `dev`, `todo`, `learn` and `ship` are common names. If another pack already uses one, install only the skills you need with `-s <name>`.
 
