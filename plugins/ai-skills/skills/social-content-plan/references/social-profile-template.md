@@ -89,7 +89,7 @@ Bad (never write like this):
     "label": "marketing-content",
     "drive_root": "<Project>",
     "drive_share": true,
-    "commands": { "adjust": "/adjust", "approve": "/aprove" }
+    "commands": { "adjust": "/adjust", "approve": "/aprove", "publish": "/publicar", "republish": "/republicar" }
   },
   "platforms": {
     "facebook": { "enabled": true, "days": ["mon", "tue", "wed", "thu", "fri"], "times": ["12:30"], "per_batch": 5, "scheduled": true, "visibility": "public", "formats": ["photo", "post"], "images": true, "video": false },
@@ -130,6 +130,7 @@ Bad (never write like this):
 - `platforms.<p>.publishing`: `"api"` (default) or `"manual"`. Manual platforms are planned and reviewed the same way, but the publisher (run with `--profile`) writes a ready-to-paste package per due item (final text, link with UTM, media files) for the workflow to deliver to a person, instead of calling the API; use it while API access is pending (for example LinkedIn's Community Management API).
 - `platforms.youtube.long_form`: optional long-form (16:9) cadence besides the Shorts of `days` and `times`: `days`, `times`, `per_batch`, and the length bounds `min_seconds` and `max_seconds` (checked by `validate --profile`). List `video` in `formats` too.
 - `platforms.x.link_in_reply`: `true` sends each X item's link in a self-reply instead of the post (X charges more for posts with a URL). X posts fit 280 characters (each link counts 23); Threads posts 500. `copy_guard.max_hashtags` per platform caps their hashtags.
+- `review.commands`: the review-issue comment commands, each optional with these defaults: `adjust` (`/adjust <id>: <change>`), `approve` (`/aprove`), `publish` (`/publicar <id>`: publish that approved item now, the publisher's `--item <id>`), and `republish` (`/republicar <id>`: publish an item already out again, `--item <id> --repeat`). The workflows read them; only comments from people with write access count.
 - `review.drive_root`: the Drive folder of the batches. Each generate run gets `<drive_root>/<Platform>/<YYYY-MM-DD HH-mm>/` (the run's creation time in `timezone`) with a `README.md` and one subfolder per publish date; adjust revisions reuse the batch's run folder.
 - `video.music.drive_folder_id`: a Drive folder whose tracks the app can see (uploaded with `drive.mjs upload`, since the `drive.file` scope only sees app-created files), or a public folder read with `GOOGLE_API_KEY`. Every track used must be listed in `tracks` with its license, `license_url`, `evidence` (Drive file id of the license evidence) and `sha256`; `video-shorts` refuses a track without them or whose file hash differs, and the review issue links the evidence.
 - `video.music.bed_volume` and `video.music.ducked_volume`: optional music levels (gain in (0, 1]) between narration lines and under the voice; defaults 0.18 and 0.07, and `ducked_volume` must not exceed `bed_volume`. A video spec can override them with `music_volume: {bed, ducked}`.

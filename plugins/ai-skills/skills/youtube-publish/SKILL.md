@@ -35,7 +35,7 @@ Limits: Shorts are vertical or square and at most 180 s (validated). The run sto
 ## Publish now and repeat
 
 - `--item <id>` (alias `--only`) uploads that approved item now with its `visibility` instead of private until `publish_at`, and the 15-minute lead does not apply. When the video is already uploaded and scheduled and its time has not come, it is made public now instead of uploaded again: `videos.list part=status`, then `videos.update part=status` with `privacyStatus: public` and the other mutable status fields sent back unchanged (an update replaces the whole part, so the omitted `publishAt` is cleared while `embeddable`, `license`, and `publicStatsViewable` would reset if left out); the answer must show `public` with no `publishAt`. The state becomes `published` with `extra.scheduled_for`. An item already out (`published`, `manual`, or `scheduled` with a `publish_at` that has passed) is a no-op that prints `already published: <id>` and exits 0. An `unknown` item still needs `--retry <id>`.
-- `--item <id> --repeat` uploads an item that is already out again, as a new video (with its thumbnail, playlist, and captions). The item's own result stays; the repetition is appended to `state.<id>.history` (`{trigger: "repeat", post_id, url, published_at}`, warnings in `extra`) and printed as `repeat: <id> <url>`; it counts toward the daily upload limit. Without `--item`, `--repeat` is an error. A failed repetition changes no state; one without a response may have created a video, so check YouTube Studio before repeating again.
+- `--item <id> --repeat` uploads an item that is already out again, as a new video (with its thumbnail, playlist, and captions). The item's own result stays; the repetition is appended to `state.<id>.history` (`{trigger: "repeat", status, post_id, url, published_at, error, extra}`, warnings in `extra`) and printed as `repeat: <id> <url>`; it counts toward the daily upload limit. Without `--item`, `--repeat` is an error. Each repetition is saved in the history as `pending` before the final call; a refusal marks it `failed` (with `error`), no answer marks it `unknown`: it may be live, so every later `--repeat` of the item prints `needs a manual check: <id> repeat ...` until a person checks YouTube Studio and reruns with `--item <id> --repeat --retry <id>`. After a workflow retry or a failed run, check YouTube Studio before running `--repeat` again.
 - An unapproved batch (or an approval of another revision) is still refused. In manual mode `--item` hands the item out now and `--repeat` hands it out again as `manual/<id>.repeat-<n>.json` and `.md`, recorded in the history with `package` and printed as `repeat: <id> <package path>`.
 
 ## Manual mode
@@ -64,4 +64,6 @@ With `platforms.youtube.publishing: "manual"` in the profile (read through `--pr
 <scheduled|published>: <item-id> <private until ...|visibility> <URL> [warnings: ...]
 repeat: <item-id> <URL>
 already published: <item-id>
+warnings: <item-id> repeat <video id>: <warnings>
+needs a manual check: <item-id> repeat of <time> may already be live (...); ... --retry <item-id> ...
 ```
