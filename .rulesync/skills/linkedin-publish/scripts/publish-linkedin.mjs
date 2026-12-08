@@ -16,7 +16,7 @@
 import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { accessToken, LinkedInClient, LinkedInError, linkedinEnv, littleText, postUrl } from "./linkedin.mjs";
-import { alreadyPublished, composeText, findItem, isDone, isMain, isPublished, itemFlags, loadManifest, manualRequested, publishManual, recordRepeat, recordState, repeatLine, repeatsInLast24h, resolveMediaPath, saveManifest, validateManifest, zoneOffset } from "./social-manifest.mjs";
+import { alreadyPublished, composeText, duplicateMessage, findItem, isDone, isDuplicateRefusal, isMain, isPublished, itemFlags, loadManifest, manualRequested, openRepeat, publishManual, recordState, repeatLine, repeatsInLast24h, settleRepeat, startRepeat, resolveMediaPath, saveManifest, validateManifest, zoneOffset } from "./social-manifest.mjs";
 
 export const DEFAULT_CALL_BUDGET = 100;
 export const DEFAULT_DAILY_CALLS = 500;
@@ -149,10 +149,15 @@ export function outcomeStatus({ previous, error, attempt }) {
   return previous?.status === "unknown" ? "unknown" : "failed";
 }
 
-/** --item <id> --repeat on an item already out: a new post recorded in the item's state history. */
+/**
+ * --item <id> --repeat on an item already out: a new post recorded in the item's state history. The repetition is
+ * saved as pending (with its media URNs) before the final POST; one left pending or unknown is resolved first by
+ * reading the Page's recent posts back, so a lost answer never posts twice. Its API calls count toward the limits.
+ */
 async function repeatOne(entry, { manifest, manifestDir, manifestPath, client, execute, now, callBudget, dailyCalls, pollMs, timeoutMs, out }) {
+  const open = openRepeat(manifest, entry.id);
   if (!execute) {
-    out.write(`dry run: repeat ${entry.id} ${entry.type}${entry.media.length ? ` with ${entry.media.length} file(s)` : ""} (about ${estimateCalls(entry)} API calls)\n`);
+    out.write(`dry run: repeat ${entry.id} ${entry.type}${entry.media.length ? ` with ${entry.media.length} file(s)` : ""} (about ${estimateCalls(entry)} API calls)${open ? " (reads the open repeat back first)" : ""}\n`);
     return [];
   }
   const spentToday = callsInLast24h(manifest, now);
@@ -160,17 +165,40 @@ async function repeatOne(entry, { manifest, manifestDir, manifestPath, client, e
     out.write(`call budget reached (run ${client.calls}/${callBudget}, 24 h ${spentToday + client.calls}/${dailyCalls}): ${entry.id} waits for the next run\n`);
     return [];
   }
+  const save = () => saveManifest(manifestPath, manifest);
   const before = client.calls;
   client.maxCalls = client.calls + Math.min(callBudget - client.calls, dailyCalls - spentToday - client.calls);
+  const commentary = littleText(composeText(entry, "linkedin", manifest.language));
+  if (open) {
+    const existing = await findExisting(client, commentary, { at: open.published_at, extra: open.extra });
+    if (existing) {
+      settleRepeat(open, { status: "published", post_id: existing.id, url: postUrl(existing.id), error: null, extra: { resolved: "found by read-back", api_calls: (open.extra?.api_calls ?? 0) + client.calls - before } }, now);
+      save();
+      out.write(repeatLine(entry.id, postUrl(existing.id)));
+      return [entry.id];
+    }
+    settleRepeat(open, { status: "failed", error: `not found by read-back: ${open.error ?? "no response"}` }, now);
+  }
+  const record = startRepeat(manifest, entry.id, now);
+  save();
+  const calls = () => client.calls - before;
+  const checkpoint = (state) => {
+    settleRepeat(record, { extra: { ...state.extra, api_calls: calls() } }, now);
+    save();
+  };
   const attempt = { posted: false, mediaUrns: null, now };
   let result;
   try {
-    result = await publishOne(entry, { client, manifestDir, language: manifest.language, previous: null, checkpoint: () => {}, pollMs, timeoutMs, attempt });
+    result = await publishOne(entry, { client, manifestDir, language: manifest.language, previous: null, checkpoint, pollMs, timeoutMs, attempt });
   } catch (error) {
-    throw new PublishError(`${entry.id}: repeat failed${attempt.posted && !error.definite && !error.budget ? " without a response (it may be live: check the Page before repeating again)" : ""}: ${error.message}`);
+    const uncertain = attempt.posted && !error.definite && !error.budget;
+    settleRepeat(record, { status: uncertain ? "unknown" : "failed", error: error.message, extra: { api_calls: calls(), ...(attempt.mediaUrns ? { media_urns: attempt.mediaUrns } : {}) } }, now);
+    save();
+    if (!uncertain && isDuplicateRefusal(error)) throw new PublishError(duplicateMessage(entry.id, error));
+    throw new PublishError(`${entry.id}: repeat failed${uncertain ? " without a response (it may be live: the next --repeat reads the Page back before posting again)" : ""}: ${error.message}`);
   }
-  recordRepeat(manifest, entry.id, { post_id: result.remote_id, url: result.url, extra: { ...result.extra, api_calls: client.calls - before } }, now);
-  saveManifest(manifestPath, manifest);
+  settleRepeat(record, { status: "published", post_id: result.remote_id, url: result.url, error: null, extra: { ...result.extra, api_calls: calls() } }, now);
+  save();
   out.write(repeatLine(entry.id, result.url));
   return [entry.id];
 }

@@ -699,14 +699,66 @@ export function repeatLine(id, url) {
 }
 
 /**
- * Appends a repetition to the item's state history; the item's own result (status, remote_id, url, at) stays.
+ * A repetition's lifecycle in state.<id>.history: "pending" (saved right before the final publish call, with what a
+ * later run needs to resolve it, such as a container id), "unknown" (that call got no answer, so it may be live),
+ * "published", "failed" (the platform refused it; nothing went out), or "manual" (handed out again as a package).
+ * The item's own result (status, remote_id, url, at) never changes.
  */
-export function recordRepeat(manifest, id, { post_id = null, url = null, package: pkg, extra } = {}, now = new Date()) {
+export const REPEAT_STATUSES = ["pending", "unknown", "published", "failed", "manual"];
+
+/** Appends a finished repetition (published, or handed out in manual mode) to the item's state history. */
+export function recordRepeat(manifest, id, { status = "published", post_id = null, url = null, package: pkg, extra } = {}, now = new Date()) {
+  const entry = startRepeat(manifest, id, now, extra);
+  return settleRepeat(entry, { status, post_id, url, ...(pkg !== undefined ? { package: pkg } : {}) }, now);
+}
+
+/** Opens a repetition as "pending" before the final publish call; save the manifest right after. */
+export function startRepeat(manifest, id, now = new Date(), extra) {
   const state = manifest.state[id];
   if (!state) throw new ManifestError(`${id}: no state to repeat`);
-  const entry = { trigger: "repeat", post_id, url, published_at: now.toISOString(), ...(pkg !== undefined ? { package: pkg } : {}), ...(extra && Object.keys(extra).length ? { extra } : {}) };
+  const entry = { trigger: "repeat", status: "pending", post_id: null, url: null, published_at: now.toISOString(), ...(extra && Object.keys(extra).length ? { extra: { ...extra } } : {}) };
   state.history = [...(state.history ?? []), entry];
   return entry;
+}
+
+/** Updates a repetition in place: its status, ids, error, and extra (merged). published_at moves to `now` on success. */
+export function settleRepeat(entry, { status, post_id, url, error, extra, package: pkg } = {}, now = new Date()) {
+  if (status) entry.status = status;
+  if (post_id !== undefined) entry.post_id = post_id;
+  if (url !== undefined) entry.url = url;
+  if (pkg !== undefined) entry.package = pkg;
+  if (["published", "manual"].includes(status)) entry.published_at = now.toISOString();
+  if (error !== undefined) {
+    if (error === null) delete entry.error;
+    else entry.error = error;
+  }
+  if (extra && Object.keys(extra).length) entry.extra = { ...(entry.extra ?? {}), ...extra };
+  return entry;
+}
+
+/** The item's last repetition when it is still open (pending or unknown): it may be live, so resolve it first. */
+export function openRepeat(manifest, id) {
+  const last = manifest.state?.[id]?.history?.at(-1);
+  return last && ["pending", "unknown"].includes(last.status) ? last : null;
+}
+
+/** The line a publisher without read-back (Facebook, YouTube) prints for an open repetition, until --retry names it. */
+export function repeatNeedsCheck(id, entry) {
+  return `needs a manual check: ${id} repeat of ${entry.published_at} may already be live (${entry.error ?? "no response"}); confirm on the platform, then rerun with --item ${id} --repeat --retry ${id} if it is not\n`;
+}
+
+/**
+ * A refusal because the text repeats a recent post: X answers 403 "duplicate content", LinkedIn 422 "Content is a
+ * duplicate", Facebook error #506 "Duplicate status message". Repeating identical copy cannot succeed.
+ */
+export function isDuplicateRefusal(error) {
+  if (error?.code === 506) return true;
+  return (error?.status === undefined || (error.status >= 400 && error.status < 500)) && /duplicate/i.test(String(error?.message ?? ""));
+}
+
+/** The message for a repetition refused as a duplicate: the copy must change through a new approved revision. */
+export function duplicateMessage(id, error) {
+  return `${id}: repeat refused: the platform rejects copy identical to an earlier post (${error.message}). Change the text with /adjust, approve the new revision, then run --item ${id} --repeat again`;
 }
 
 /** Repetitions recorded in the last 24 hours, for publishers that count their own uploads or calls against a limit. */
@@ -861,7 +913,7 @@ export function publishManual(manifest, { manifestDir, manifestPath, items, item
     writeFileSync(path, `${JSON.stringify(pkg, null, 2)}\n`);
     writeFileSync(join(dir, `${name}.md`), renderManualPackage(pkg, manifest.language));
     if (again) {
-      recordRepeat(manifest, entry.id, { package: relative(manifestDir, path) }, now);
+      recordRepeat(manifest, entry.id, { status: "manual", package: relative(manifestDir, path) }, now);
       saveManifest(manifestPath, manifest);
       out.write(repeatLine(entry.id, path));
     } else {

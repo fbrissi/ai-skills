@@ -12,7 +12,7 @@
 import { readFileSync } from "node:fs";
 import { dirname, extname, resolve } from "node:path";
 import { accessToken, googleCredentials, googleJson, GoogleError } from "./google-auth.mjs";
-import { LIMITS, splitStale, composeText, isDone, isDueNow, isMain, loadManifest, manualRequested, publishManual, pendingItems, recordState, reportBlocked, resolveMediaPath, saveManifest, UncertainError, validateManifest, alreadyPublished, findItem, isPublished, isScheduledAhead, itemFlags, needsCheck, recordRepeat, repeatLine, repeatsInLast24h } from "./social-manifest.mjs";
+import { LIMITS, splitStale, composeText, isDone, isDueNow, isMain, loadManifest, manualRequested, publishManual, pendingItems, recordState, reportBlocked, resolveMediaPath, saveManifest, UncertainError, validateManifest, alreadyPublished, findItem, isPublished, isScheduledAhead, itemFlags, needsCheck, openRepeat, repeatLine, repeatNeedsCheck, repeatsInLast24h, settleRepeat, startRepeat } from "./social-manifest.mjs";
 
 export const API = "https://www.googleapis.com/youtube/v3";
 export const UPLOAD = "https://www.googleapis.com/upload/youtube/v3";
@@ -40,8 +40,10 @@ export function videoResource(item, { language } = {}) {
   return { snippet, status, paidProductPlacementDetails };
 }
 
+/** Uploads in the last 24 hours: items (at their upload, not when a scheduled video went public early) and repetitions. */
 export function uploadsInLast24h(manifest, now) {
-  return Object.values(manifest.state ?? {}).filter((entry) => ["scheduled", "published"].includes(entry.status) && now.getTime() - Date.parse(entry.at) < 24 * 3600 * 1000).length + repeatsInLast24h(manifest, now).length;
+  const items = Object.values(manifest.state ?? {}).filter((entry) => ["scheduled", "published"].includes(entry.status) && now.getTime() - Date.parse(entry.extra?.uploaded_at ?? entry.at) < 24 * 3600 * 1000).length;
+  return items + repeatsInLast24h(manifest, now).filter((entry) => entry.status !== "failed" || entry.post_id).length;
 }
 
 async function resumableUpload(fetchImpl, token, url, metadata, bytes, contentType) {
@@ -195,7 +197,7 @@ export async function publishItem(manifest, { manifestDir, manifestPath, api, ex
     } catch (error) {
       throw new PublishError(`${id}: making the scheduled video public now failed (it stays scheduled for ${state.publish_at}): ${error.message}`);
     }
-    recordState(manifest, id, { status: "published", publish_at: now.toISOString(), error: null, extra: { ...(state.extra ?? {}), scheduled_for: state.publish_at } }, now);
+    recordState(manifest, id, { status: "published", publish_at: now.toISOString(), error: null, extra: { ...(state.extra ?? {}), scheduled_for: state.publish_at, uploaded_at: state.extra?.uploaded_at ?? state.at } }, now);
     saveManifest(manifestPath, manifest);
     out.write(`published: ${id} public ${state.url ?? videoUrl(target, state.remote_id)}\n`);
     return manifest.state;
@@ -203,6 +205,12 @@ export async function publishItem(manifest, { manifestDir, manifestPath, api, ex
 
   if (!again && needsCheck(manifest, id) && !retry.includes(id)) {
     reportBlocked({ ...manifest, items: [target] }, out, retry);
+    return manifest.state;
+  }
+  // A repetition left open may have created a video, and there is no read-back: a person checks, then --retry.
+  const open = again ? openRepeat(manifest, id) : null;
+  if (open && !retry.includes(id)) {
+    out.write(repeatNeedsCheck(id, open));
     return manifest.state;
   }
   if (!execute) {
@@ -216,25 +224,39 @@ export async function publishItem(manifest, { manifestDir, manifestPath, api, ex
     return manifest.state;
   }
   const video = target.media.find((media) => media.kind === "video");
+  let entry = null;
+  if (again) {
+    if (open) settleRepeat(open, { status: "failed", error: `not live after a manual check (--retry): ${open.error ?? "no response"}` }, now);
+    entry = startRepeat(manifest, id, now);
+    saveManifest(manifestPath, manifest);
+  }
   let inserted;
   try {
     inserted = await insertVideo(api, immediate, resolveMediaPath(manifestDir, video.path), manifest.language);
   } catch (error) {
-    if (again) throw new PublishError(`${id}: repeat failed${error instanceof UncertainError ? " without a response (the video may exist: check YouTube Studio before repeating again)" : ""}: ${error.message}`);
+    if (again) {
+      const uncertain = error instanceof UncertainError;
+      settleRepeat(entry, { status: uncertain ? "unknown" : "failed", error: error.message }, now);
+      saveManifest(manifestPath, manifest);
+      throw new PublishError(`${id}: repeat failed${uncertain ? ` without a response (the video may exist: check YouTube Studio; repeating again needs --retry ${id})` : ""}: ${error.message}`);
+    }
     recordState(manifest, id, { status: error instanceof UncertainError ? "unknown" : "failed", error: error.message }, now);
     saveManifest(manifestPath, manifest);
     throw new PublishError(`${id}: ${error.message}`);
   }
   const url = videoUrl(target, inserted.id);
-  if (!again) {
-    recordState(manifest, id, { status: "published", remote_id: inserted.id, url, publish_at: now.toISOString(), error: null }, now);
-    saveManifest(manifestPath, manifest);
-  }
+  // Saved right after the insert, so a crash during the extras never uploads the video twice.
+  if (again) settleRepeat(entry, { status: "published", post_id: inserted.id, url, error: null }, now);
+  else recordState(manifest, id, { status: "published", remote_id: inserted.id, url, publish_at: now.toISOString(), error: null }, now);
+  saveManifest(manifestPath, manifest);
   const { warnings, pendingThumbnail } = await applyExtras(api, target, inserted.id, { manifestDir, language: manifest.language });
   if (again) {
-    recordRepeat(manifest, id, { post_id: inserted.id, url, extra: warnings.length ? { warnings } : undefined }, now);
-    saveManifest(manifestPath, manifest);
+    if (warnings.length) {
+      settleRepeat(entry, { extra: { warnings } }, now);
+      saveManifest(manifestPath, manifest);
+    }
     out.write(repeatLine(id, url));
+    if (warnings.length) out.write(`warnings: ${id} repeat ${inserted.id}: ${warnings.join("; ")}\n`);
     return manifest.state;
   }
   if (warnings.length) {

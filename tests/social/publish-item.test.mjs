@@ -5,14 +5,14 @@ import { test } from "node:test";
 import { GraphClient } from "../../.rulesync/skills/facebook-publish/scripts/graph.mjs";
 import { main as facebookMain, publish as publishFacebook } from "../../.rulesync/skills/facebook-publish/scripts/publish-facebook.mjs";
 import { main as instagramMain, publish as publishInstagram } from "../../.rulesync/skills/instagram-publish/scripts/publish-instagram.mjs";
-import { LinkedInClient } from "../../.rulesync/skills/linkedin-publish/scripts/linkedin.mjs";
-import { main as linkedinMain, publish as publishLinkedin } from "../../.rulesync/skills/linkedin-publish/scripts/publish-linkedin.mjs";
+import { LinkedInClient, littleText } from "../../.rulesync/skills/linkedin-publish/scripts/linkedin.mjs";
+import { callsInLast24h, main as linkedinMain, publish as publishLinkedin } from "../../.rulesync/skills/linkedin-publish/scripts/publish-linkedin.mjs";
 import { main as threadsMain, publish as publishThreads } from "../../.rulesync/skills/threads-publish/scripts/publish-threads.mjs";
 import { ThreadsClient } from "../../.rulesync/skills/threads-publish/scripts/threads.mjs";
 import { main as xMain, publish as publishX } from "../../.rulesync/skills/x-publish/scripts/publish-x.mjs";
 import { XClient } from "../../.rulesync/skills/x-publish/scripts/x.mjs";
 import { main as youtubeMain, publish as publishYoutube, uploadsInLast24h } from "../../.rulesync/skills/youtube-publish/scripts/publish-youtube.mjs";
-import { isPublished, itemFlags, recordRepeat, validateManifest } from "../../shared/scripts/social-manifest.mjs";
+import { composeText, isDuplicateRefusal, isPublished, itemFlags, recordRepeat, validateManifest } from "../../shared/scripts/social-manifest.mjs";
 import { fakeFetch, item, jpeg, json, manifest, NOW, png, sink, tempDir, writeManifest } from "./helpers.mjs";
 
 const LATER = "2026-12-05T12:30:00-03:00";
@@ -128,7 +128,7 @@ test("Facebook --item on a published item is a no-op; --repeat posts it again in
   assert.equal(again.text(), "repeat: a https://www.facebook.com/123_new1\n");
   const state = saved(s).state.a;
   assert.equal(state.remote_id, "orig");
-  assert.deepEqual(state.history, [{ trigger: "repeat", post_id: "123_new1", url: "https://www.facebook.com/123_new1", published_at: NOW.toISOString() }]);
+  assert.deepEqual(state.history, [{ trigger: "repeat", status: "published", post_id: "123_new1", url: "https://www.facebook.com/123_new1", published_at: NOW.toISOString() }]);
 });
 
 test("Facebook CLI: --only stays an alias, --repeat needs --item, and an unapproved batch is refused", async () => {
@@ -262,6 +262,7 @@ for (const [platform, publish, , api, deps, url, shape] of CRON) {
     assert.equal(state.status, "published");
     assert.equal(state.history.length, 1);
     assert.equal(state.history[0].trigger, "repeat");
+    assert.equal(state.history[0].status, "published");
     assert.equal(state.history[0].url, url);
   });
 
@@ -304,7 +305,7 @@ test("every publisher's manual mode honours --item (now) and --repeat (hand out 
     const state = saved(s).state.a;
     assert.equal(state.status, "manual");
     assert.equal(state.extra.package, "manual/a.json");
-    assert.deepEqual(state.history, [{ trigger: "repeat", post_id: null, url: null, published_at: NOW.toISOString(), package: "manual/a.repeat-1.json" }]);
+    assert.deepEqual(state.history, [{ trigger: "repeat", status: "manual", post_id: null, url: null, published_at: NOW.toISOString(), package: "manual/a.repeat-1.json" }]);
     await assert.rejects(main([s.path, ...flags, "--repeat"], { env: {}, out: sink() }), /--repeat needs --item/);
   }
 });
@@ -313,4 +314,198 @@ test("manual mode refuses --item on an unapproved batch", async () => {
   const s = setup("linkedin", [item({ id: "a", date: "2026-12-05", ...post })], unapproved);
   await assert.rejects(linkedinMain([s.path, "--execute", "--manual", "--item", "a"], { env: {}, out: sink() }), /not approved/);
   assert.ok(!existsSync(join(s.dir, "manual")));
+});
+
+// ---------- open, refused, and duplicate repetitions ----------
+
+const history = (s, id = "a") => saved(s).state[id].history ?? [];
+const original = (s, id = "a") => {
+  const { history: _, ...rest } = saved(s).state[id];
+  return rest;
+};
+const fail = (mode) => (mode === "network" ? Promise.reject(new Error("ECONNRESET")) : null);
+
+test("duplicate refusals are recognised by status and text, or by Facebook's #506", () => {
+  assert.equal(isDuplicateRefusal({ status: 403, message: "X API 403 POST /2/tweets: You are not allowed to create a Tweet with duplicate content." }), true);
+  assert.equal(isDuplicateRefusal({ status: 422, message: "LinkedIn API 422 POST /rest/posts: Content is a duplicate of urn:li:share:1" }), true);
+  assert.equal(isDuplicateRefusal({ status: 400, code: 506, message: "Graph API 400 POST /123/feed: Duplicate status message (code 506, subcode ?)" }), true);
+  assert.equal(isDuplicateRefusal({ status: 500, message: "duplicate" }), false);
+  assert.equal(isDuplicateRefusal({ status: 403, message: "forbidden" }), false);
+});
+
+test("--item refuses an approval of another revision, before any call", async () => {
+  const stale = { review: { revision: 2 }, approval: { status: "approved", by: "ana", at: PAST, revision: 1 } };
+  const fb = setup("facebook", [item({ id: "a", type: "post", media: [] })], { ...stale, state: { a: done() } });
+  const graph = facebookGraph();
+  await assert.rejects(facebook(fb, graph, { item: "a", repeat: true }), /approval is for revision 1, but the batch is at revision 2/);
+  const x = setup("x", [item({ id: "a", date: "2026-12-05", ...post })], stale);
+  const api = xApi();
+  await assert.rejects(publishX(x.data, { manifestDir: x.dir, manifestPath: x.path, client: new XClient({ token: "x", fetchImpl: api }), execute: true, now: NOW, item: "a", out: sink() }), /approval is for revision 1/);
+  assert.equal(graph.calls.length + api.calls.length, 0);
+});
+
+test("Facebook: a failed publish-now of a scheduled post keeps it scheduled", async () => {
+  const s = setup("facebook", [item({ id: "a", type: "post", media: [], publish_at: LATER, date: "2026-12-05" })], { state: { a: { status: "scheduled", remote_id: "123_sched", publish_at: LATER, at: PAST, attempts: 1 } } });
+  const fetchImpl = fakeFetch([[() => true, () => json({ error: { message: "Unsupported post request", code: 100 } }, 400)]]);
+  await assert.rejects(facebook(s, fetchImpl, { item: "a" }), /publishing the scheduled post now failed \(it stays scheduled for 2026-12-05T12:30:00-03:00\)/);
+  assert.equal(saved(s).state.a.status, "scheduled");
+  assert.equal(saved(s).state.a.remote_id, "123_sched");
+});
+
+test("Facebook repeat: a refusal is failed, a duplicate says to adjust, and a lost answer waits for --retry", async () => {
+  const s = setup("facebook", [item({ id: "a", type: "post", media: [] })], { state: { a: done() } });
+  const before = original(s);
+  let mode = "refuse";
+  const fetchImpl = fakeFetch([[(url) => url.endsWith("/123/feed"), () => (mode === "network" ? fail("network") : mode === "dup" ? json({ error: { message: "Duplicate status message", code: 506 } }, 400) : mode === "refuse" ? json({ error: { message: "Invalid parameter", code: 100 } }, 400) : { id: "123_new" })]]);
+  await assert.rejects(facebook(s, fetchImpl, { item: "a", repeat: true }), /a: repeat failed: Graph API 400/);
+  assert.deepEqual(history(s).map((entry) => entry.status), ["failed"]);
+  assert.match(history(s)[0].error, /Invalid parameter/);
+  mode = "dup";
+  await assert.rejects(facebook(s, fetchImpl, { item: "a", repeat: true }), /repeat refused: the platform rejects copy identical .* \/adjust, approve the new revision/);
+  mode = "network";
+  await assert.rejects(facebook(s, fetchImpl, { item: "a", repeat: true }), /without a response .* needs --retry a/);
+  assert.deepEqual(history(s).map((entry) => entry.status), ["failed", "failed", "unknown"]);
+  assert.deepEqual(original(s), before, "the item's own result never changes");
+  mode = "ok";
+  const calls = fetchImpl.calls.length;
+  const blocked = sink();
+  await facebook(s, fetchImpl, { item: "a", repeat: true, out: blocked });
+  assert.match(blocked.text(), /^needs a manual check: a repeat of .* --item a --repeat --retry a if it is not$/m);
+  assert.equal(fetchImpl.calls.length, calls, "no second post while the last repeat may be live");
+  const out = sink();
+  await facebook(s, fetchImpl, { item: "a", repeat: true, retry: ["a"], out });
+  assert.equal(out.text(), "repeat: a https://www.facebook.com/123_new\n");
+  assert.deepEqual(history(s).map((entry) => entry.status), ["failed", "failed", "failed", "published"]);
+  assert.match(history(s)[2].error, /not live after a manual check/);
+});
+
+test("YouTube repeat: a refusal is failed, a lost upload waits for --retry, and publishing a scheduled video is no new upload", async () => {
+  const s = setup("youtube", [short("a")], { state: { a: done() } });
+  let mode = "refuse";
+  const fetchImpl = fakeFetch([
+    [(url) => url.includes("/upload/youtube/v3/videos?uploadType=resumable"), () => (mode === "refuse" ? json({ error: { message: "forbidden" } }, 403) : new Response("", { status: 200, headers: { location: "https://upload.example/session" } }))],
+    [(url) => url === "https://upload.example/session", () => (mode === "network" ? fail("network") : { id: "vid9" })],
+  ]);
+  await assert.rejects(youtube(s, fetchImpl, { item: "a", repeat: true }), /a: repeat failed: YouTube upload start 403/);
+  mode = "network";
+  await assert.rejects(youtube(s, fetchImpl, { item: "a", repeat: true }), /the video may exist: check YouTube Studio; repeating again needs --retry a/);
+  assert.deepEqual(history(s).map((entry) => entry.status), ["failed", "unknown"]);
+  assert.equal(uploadsInLast24h(saved(s), NOW), 1, "the lost upload may have used quota; the refused one did not");
+  mode = "ok";
+  const blocked = sink();
+  await youtube(s, fetchImpl, { item: "a", repeat: true, out: blocked });
+  assert.match(blocked.text(), /^needs a manual check: a repeat of /m);
+  await youtube(s, fetchImpl, { item: "a", repeat: true, retry: ["a"], out: sink() });
+  assert.equal(history(s).at(-1).status, "published");
+  assert.equal(history(s).at(-1).post_id, "vid9");
+
+  const old = "2026-11-25T12:00:00.000Z";
+  const p = setup("youtube", [short("b")], { state: { b: { status: "scheduled", remote_id: "sched", url: "https://www.youtube.com/shorts/sched", publish_at: LATER, at: old, attempts: 1 } } });
+  await youtube(p, youtubeApi(), { item: "b" });
+  assert.equal(saved(p).state.b.extra.uploaded_at, old);
+  assert.equal(uploadsInLast24h(saved(p), NOW), 0, "going public early is not a new upload");
+});
+
+test("X repeat: a refusal is failed, a duplicate says to adjust, and a lost answer is read back instead of posted twice", async () => {
+  const s = setup("x", [item({ id: "a", date: "2026-11-20", ...post })], { state: { a: done() } });
+  let mode = "refuse";
+  const fetchImpl = fakeFetch([
+    [(url) => url === "https://api.x.com/2/users/me", () => ({ data: { id: "U1" } })],
+    [(url) => url.startsWith("https://api.x.com/2/users/U1/tweets"), () => ({ data: [{ id: "P7", text: "Fechou o mês?", created_at: NOW.toISOString() }] })],
+    [(url) => url === "https://api.x.com/2/tweets", () => (mode === "network" ? fail("network") : mode === "dup" ? json({ detail: "You are not allowed to create a Tweet with duplicate content." }, 403) : json({ detail: "forbidden" }, 403))],
+  ]);
+  const run = (extra) => publishX(s.data, { manifestDir: s.dir, manifestPath: s.path, client: new XClient({ token: "x", fetchImpl }), execute: true, now: NOW, item: "a", repeat: true, out: sink(), ...extra });
+  await assert.rejects(run(), /a: repeat failed: X API 403/);
+  mode = "dup";
+  await assert.rejects(run(), /repeat refused: the platform rejects copy identical/);
+  mode = "network";
+  await assert.rejects(run(), /without a response \(it may be live: the next --repeat reads the account back/);
+  assert.deepEqual(history(s).map((entry) => entry.status), ["failed", "failed", "unknown"]);
+  assert.ok(history(s)[2].extra.sent_at);
+  const out = sink();
+  const posts = fetchImpl.calls.filter((call) => call.url === "https://api.x.com/2/tweets").length;
+  assert.deepEqual(await run({ out }), ["a"]);
+  assert.equal(out.text(), "repeat: a https://x.com/i/web/status/P7\n");
+  assert.equal(fetchImpl.calls.filter((call) => call.url === "https://api.x.com/2/tweets").length, posts, "resolved by read-back, not posted again");
+  assert.deepEqual(history(s).map((entry) => entry.status), ["failed", "failed", "published"]);
+  assert.equal(saved(s).state.a.remote_id, "orig");
+});
+
+test("LinkedIn repeat: failures keep their API calls, a duplicate says to adjust, and a lost answer is read back", async () => {
+  const s = setup("linkedin", [item({ id: "a", date: "2026-11-20", ...post })], { state: { a: done() } });
+  let mode = "dup";
+  const commentary = littleText(composeText(s.data.items[0], "linkedin", "pt-BR"));
+  const fetchImpl = fakeFetch([
+    [(url) => url.includes("/rest/posts?author="), () => ({ elements: [{ id: "urn:li:share:7009", commentary, createdAt: NOW.getTime() }] })],
+    [(url, call) => url.endsWith("/rest/posts") && call.method === "POST", () => (mode === "network" ? fail("network") : json({ message: "Content is a duplicate of urn:li:share:1" }, 422))],
+  ]);
+  const run = (extra) => publishLinkedin(s.data, { manifestDir: s.dir, manifestPath: s.path, client: new LinkedInClient({ token: "li", version: "202610", fetchImpl, organizationId: "42" }), execute: true, now: NOW, item: "a", repeat: true, pollMs: 1, timeoutMs: 1000, out: sink(), ...extra });
+  await assert.rejects(run(), /repeat refused: the platform rejects copy identical .*Content is a duplicate/);
+  assert.equal(history(s)[0].status, "failed");
+  assert.equal(history(s)[0].extra.api_calls, 1);
+  assert.equal(callsInLast24h(saved(s), NOW), 1, "a refused repeat still spent its call");
+  mode = "network";
+  await assert.rejects(run(), /it may be live: the next --repeat reads the Page back/);
+  assert.equal(history(s)[1].status, "unknown");
+  const out = sink();
+  assert.deepEqual(await run({ out }), ["a"]);
+  assert.equal(out.text(), "repeat: a https://www.linkedin.com/feed/update/urn:li:share:7009/\n");
+  assert.deepEqual(history(s).map((entry) => entry.status), ["failed", "published"]);
+  assert.equal(fetchImpl.calls.filter((call) => call.method === "POST").length, 2, "no third post");
+  assert.equal(callsInLast24h(saved(s), NOW), 3);
+});
+
+test("Instagram repeat: the quota refuses it, and a lost media_publish resumes the saved container", async () => {
+  const full = setup("instagram", [item({ id: "a", date: "2026-11-20", ...CRON[3][6] })], { state: { a: done() } });
+  const quota = fakeFetch([[(url) => url.includes("/content_publishing_limit"), () => ({ data: [{ quota_usage: 100, config: { quota_total: 100 } }] })]]);
+  const limited = sink();
+  const deps = (fetchImpl) => ({ client: new GraphClient({ token: "ig-token-value", fetchImpl }), igUserId: "ig1", s3: S3, fetchImpl, pollMs: 1, timeoutMs: 1000 });
+  assert.deepEqual(await publishInstagram(full.data, { manifestDir: full.dir, manifestPath: full.path, execute: true, now: NOW, item: "a", repeat: true, out: limited, ...deps(quota) }), []);
+  assert.match(limited.text(), /publishing limit reached \(100\/100 in 24 h\): a waits/);
+  assert.deepEqual(history(full), []);
+
+  const s = setup("instagram", [item({ id: "a", date: "2026-11-20", ...CRON[3][6] })], { state: { a: done() } });
+  let lost = true;
+  const base = instagramApi();
+  const fetchImpl = async (url, init) => (String(url).endsWith("/ig1/media_publish") && lost ? Promise.reject(new Error("ECONNRESET")) : base(url, init));
+  const run = (extra) => publishInstagram(s.data, { manifestDir: s.dir, manifestPath: s.path, execute: true, now: NOW, item: "a", repeat: true, out: sink(), ...deps(fetchImpl), ...extra });
+  await assert.rejects(run(), /the next --repeat resolves its saved container/);
+  assert.equal(history(s)[0].status, "unknown");
+  assert.equal(history(s)[0].extra.creation_id, "c9");
+  lost = false;
+  const out = sink();
+  assert.deepEqual(await run({ out }), ["a"]);
+  assert.equal(out.text(), "repeat: a https://instagram.com/p/m9\n");
+  assert.equal(base.calls.filter((call) => call.url.endsWith("/ig1/media") && call.method === "POST").length, 1, "the same container, not a new one");
+  assert.deepEqual(history(s).map((entry) => entry.status), ["published"]);
+  assert.equal(saved(s).state.a.remote_id, "orig");
+});
+
+test("Threads repeat: a refusal is failed, and a lost threads_publish publishes the saved container again", async () => {
+  const s = setup("threads", [item({ id: "a", date: "2026-11-20", ...post })], { state: { a: done() } });
+  let mode = "refuse";
+  const base = threadsApi();
+  const fetchImpl = async (url, init) => (String(url).endsWith("/U1/threads_publish") && mode !== "ok" ? (mode === "network" ? Promise.reject(new Error("ECONNRESET")) : json({ error: { message: "bad request" } }, 400)) : base(url, init));
+  const run = (extra) => publishThreads(s.data, { manifestDir: s.dir, manifestPath: s.path, client: new ThreadsClient({ token: "th", fetchImpl }), userId: "U1", s3: S3, fetchImpl, execute: true, now: NOW, item: "a", repeat: true, pollMs: 1, timeoutMs: 1000, out: sink(), ...extra });
+  await assert.rejects(run(), /a: repeat failed without a response/);
+  assert.equal(history(s)[0].status, "unknown", "once the container is saved, only its status decides");
+  mode = "network";
+  await assert.rejects(run(), /the next --repeat publishes its saved container/);
+  mode = "ok";
+  const out = sink();
+  assert.deepEqual(await run({ out }), ["a"]);
+  assert.equal(out.text(), "repeat: a https://www.threads.com/@acme/post/T9\n");
+  assert.deepEqual(history(s).map((entry) => entry.status), ["published"]);
+  assert.equal(base.calls.filter((call) => call.url.endsWith("/U1/threads") && call.method === "POST").length, 1, "one container for the repeat");
+
+  const r = setup("threads", [item({ id: "a", date: "2026-11-20", ...post })], { state: { a: done() } });
+  const refused = fakeFetch([[(url, call) => url.endsWith("/U1/threads") && call.method === "POST", () => json({ error: { message: "text too long" } }, 400)]]);
+  await assert.rejects(publishThreads(r.data, { manifestDir: r.dir, manifestPath: r.path, client: new ThreadsClient({ token: "th", fetchImpl: refused }), userId: "U1", s3: S3, fetchImpl: refused, execute: true, now: NOW, item: "a", repeat: true, pollMs: 1, timeoutMs: 1000, out: sink() }), /a: repeat failed: .*text too long/);
+  assert.deepEqual(history(r).map((entry) => [entry.status, entry.post_id]), [["failed", null]]);
+});
+
+test("review commands accept publish and republish next to adjust and approve, with defaults", async () => {
+  const { commands } = await import("../../.rulesync/skills/social-review/scripts/review-batch.mjs");
+  assert.deepEqual(commands({}), { adjust: "/adjust", approve: "/aprove", publish: "/publicar", republish: "/republicar" });
+  assert.deepEqual(commands({ commands: { publish: "/publish", republish: "/republish" } }), { adjust: "/adjust", approve: "/aprove", publish: "/publish", republish: "/republish" });
 });

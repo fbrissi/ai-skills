@@ -16,7 +16,7 @@
 import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { postUrl, refreshAccessToken, XClient, xEnv } from "./x.mjs";
-import { alreadyPublished, composeText, findItem, isAiGenerated, isDone, isMain, isPublished, itemFlags, loadManifest, manualRequested, publishManual, recordRepeat, recordState, repeatLine, replyText, resolveMediaPath, saveManifest, validateManifest, zoneOffset } from "./social-manifest.mjs";
+import { alreadyPublished, composeText, duplicateMessage, findItem, isAiGenerated, isDone, isDuplicateRefusal, isMain, isPublished, itemFlags, loadManifest, manualRequested, openRepeat, publishManual, recordState, repeatLine, settleRepeat, startRepeat, replyText, resolveMediaPath, saveManifest, validateManifest, zoneOffset } from "./social-manifest.mjs";
 
 export const MAX_ATTEMPTS = 3;
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
@@ -130,32 +130,61 @@ async function publishOne(entry, { client, manifestDir, previous, checkpoint, ti
   }
 }
 
-/** --item <id> --repeat on an item already out: a new post (and self-reply) recorded in the item's state history. */
+/**
+ * --item <id> --repeat on an item already out: a new post (and self-reply) recorded in the item's state history. The
+ * repetition is saved as pending before POST /2/tweets; one left pending or unknown is resolved first by reading the
+ * account's recent posts back, so a lost answer never posts twice.
+ */
 async function repeatOne(entry, { manifest, manifestDir, manifestPath, client, execute, now, timeoutMs, out }) {
+  const open = openRepeat(manifest, entry.id);
   if (!execute) {
-    out.write(`dry run: repeat ${entry.id} ${entry.type}${entry.media.length ? ` with ${entry.media.length} file(s)` : ""}${replyText(entry, "x") ? " + self-reply with the link" : ""}\n`);
+    out.write(`dry run: repeat ${entry.id} ${entry.type}${entry.media.length ? ` with ${entry.media.length} file(s)` : ""}${replyText(entry, "x") ? " + self-reply with the link" : ""}${open ? " (reads the open repeat back first)" : ""}\n`);
     return [];
   }
-  const attempt = { posted: false, now };
-  let result;
-  try {
-    result = await publishOne(entry, { client, manifestDir, previous: null, checkpoint: () => {}, timeoutMs, attempt });
-  } catch (error) {
-    throw new PublishError(`${entry.id}: repeat failed${attempt.posted && !error.definite ? " without a response (it may be live: check the account before repeating again)" : ""}: ${error.message}`);
+  const save = () => saveManifest(manifestPath, manifest);
+  let record = null;
+  let result = null;
+  if (open) {
+    const found = (await client.recentPosts(20)).find((post) => matchesPost(post, { text: composeText(entry, "x"), previous: { at: open.published_at, extra: open.extra } }));
+    if (found) {
+      record = settleRepeat(open, { status: "published", post_id: found.id, url: postUrl(found.id), error: null, extra: { resolved: "found by read-back" } }, now);
+      result = { remote_id: found.id, url: postUrl(found.id) };
+    } else settleRepeat(open, { status: "failed", error: `not found by read-back: ${open.error ?? "no response"}` }, now);
+    save();
   }
-  const extra = {};
-  if (replyText(entry, "x")) {
+  if (!result) {
+    record = startRepeat(manifest, entry.id, now);
+    save();
+    const attempt = { posted: false, now };
+    const checkpoint = (state) => {
+      settleRepeat(record, { extra: state.extra }, now);
+      save();
+    };
     try {
-      extra.reply_id = await client.createPost({ text: replyText(entry, "x"), replyTo: result.remote_id });
+      result = await publishOne(entry, { client, manifestDir, previous: null, checkpoint, timeoutMs, attempt });
     } catch (error) {
-      extra.reply_error = error.message;
+      const uncertain = attempt.posted && !error.definite;
+      settleRepeat(record, { status: uncertain ? "unknown" : "failed", error: error.message }, now);
+      save();
+      if (!uncertain && isDuplicateRefusal(error)) throw new PublishError(duplicateMessage(entry.id, error));
+      throw new PublishError(`${entry.id}: repeat failed${uncertain ? " without a response (it may be live: the next --repeat reads the account back before posting again)" : ""}: ${error.message}`);
+    }
+    settleRepeat(record, { status: "published", post_id: result.remote_id, url: result.url, error: null }, now);
+    save();
+  }
+  out.write(repeatLine(entry.id, result.url));
+  if (replyText(entry, "x") && !record.extra?.reply_id) {
+    try {
+      const id = await client.createPost({ text: replyText(entry, "x"), replyTo: result.remote_id });
+      settleRepeat(record, { extra: { reply_id: id, reply_error: null } }, now);
+      save();
+      out.write(`replied: ${entry.id} (${id}) with the link\n`);
+    } catch (error) {
+      settleRepeat(record, { extra: { reply_error: error.message } }, now);
+      save();
+      throw new PublishError(`${entry.id}: repeated, but the self-reply with the link failed (reply to ${result.url} by hand): ${error.message}`);
     }
   }
-  recordRepeat(manifest, entry.id, { post_id: result.remote_id, url: result.url, extra }, now);
-  saveManifest(manifestPath, manifest);
-  out.write(repeatLine(entry.id, result.url));
-  if (extra.reply_id) out.write(`replied: ${entry.id} (${extra.reply_id}) with the link\n`);
-  if (extra.reply_error) throw new PublishError(`${entry.id}: repeated, but the self-reply with the link failed (reply to ${result.url} by hand): ${extra.reply_error}`);
   return [entry.id];
 }
 

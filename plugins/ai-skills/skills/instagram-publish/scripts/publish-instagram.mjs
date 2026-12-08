@@ -15,7 +15,7 @@ import { readFileSync } from "node:fs";
 import { basename, dirname, resolve } from "node:path";
 import { GraphClient, GraphError, graphEnv } from "./graph.mjs";
 import { putObject, s3Config } from "./s3.mjs";
-import { alreadyPublished, composeText, finalCall, findItem, isAiGenerated, isDone, isMain, isPublished, itemFlags, loadManifest, manualRequested, publishManual, recordRepeat, recordState, repeatLine, resolveMediaPath, saveManifest, UncertainError, validateManifest, zoneOffset } from "./social-manifest.mjs";
+import { alreadyPublished, composeText, finalCall, findItem, isAiGenerated, isDone, isMain, isPublished, itemFlags, loadManifest, manualRequested, openRepeat, publishManual, recordState, repeatLine, settleRepeat, startRepeat, resolveMediaPath, saveManifest, UncertainError, validateManifest, zoneOffset } from "./social-manifest.mjs";
 
 export const DEFAULT_PREFIX = "marketing/instagram/{date}/{id}/";
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
@@ -144,8 +144,9 @@ export async function publish(manifest, { manifestDir, manifestPath, client, igU
       out.write(alreadyPublished(target.id));
       return [];
     }
+    const open = openRepeat(manifest, target.id);
     if (!execute) {
-      out.write(`dry run: repeat ${target.id} ${target.type} -> ${mediaKey(prefix, target, target.media[0].path)}\n`);
+      out.write(`dry run: repeat ${target.id} ${target.type} -> ${mediaKey(prefix, target, target.media[0].path)}${open ? " (resolves the open repeat's container first)" : ""}\n`);
       return [];
     }
     const quota = await publishingQuota(client, igUserId);
@@ -153,15 +154,34 @@ export async function publish(manifest, { manifestDir, manifestPath, client, igU
       out.write(`publishing limit reached (${quota.used}/${quota.total} in 24 h): ${target.id} waits for the next run\n`);
       return [];
     }
-    // A new container from the same files; the item's own container and result stay as they are.
-    let result;
-    try {
-      result = await publishOne(target, { client, igUserId, s3, prefix, manifestDir, fetchImpl, pollMs, timeoutMs, checkpoint: () => {} });
-    } catch (error) {
-      throw new PublishError(`${target.id}: repeat failed${error instanceof UncertainError ? " without a response (it may be live: check the account before repeating again)" : ""}: ${error.message}`);
+    const save = () => saveManifest(manifestPath, manifest);
+    // An open repetition is resolved from its saved container (PUBLISHED: live; FINISHED: published now) before a new
+    // container is made; the item's own container and result stay as they are.
+    let record = open;
+    let result = open ? await resumeContainer({ extra: open.extra, media_urls: open.extra?.media_urls }, { client, igUserId }).catch((error) => {
+      settleRepeat(open, { status: "unknown", error: error.message }, now);
+      save();
+      throw new PublishError(`${target.id}: the open repeat's container could not be resolved: ${error.message}`);
+    }) : null;
+    if (open && !result) settleRepeat(open, { status: "failed", error: `container not publishable: ${open.error ?? "no response"}` }, now);
+    if (!result) {
+      record = startRepeat(manifest, target.id, now);
+      save();
+      const checkpoint = (state) => {
+        settleRepeat(record, { extra: { ...state.extra, media_urls: state.media_urls } }, now);
+        save();
+      };
+      try {
+        result = await publishOne(target, { client, igUserId, s3, prefix, manifestDir, fetchImpl, pollMs, timeoutMs, checkpoint });
+      } catch (error) {
+        const uncertain = Boolean(record.extra?.creation_id) || error instanceof UncertainError;
+        settleRepeat(record, { status: uncertain ? "unknown" : "failed", error: error.message }, now);
+        save();
+        throw new PublishError(`${target.id}: repeat failed${uncertain ? " without a response (it may be live: the next --repeat resolves its saved container before posting again)" : ""}: ${error.message}`);
+      }
     }
-    recordRepeat(manifest, target.id, { post_id: result.remote_id, url: result.url, extra: { creation_id: result.extra.creation_id } }, now);
-    saveManifest(manifestPath, manifest);
+    settleRepeat(record, { status: "published", post_id: result.remote_id, url: result.url, error: null, extra: result.extra }, now);
+    save();
     out.write(repeatLine(target.id, result.url ?? result.remote_id));
     return [target.id];
   }

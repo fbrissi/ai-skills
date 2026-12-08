@@ -11,7 +11,7 @@
 import { readFileSync, statSync } from "node:fs";
 import { dirname, extname, resolve } from "node:path";
 import { GraphClient, GraphError, graphEnv } from "./graph.mjs";
-import { LIMITS, splitStale, composeText, isAiGenerated, finalCall, isDone, isDueNow, manualRequested, publishManual, isMain, loadManifest, pendingItems, recordState, reportBlocked, resolveMediaPath, saveManifest, UncertainError, validateManifest, alreadyPublished, findItem, isPublished, isScheduledAhead, itemFlags, needsCheck, recordRepeat, repeatLine } from "./social-manifest.mjs";
+import { LIMITS, splitStale, composeText, isAiGenerated, finalCall, isDone, isDueNow, manualRequested, publishManual, isMain, loadManifest, pendingItems, recordState, reportBlocked, resolveMediaPath, saveManifest, UncertainError, validateManifest, alreadyPublished, duplicateMessage, findItem, isDuplicateRefusal, isPublished, isScheduledAhead, itemFlags, needsCheck, openRepeat, repeatLine, repeatNeedsCheck, settleRepeat, startRepeat } from "./social-manifest.mjs";
 
 const IMAGE_TYPES = { ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg" };
 const RUPLOAD = "https://rupload.facebook.com/video-upload";
@@ -102,18 +102,31 @@ export async function publishItem(manifest, { manifestDir, manifestPath, client,
       out.write(alreadyPublished(id));
       return manifest.state;
     }
+    // A repetition left open may be live, and the Graph API has no read-back for it: a person checks, then --retry.
+    const open = openRepeat(manifest, id);
+    if (open && !retry.includes(id)) {
+      out.write(repeatNeedsCheck(id, open));
+      return manifest.state;
+    }
     if (!execute) {
       out.write(`dry run: repeat ${id} ${target.type} now\n`);
       return manifest.state;
     }
+    if (open) settleRepeat(open, { status: "failed", error: `not live after a manual check (--retry): ${open.error ?? "no response"}` }, now);
     const step = plan(immediate, { pageId, manifestDir });
+    const entry = startRepeat(manifest, id, now);
+    saveManifest(manifestPath, manifest);
     let result;
     try {
       result = step.kind === "reel" ? await publishReel(client, step) : await publishFeed(client, step);
     } catch (error) {
-      throw new PublishError(`${id}: repeat failed${error instanceof UncertainError ? " without a response (it may be live: check the Page before repeating again)" : ""}: ${error.message}`);
+      const uncertain = error instanceof UncertainError;
+      settleRepeat(entry, { status: uncertain ? "unknown" : "failed", error: error.message }, now);
+      saveManifest(manifestPath, manifest);
+      if (!uncertain && isDuplicateRefusal(error)) throw new PublishError(duplicateMessage(id, error));
+      throw new PublishError(`${id}: repeat failed${uncertain ? ` without a response (it may be live: check the Page; repeating again needs --retry ${id})` : ""}: ${error.message}`);
     }
-    recordRepeat(manifest, id, { post_id: result.remote_id, url: result.url, extra: result.extra }, now);
+    settleRepeat(entry, { status: "published", post_id: result.remote_id, url: result.url, error: null, extra: result.extra }, now);
     saveManifest(manifestPath, manifest);
     out.write(repeatLine(id, result.url ?? result.remote_id));
     return manifest.state;
