@@ -259,11 +259,13 @@ test("reused-headline blocks headlines copied from profile or brief examples, ea
   assert.equal(headlineOverlap("Emita o lote do mês em uma tela", "Emita o lote do mês em uma tela."), 1);
   assert.ok(headlineOverlap("Emita o lote do mês numa tela", "Emita o lote do mês em uma tela") < 0.8);
   assert.ok(headlineOverlap("Emita o lote do mês em uma só tela", "Emita o lote do mês em uma tela") >= 0.8);
-  assert.equal(headlineOverlap("Lote mensal", "Lote mensal"), 0, "under three words is not compared");
-  const brief = "# Brief\n\nHeadline de exemplo: \"Emita o lote do mês em uma tela\".\n\n| Ideia | Título |\n|---|---|\n| lote | A nota sai sozinha no dia 5 |\n\n```json\n{\"x\": \"Texto dentro do bloco de código\"}\n```\n";
+  assert.equal(headlineOverlap("Lote mensal", "Lote mensal!"), 1, "an identical short headline is caught");
+  assert.equal(headlineOverlap("Lote mensal", "Lote anual"), 0, "short headlines are compared only for equality");
+  const brief = "# Brief\n\nCurto: \"Lote mensal\". Headline de exemplo: \"Emita o lote do mês em uma tela\".\n\n| Ideia | Título |\n|---|---|\n| lote | A nota sai sozinha no dia 5 |\n\n```json\n{\"x\": \"Texto dentro do bloco de código\"}\n```\n";
   const examples = exampleSegments(brief);
   assert.ok(examples.includes("Emita o lote do mês em uma tela"));
   assert.ok(examples.includes("A nota sai sozinha no dia 5"));
+  assert.ok(examples.includes("Lote mensal"));
   assert.ok(!examples.some((text) => /bloco de código/.test(text)));
   const root = tempDir({
     "batches/instagram/2026-11-30-instagram/manifest.json": JSON.stringify(manifest("instagram", [item({ id: "old", hashtags: [], spec: "specs/old.cards.json" })])),

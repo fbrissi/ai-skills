@@ -354,9 +354,13 @@ export const HEADLINE_HISTORY = 4;
 
 const headlineWords = (text) => new Set(fold4(text).split(" ").filter(Boolean));
 
-/** Shared words over the longer text's word count (0..1); 0 when either side has fewer than three words. */
+/**
+ * Shared words over the longer text's word count (0..1). The same word set is 1 at any length; otherwise texts under
+ * three words are not compared (0), so a short headline is caught only when it is identical.
+ */
 export function headlineOverlap(a, b) {
   const [x, y] = [headlineWords(a), headlineWords(b)];
+  if (x.size && x.size === y.size && [...x].every((word) => y.has(word))) return 1;
   if (x.size < 3 || y.size < 3) return 0;
   let shared = 0;
   for (const word of x) if (y.has(word)) shared += 1;
@@ -364,17 +368,17 @@ export function headlineOverlap(a, b) {
 }
 
 /**
- * Example text in a profile or campaign brief a headline must not copy: quoted strings, list items, table cells, and
- * sentences of three words or more, with "(source: ...)" notes and markdown stripped.
+ * Example text in a profile or campaign brief a headline must not copy: quoted strings of two words or more, and list
+ * items, table cells, and sentences of three words or more, with "(source: ...)" notes and markdown stripped.
  */
 export function exampleSegments(text) {
   const segments = new Set();
-  const add = (value) => {
+  const add = (value, min = 3) => {
     const clean = String(value).replace(/\((?:source|fonte)[^)]*\)/gi, "").replace(/[*_`>#]+/g, " ").replace(/^\s*(?:[-+]|\d+\.)\s+/, "").replace(/\s+/g, " ").trim();
-    if (headlineWords(clean).size >= 3) segments.add(clean);
+    if (headlineWords(clean).size >= min) segments.add(clean);
   };
   const body = String(text ?? "").replace(/```[\s\S]*?```/g, "");
-  for (const match of body.matchAll(/["“]([^"”\n]{6,200})["”]/g)) add(match[1]);
+  for (const match of body.matchAll(/["“]([^"”\n]{3,200})["”]/g)) add(match[1], 2);
   for (const line of body.split("\n")) {
     if (!line.trim()) continue;
     const cells = /^\s*\|/.test(line) ? line.split("|") : [line];
