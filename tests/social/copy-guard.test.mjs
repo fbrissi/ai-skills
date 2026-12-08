@@ -244,3 +244,13 @@ test("the copy drawn by the new card and scene fields is checked too", () => {
   const fields = specFields({ cards: [{ chip: "Para escritórios", result_badge: "Nota emitida", cta_button: "Teste grátis", callout: { x: 0, y: 0, w: 1, h: 1, label: "Valor" } }], scenes: [{ button: "Criar conta", callout: { x: 0, y: 0, w: 1, h: 1, label: "Tomador" } }] });
   assert.deepEqual(fields.map(([where]) => where), ["spec:cards[0].chip", "spec:cards[0].result_badge", "spec:cards[0].cta_button", "spec:cards[0].callout.label", "spec:scenes[0].button", "spec:scenes[0].callout.label"]);
 });
+
+test("the Strengths table lifts quantity phrases from its Mechanism column but never allows its rank or share numbers", () => {
+  const profile = "# P\n\n## Strengths to feature\n\n| Rank | Id | Strength | Mechanism | Source | Min share per batch |\n|---|---|---|---|---|---|\n| 1 | recorrencia | Notas recorrentes | A recorrência emite em um clique a nota do mês | docs/r.md | 2 itens |\n| 2 | lote | Lote | O lote emite as notas pendentes | docs/l.md | 30% |\n\n## Forbidden claims\n- x\n";
+  const allowed = profileClaims(profile, null);
+  assert.deepEqual([...allowed], []);
+  const found = (text) => checkText(text, { lang: "pt-BR", allowedClaims: allowed }).filter((f) => ["unsourced-number", "quantity-promise"].includes(f.rule)).map((f) => f.rule);
+  assert.deepEqual(found("Reduza 30% do tempo."), ["unsourced-number"]);
+  assert.deepEqual(found("Agende 2 itens por semana."), ["unsourced-number"]);
+  assert.deepEqual(found("Emita em um clique."), []);
+});
