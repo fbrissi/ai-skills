@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Deterministic checker for the mechanical rules of the copy guard: AI writing tells, engagement bait,
-// unsupported social proof, result or savings promises, numbers without a source in the profile, and relative day
-// words in items a cron publishes. Language-aware (pt-BR first, English supported) and extendable from the profile.
+// unsupported social proof, result or savings promises, numbers without a source in the profile, quantity promises
+// ("em um clique") the profile does not source, vague benefit words, and relative day words in items a cron publishes. Language-aware (pt-BR first, English supported) and extendable from the profile.
 // Exits 1 when any error-level rule matches.
 // Usage:
 //   copy-guard.mjs --manifest <manifest.json> [--profile <profile.md>] [--lang pt-BR] [--json]
@@ -38,6 +38,8 @@ export const RULES = [
   { id: "unico", langs: "pt", level: "warn", pattern: "\\b(?:únic[oa]s?|exclusiv[oa]s?)\\b", reason: "\"único\"/\"exclusivo\" pede evidência" },
   { id: "gerundio-raso", langs: "pt", level: "warn", pattern: ", (?:destacando|ressaltando|evidenciando|reforçando|garantindo|refletindo|simbolizando|demonstrando|consolidando|promovendo)\\b", reason: "análise rasa com gerúndio no fim da frase" },
   { id: "vocabulario-ia", langs: "pt", level: "warn", pattern: "\\b(?:além disso|crucial|fundamental|essencial|no cenário atual|no contexto atual|vale (?:destacar|ressaltar|lembrar)|é importante (?:notar|ressaltar|destacar|lembrar)|potencializ\\w*|alavanc\\w*|revolucion\\w*|jornada|transformador\\w*|inovador\\w*|de ponta|robust\\w*|ecossistema|sinergia|desbloqu\\w*|mergulh[eo] (?:fundo|de cabeça)|tapeçaria|um verdadeiro|imperdível|incrível|simplesmente|eleve|elevar)\\b", reason: "vocabulário típico de texto gerado por IA" },
+  { id: "vague-benefit", langs: "pt", level: "warn", pattern: "\\b(?:solu[çc](?:ão|ões|ao|oes)|facilidades?|praticidade|(?:mais|ganhe|tenha) (?:agilidade|eficiência|produtividade|controle|tranquilidade)|com (?:mais )?(?:agilidade|eficiência|praticidade)|otimiz\\w*|simplifi(?:que|car|ca)\\w*|descomplic\\w*|sem complicação|sem burocracia|na palma da mão|tudo em um só lugar|de forma (?:fácil|simples|rápida|prática))\\b", reason: "palavra vaga que serve para qualquer produto: diga o objeto e a ação concretos (qual campo, lista, documento ou passo)" },
+  { id: "quantity-promise", langs: "pt", level: "error", pattern: "\\b(?:(?:um|uma|dois|duas|três|poucos|poucas|alguns|algumas|\\d+)(?: ou (?:dois|duas|três|\\d+))? (?:cliques?|toques?)|(?:em|com|num|apenas|só|somente|bastam?) (?:um|uma|dois|duas|três|poucos|poucas|\\d+)(?: ou (?:dois|duas|três|\\d+))? (?:campos?|passos?|etapas?)|(?:um|uma|dois|duas|\\d+) ou (?:dois|duas|três|\\d+) (?:campos?|passos?|etapas?)|(?:em|com) (?:segundos|poucos segundos|minutos|poucos minutos|um minuto|instantes)|num piscar de olhos)\\b", reason: "promessa de quantidade (cliques, campos, passos, tempo) sem fonte no perfil: descreva os passos reais ou use a frase da fonte (Allowed claims, Offer ou Strengths to feature)" },
   { id: "preenchimento", langs: "pt", level: "warn", pattern: "\\b(?:com o objetivo de|devido ao fato de|no sentido de|tendo em vista que|de forma a|em virtude de|possui a capacidade de)\\b", reason: "frase de preenchimento" },
 
   // English
@@ -49,6 +51,8 @@ export const RULES = [
   { id: "weasel-attribution", langs: "en", level: "error", pattern: "\\b(?:experts (?:agree|say|believe)|studies show|research shows|industry reports suggest|many (?:argue|believe)|widely regarded as)\\b", reason: "vague attribution: name the source or cut it" },
   { id: "chatbot-trace", langs: "en", level: "error", pattern: "(?:i hope this helps|great question|as an ai\\b|^certainly!|^absolutely!)", flags: "gimu", reason: "chatbot conversation trace" },
   { id: "banned-words", langs: "en", level: "error", pattern: "\\b(?:delve|foster|leverag\\w*|utiliz\\w*|facilitat\\w*|empower\\w*|streamlin\\w*|robust|cutting-edge|paradigm shift|game[- ]changer|tapestry|realm|beacon|multifaceted|meticulous\\w*|intricate|paramount|transformative|elevate|embark|supercharg\\w*|harness|ever-evolving|seamless\\w*|unlock\\w*)\\b", reason: "AI-typical word: use a plain one" },
+  { id: "vague-benefit", langs: "en", level: "warn", pattern: "\\b(?:solutions?|ease of use|hassle[- ]free|save (?:you )?time|(?:more|boost|increase) (?:agility|efficiency|productivity)|optimi[sz]\\w*|simplif(?:y|ies)|all in one place|at your fingertips|effortless\\w*)\\b", reason: "vague word that fits any product: name the concrete object and action (which field, list, document, or step)" },
+  { id: "quantity-promise", langs: "en", level: "error", pattern: "\\b(?:(?:one|a single|two|three|a few|few|\\d+)(?: or (?:two|three|\\d+))? (?:clicks?|taps?)|(?:in|with|just|only) (?:one|a single|two|three|a few|few|\\d+)(?: or (?:two|three|\\d+))? (?:fields?|steps?)|(?:one|two|\\d+) or (?:two|three|\\d+) (?:fields?|steps?)|in (?:seconds|a few seconds|minutes|a few minutes|a minute|no time))\\b", reason: "quantity promise (clicks, fields, steps, time) without a source in the profile: describe the real steps or use the source's phrase (Allowed claims, Offer, or Strengths to feature)" },
   { id: "empty-phrase", langs: "en", level: "warn", pattern: "\\b(?:it'?s worth noting|it'?s important to note|at the end of the day|when it comes to|at its core|the reality is|the truth is|in terms of|with regard to|in order to|going forward)\\b", reason: "empty phrase" },
   { id: "empty-adverb", langs: "en", level: "warn", pattern: "\\b(?:literally|truly|fundamentally|crucially|inherently|inevitably)\\b", reason: "often-empty adverb" },
 
@@ -89,6 +93,9 @@ const NOT_CLAIMS = [
 const NUMBER = /(?<![\p{L}\p{N}_])\d+(?:[.,]\d+)*(?:\s?%|[º°ª])?(?![\p{L}\p{N}_])/gu;
 const STOPWORDS = new Set(["de", "da", "do", "das", "dos", "com", "em", "no", "na", "nos", "nas", "por", "para", "pra", "ate", "e", "a", "o", "as", "os", "um", "uma", "cerca", "mais", "menos", "apenas", "so", "the", "of", "for", "with", "to", "in", "on", "at", "by", "up", "and", "an", "about", "over", "under", "than", "only"]);
 
+function fold4(text) {
+  return String(text).toLowerCase().normalize("NFD").replace(/\p{M}/gu, "").replace(/[^\p{L}\p{N}/]+/gu, " ").trim();
+}
 const fold = (word) => (word ? word.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replace(/s$/, "") : null);
 const sameWord = (a, b) => Boolean(a && b) && (a === b || (Math.min(a.length, b.length) >= 3 && Math.abs(a.length - b.length) <= 2 && (a.startsWith(b) || b.startsWith(a))));
 
@@ -110,17 +117,25 @@ export function numericClaims(text, exclude = []) {
 }
 
 /** Numbers the profile allows: its Offer, Allowed claims, and Calendar hooks sections, calendar_hooks, and copy_guard.allowed_numbers. */
-export function profileClaims(profileText, config = null) {
+function claimSections(profileText, config = null) {
   const sections = [];
   const text = String(profileText ?? "");
-  for (const match of text.matchAll(/^##\s+(?:Offer|Allowed claims|Calendar hooks)\b[^\n]*\n([\s\S]*?)(?=^##\s|(?![\s\S]))/gim)) sections.push(match[1]);
+  for (const match of text.matchAll(/^##\s+(?:Offer|Allowed claims|Calendar hooks|Strengths to feature)\b[^\n]*\n([\s\S]*?)(?=^##\s|(?![\s\S]))/gim)) sections.push(match[1]);
   for (const hook of config?.calendar_hooks ?? []) sections.push(hook.hook ?? "");
-  const claims = sections.flatMap((section) => numericClaims(section));
+  return sections;
+}
+
+export function profileClaims(profileText, config = null) {
+  const claims = claimSections(profileText, config).flatMap((section) => numericClaims(section));
   for (const entry of config?.copy_guard?.allowed_numbers ?? []) {
     for (const claim of numericClaims(String(entry))) claims.push({ ...claim, bare: !claim.next && !claim.prev });
   }
+  claims.phrases = claimSections(profileText, config).map(fold4).join(" | ");
   return claims;
 }
+
+/** Rules a sourced claim may lift: the match is allowed when the same words appear in the profile's claim sections. */
+const SOURCEABLE = new Set(["quantity-promise"]);
 
 function claimAllowed(claim, allowed) {
   const prev = claim.prev && !STOPWORDS.has(claim.prev) ? claim.prev : null;
@@ -215,6 +230,7 @@ export function checkText(text, { lang = "pt-BR", extra = [], disabled = new Set
     if (rule.when === "cron" && !cron) continue;
     if (rule.langs !== "all" && rule.langs !== group) continue;
     for (const match of text.matchAll(compile(rule))) {
+      if (SOURCEABLE.has(rule.id) && allowedClaims?.phrases && ` ${allowedClaims.phrases} `.includes(` ${fold4(match[0])} `)) continue;
       findings.push({ where, rule: rule.id, level: rule.level, reason: rule.reason, excerpt: excerpt(text, match.index, match[0].length) });
     }
   }
@@ -228,17 +244,19 @@ export function checkText(text, { lang = "pt-BR", extra = [], disabled = new Set
   return findings;
 }
 
-const CARD_FIELDS = ["kicker", "headline", "lead", "badge", "image_label", "alt", "footer"];
-const SCENE_FIELDS = ["title", "headline", "body", "voice", "label", "url"];
+const CARD_FIELDS = ["chip", "kicker", "headline", "lead", "result_badge", "cta_button", "badge", "image_label", "alt", "footer"];
+const SCENE_FIELDS = ["title", "headline", "body", "voice", "label", "button", "url"];
 
 /** Text drawn in an item's media: cards spec (cards[]) or video spec (scenes[] and footnote). Pronunciation (`say`) is not shown. */
 export function specFields(spec) {
   const fields = [];
   (spec?.cards ?? []).forEach((card, index) => {
     for (const key of CARD_FIELDS) if (typeof card[key] === "string" && card[key]) fields.push([`spec:cards[${index}].${key}`, card[key]]);
+    if (typeof card.callout?.label === "string" && card.callout.label) fields.push([`spec:cards[${index}].callout.label`, card.callout.label]);
   });
   (spec?.scenes ?? []).forEach((scene, index) => {
     for (const key of SCENE_FIELDS) if (typeof scene[key] === "string" && scene[key]) fields.push([`spec:scenes[${index}].${key}`, scene[key]]);
+    if (typeof scene.callout?.label === "string" && scene.callout.label) fields.push([`spec:scenes[${index}].callout.label`, scene.callout.label]);
   });
   if (typeof spec?.footnote === "string" && spec.footnote) fields.push(["spec:footnote", spec.footnote]);
   return fields;
@@ -251,16 +269,20 @@ function itemSpecFields(item, manifestDir) {
   return specFields(JSON.parse(readFileSync(path, "utf8")));
 }
 
-const fold4 = (text) => text.toLowerCase().normalize("NFD").replace(/\p{M}/gu, "").replace(/[^\p{L}\p{N}/]+/gu, " ").trim();
+
+/** Words a repeated sentence start is made of: the first four words of a sentence of five words or more. */
+export const START_WORDS = 4;
 
 /**
- * Batch-level template check: the same sentence (four words or more) or the same three-word opening in the text of
- * three or more items reads as one template filled in many times. Warnings: vary them, or keep a deliberate one.
+ * Batch-level template check: the same sentence (four words or more), the same three-word opening, or the same
+ * four-word sentence start anywhere in the text ("Com o <produto> você pode…") in three or more items reads as one
+ * template filled in many times. Warnings: vary them, or keep a deliberate one.
  */
 export function repeatedTemplates(manifest, { lang = manifest.language, minItems = 3 } = {}) {
   const pt = languageGroup(lang) === "pt";
   const sentences = new Map();
   const openings = new Map();
+  const starts = new Map();
   for (const item of manifest.items ?? []) {
     let text = composeText(item, manifest.platform, manifest.language);
     if (item.credits) text = text.replace(item.credits, "");
@@ -270,6 +292,13 @@ export function repeatedTemplates(manifest, { lang = manifest.language, minItems
       if (key.split(" ").length < 4) continue;
       if (!sentences.has(key)) sentences.set(key, { text: part, ids: new Set() });
       sentences.get(key).ids.add(item.id);
+    }
+    for (const part of parts) {
+      const words = fold4(part).split(" ");
+      if (words.length <= START_WORDS) continue;
+      const key = words.slice(0, START_WORDS).join(" ");
+      if (!starts.has(key)) starts.set(key, { text: part.split(/\s+/).slice(0, START_WORDS).join(" "), ids: new Set() });
+      starts.get(key).ids.add(item.id);
     }
     const opening = fold4(parts[0] ?? "").split(" ").slice(0, 3).join(" ");
     if (opening.split(" ").length === 3) {
@@ -281,8 +310,18 @@ export function repeatedTemplates(manifest, { lang = manifest.language, minItems
   for (const { text, ids } of sentences.values()) {
     if (ids.size >= minItems) findings.push({ where: "batch", rule: "repeated-template", level: "warn", reason: pt ? `a mesma frase em ${ids.size} itens (${[...ids].join(", ")}): varie a estrutura e o fechamento entre os posts, ou mantenha em um só` : `the same sentence in ${ids.size} items (${[...ids].join(", ")}): vary structure and closing across posts, or keep it in one`, excerpt: text });
   }
-  for (const { text, ids } of openings.values()) {
-    if (ids.size >= minItems) findings.push({ where: "batch", rule: "repeated-template", level: "warn", reason: pt ? `${ids.size} itens abrem do mesmo jeito (${[...ids].join(", ")}): varie o gancho` : `${ids.size} items open the same way (${[...ids].join(", ")}): vary the hook`, excerpt: text });
+  const reported = [];
+  const sameIds = (a, b) => a.size === b.size && [...a].every((id) => b.has(id));
+  for (const [key, { text, ids }] of sentences) if (ids.size >= minItems) reported.push({ key, ids });
+  for (const [key, { text, ids }] of openings) {
+    if (ids.size < minItems) continue;
+    reported.push({ key, ids });
+    findings.push({ where: "batch", rule: "repeated-template", level: "warn", reason: pt ? `${ids.size} itens abrem do mesmo jeito (${[...ids].join(", ")}): varie o gancho` : `${ids.size} items open the same way (${[...ids].join(", ")}): vary the hook`, excerpt: text });
+  }
+  for (const [key, { text, ids }] of starts) {
+    if (ids.size < minItems) continue;
+    if (reported.some((done) => sameIds(done.ids, ids) && (done.key.startsWith(`${key} `) || key.startsWith(`${done.key} `) || done.key === key))) continue;
+    findings.push({ where: "batch", rule: "repeated-template", level: "warn", reason: pt ? `${ids.size} itens têm frases que começam igual (${[...ids].join(", ")}): varie a estrutura` : `${ids.size} items have sentences that start the same way (${[...ids].join(", ")}): vary the structure`, excerpt: `${text}…` });
   }
   return findings;
 }

@@ -37,7 +37,30 @@ export const PHOTO_MODES = ["background", "illustration"];
 /** WCAG AA contrast for the card text over a background photo, whatever the photo's brightness under the overlay. */
 export const MIN_PHOTO_CONTRAST = 4.5;
 
+/** When a card with no screenshot or photo may render: never (default), or only cards marked educational. */
+export const TEXT_ONLY_MODES = ["never", "educational"];
+
 export class CardError extends Error {}
+
+/** The profile's card rules: cards.text_only and cards.disclaimer (the line under every card screenshot). */
+export function cardRules(config) {
+  const cards = config?.cards ?? {};
+  return { textOnly: cards.text_only ?? "never", disclaimer: typeof cards.disclaimer === "string" && cards.disclaimer.trim() ? cards.disclaimer.trim() : null };
+}
+
+/** A card that carries only text: no screenshot and no photo. */
+export function isTextOnly(card) {
+  return !card.image && !card.photo;
+}
+
+/** Errors for a text-only card the profile does not allow, and for an invalid cards.text_only. */
+export function textOnlyErrors(card, rules) {
+  if (!TEXT_ONLY_MODES.includes(rules.textOnly)) return [`cards.text_only must be ${TEXT_ONLY_MODES.join(" or ")} (got ${JSON.stringify(rules.textOnly)})`];
+  if (!isTextOnly(card)) return [];
+  if (rules.textOnly === "educational" && card.educational === true) return [];
+  const why = rules.textOnly === "educational" ? 'mark it "educational": true only for an educational topic' : 'the profile allows text-only cards only with cards.text_only "educational" (and "educational": true on the card)';
+  return [`${card.id}: text-only card (no screenshot or photo): show the mechanism on a real screenshot with image (and callout), or ${why}`];
+}
 
 export function escapeHtml(text) {
   return String(text ?? "").replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]);
@@ -154,6 +177,26 @@ h1{font-size:${px(78)};line-height:1.06;font-weight:800;letter-spacing:-.02em;te
 .on-photo .hl{color:${c.on_primary};text-decoration:underline;text-decoration-color:${c.accent};text-decoration-thickness:.08em;text-underline-offset:.12em}
 .pic{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;border-radius:${px(18)};box-shadow:0 ${px(18)} ${px(48)} rgba(0,0,0,.16)}
 .pic-credit{position:absolute;right:${px(12)};bottom:${px(12)};background:rgba(0,0,0,.6);color:#fff;border-radius:999px;padding:${px(4)} ${px(14)};font-size:${px(18)};font-weight:600;white-space:nowrap}
+.chip{align-self:flex-start;border:${px(3)} solid ${c.primary};color:${c.primary};border-radius:999px;padding:${px(6)} ${px(20)};font-size:${px(24)};font-weight:700;line-height:1.2}
+.on-primary .chip,.on-photo .chip{border-color:${c.on_primary};color:${c.on_primary}}
+.shot-box{position:relative;overflow:hidden;border-radius:${px(18)};box-shadow:0 ${px(18)} ${px(48)} rgba(0,0,0,.16);background:#fff}
+.shot-box .shot{display:block;width:100%;height:100%;max-width:none;max-height:none;border-radius:0;box-shadow:none}
+.stage.framed{container-type:size}
+.callout{position:absolute;border:${px(5)} solid ${c.accent};border-radius:${px(12)};box-shadow:0 0 0 9999px rgba(0,0,0,.28)}
+.callout-label{position:absolute;left:${px(-5)};background:${c.accent};color:#fff;border-radius:999px;padding:${px(6)} ${px(18)};font-size:${px(24)};font-weight:700;white-space:nowrap}
+.callout-label.above{bottom:calc(100% + ${px(10)})}
+.callout-label.below{top:calc(100% + ${px(10)})}
+.result-badge{position:absolute;top:${px(16)};right:${px(16)};display:flex;align-items:center;gap:${px(10)};background:${c.accent};color:#fff;border-radius:999px;padding:${px(10)} ${px(24)};font-size:${px(28)};font-weight:800;box-shadow:0 ${px(8)} ${px(24)} rgba(0,0,0,.2)}
+.result-badge svg,.cta svg{width:1em;height:1em;flex:none}
+.cta{display:inline-flex;align-items:center;gap:${px(12)};background:${c.primary};color:${c.on_primary};border-radius:999px;padding:${px(14)} ${px(30)};font-size:${px(28)};font-weight:800;white-space:nowrap}
+.on-primary .cta{background:${c.on_primary};color:${c.primary}}
+.foot-left{display:flex;align-items:center;gap:${px(24)};min-width:0}
+.shot-notes{font-size:${px(20)};font-weight:400;line-height:1.3;color:${c.muted};text-align:center;text-wrap:balance}
+.shot-notes b{font-weight:600}
+.on-photo .shot-notes{color:${c.on_primary}}
+.media{display:flex;flex-direction:column;gap:${px(14)};min-height:0;flex:1 1 auto}
+.row .media{flex:1.2 1 0;align-self:stretch}
+.media .stage{flex:1 1 auto}
 .photo-credit{align-self:flex-end;font-size:${px(18)};font-weight:600;background:rgba(0,0,0,.45);color:#fff;border-radius:999px;padding:${px(4)} ${px(14)};white-space:nowrap}`;
 }
 
@@ -169,6 +212,18 @@ export function validateCard(card) {
     if (!card.image) errors.push(`${card.id}: image_focus needs an image`);
     if (!box || !["x", "y", "w", "h"].every((key) => Number.isFinite(box[key])) || box.x < 0 || box.y < 0 || box.w <= 0 || box.h <= 0) errors.push(`${card.id}: image_focus must be {x, y, w, h} in image pixels`);
   }
+  for (const key of ["chip", "result_badge", "cta_button", "disclaimer"]) {
+    if (card[key] !== undefined && (typeof card[key] !== "string" || !card[key].trim())) errors.push(`${card.id}: ${key} must be a non-empty string`);
+  }
+  if (card.result_badge !== undefined && !card.image) errors.push(`${card.id}: result_badge sits over the screenshot and needs an image`);
+  if (card.callout !== undefined) {
+    const box = card.callout;
+    if (!card.image) errors.push(`${card.id}: callout highlights a field of the screenshot and needs an image`);
+    if (!box || !["x", "y", "w", "h"].every((key) => Number.isFinite(box[key])) || box.x < 0 || box.y < 0 || box.w <= 0 || box.h <= 0) errors.push(`${card.id}: callout must be {x, y, w, h, label} in image pixels`);
+    else if (box.label !== undefined && (typeof box.label !== "string" || !box.label.trim())) errors.push(`${card.id}: callout.label must be a non-empty string`);
+    else if (card.image_focus && ["x", "y", "w", "h"].every((key) => Number.isFinite(card.image_focus[key])) && (box.x < card.image_focus.x || box.y < card.image_focus.y || box.x + box.w > card.image_focus.x + card.image_focus.w || box.y + box.h > card.image_focus.y + card.image_focus.h)) errors.push(`${card.id}: callout must lie inside image_focus, or the highlighted field is cut`);
+  }
+  if (card.educational !== undefined && typeof card.educational !== "boolean") errors.push(`${card.id}: educational must be true or false`);
   if (card.photo !== undefined) {
     const photo = card.photo;
     if (!photo || typeof photo !== "object" || Array.isArray(photo) || typeof photo.file !== "string" || !photo.file) errors.push(`${card.id}: photo must be {file, mode, position, credit}`);
@@ -197,19 +252,55 @@ export function shotSource(card, root) {
   return `data:image/svg+xml;base64,${Buffer.from(svg).toString("base64")}`;
 }
 
+/** The region of the screenshot the card shows (image_focus, or the whole image) in image pixels. */
+export function shotRegion(card, root) {
+  if (card.image_focus) return { ...card.image_focus };
+  const size = imageSize(resolve(root, card.image));
+  if (!size?.width || !size?.height) throw new CardError(`${card.id}: cannot read the size of ${card.image}`);
+  return { x: 0, y: 0, w: size.width, h: size.height };
+}
+
+const ICON_CHECK = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12.5l5 5L20 6.5" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+const ICON_ARROW = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h15M13 5.5l6.5 6.5-6.5 6.5" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+const pct = (value) => `${Math.round(value * 10000) / 100}%`;
+
+/**
+ * The screenshot with what sits over it: a callout box with its label on the highlighted field, and a result badge.
+ * Drawn in a box sized like the shown region (never above its pixel size), so the overlays follow the image.
+ */
+function framedShot(card, root) {
+  const region = shotRegion(card, root);
+  const box = `width:min(100cqw, calc(100cqh * ${region.w} / ${region.h}), ${region.w}px);aspect-ratio:${region.w} / ${region.h}`;
+  let callout = "";
+  if (card.callout) {
+    const c = card.callout;
+    const top = (c.y - region.y) / region.h;
+    const label = c.label ? `<span class="callout-label ${top > 0.16 ? "above" : "below"}">${escapeHtml(c.label)}</span>` : "";
+    callout = `<span class="callout" style="left:${pct((c.x - region.x) / region.w)};top:${pct(top)};width:${pct(c.w / region.w)};height:${pct(c.h / region.h)}">${label}</span>`;
+  }
+  const badge = card.result_badge ? `<span class="result-badge">${ICON_CHECK}${escapeHtml(card.result_badge)}</span>` : "";
+  return `<div class="shot-box" style="${box}"><img class="shot" src="${shotSource(card, root)}" alt="${escapeHtml(card.alt ?? "")}">${callout}${badge}</div>`;
+}
+
 export function buildPage(card, formatName, brand, root = process.cwd()) {
   const format = FORMATS[formatName];
   if (!format) throw new CardError(`unknown format ${formatName}`);
   const template = card.template ?? "headline";
   const logo = brand.logo && card.logo !== false ? `<img class="logo" src="${dataUrl(brand.logo, root)}" alt="">` : "";
+  const chip = card.chip ? `<p class="chip">${escapeHtml(card.chip)}</p>` : "";
   const kicker = card.kicker ? `<p class="kicker">${escapeHtml(card.kicker)}</p>` : "";
   const headline = `<h1>${highlight(card.headline, card.highlight)}</h1>`;
   const lead = card.lead ? `<p class="lead">${escapeHtml(card.lead)}</p>` : "";
   const photo = card.photo ?? null;
   const position = escapeHtml(photo?.position ?? "center");
   const credit = photo?.credit ? escapeHtml(photo.credit) : "";
-  const image = card.image
-    ? `<div class="stage"><img class="shot" src="${shotSource(card, root)}" alt="${escapeHtml(card.alt ?? "")}">${card.image_label ? `<span class="shot-label">${escapeHtml(card.image_label)}</span>` : ""}</div>`
+  const framed = Boolean(card.image && (card.callout || card.result_badge));
+  const notes = card.image && card.disclaimer ? `<p class="shot-notes">${card.image_label ? `<b>${escapeHtml(card.image_label)}</b> · ` : ""}${escapeHtml(card.disclaimer)}</p>` : "";
+  const stage = card.image
+    ? `<div class="stage${framed ? " framed" : ""}">${framed ? framedShot(card, root) : `<img class="shot" src="${shotSource(card, root)}" alt="${escapeHtml(card.alt ?? "")}">`}${card.image_label && !notes ? `<span class="shot-label">${escapeHtml(card.image_label)}</span>` : ""}</div>`
+    : "";
+  const image = stage
+    ? notes ? `<div class="media">${stage}${notes}</div>` : stage
     : photo?.mode === "illustration"
       ? `<div class="stage"><img class="pic" src="${dataUrl(photo.file, root)}" alt="${escapeHtml(card.alt ?? "")}" style="object-position:${position}">${credit ? `<span class="pic-credit">${credit}</span>` : ""}</div>`
       : "";
@@ -219,9 +310,11 @@ export function buildPage(card, formatName, brand, root = process.cwd()) {
   const backgroundCredit = background && credit ? `<p class="photo-credit">${credit}</p>` : "";
   const footerText = card.footer ?? brand.footer;
   const counter = template === "slide" && card.index ? `<span class="counter">${escapeHtml(card.index)}${card.total ? `/${escapeHtml(card.total)}` : ""}</span>` : "";
-  const foot = footerText || card.badge || counter ? `<div class="foot"><span>${escapeHtml(footerText ?? "")}</span>${card.badge ? `<span class="badge">${escapeHtml(card.badge)}</span>` : counter}</div>` : "";
+  const cta = card.cta_button ? `<span class="cta">${escapeHtml(card.cta_button)}${ICON_ARROW}</span>` : "";
+  const left = cta ? `<span class="foot-left">${cta}<span>${escapeHtml(footerText ?? "")}</span></span>` : `<span>${escapeHtml(footerText ?? "")}</span>`;
+  const foot = footerText || card.badge || counter || cta ? `<div class="foot">${left}${card.badge ? `<span class="badge">${escapeHtml(card.badge)}</span>` : counter}</div>` : "";
   const onPrimary = template === "statement" || card.background === "primary";
-  const copy = `${kicker}${headline}${lead}`;
+  const copy = `${chip}${kicker}${headline}${lead}`;
   const body = format.row
     ? `<div class="safe"><div class="col">${logo}${copy}<div class="grow"></div>${foot}${backgroundCredit}</div>${image}</div>`
     : image
@@ -239,12 +332,12 @@ export function buildPage(card, formatName, brand, root = process.cwd()) {
 export function layoutCheck({ maxEmptyShare = 0.35, minShotScale = 0.6 } = {}) {
   const warnings = [];
   const safe = document.querySelector(".safe").getBoundingClientRect();
-  for (const el of document.querySelectorAll(".safe h1, .safe .lead, .safe .kicker, .safe .foot, .safe .logo, .safe .shot, .safe .pic, .safe .pic-credit, .safe .photo-credit")) {
+  for (const el of document.querySelectorAll(".safe h1, .safe .lead, .safe .kicker, .safe .chip, .safe .foot, .safe .logo, .safe .shot, .safe .shot-notes, .safe .pic, .safe .pic-credit, .safe .photo-credit")) {
     const r = el.getBoundingClientRect();
     if (r.top < safe.top - 1 || r.bottom > safe.bottom + 1 || r.left < safe.left - 1 || r.right > safe.right + 1) warnings.push(`${el.className || el.tagName} leaves the safe area`);
     if (el.scrollWidth > el.clientWidth + 1 && el.tagName !== "IMG") warnings.push(`${el.className || el.tagName} overflows horizontally`);
   }
-  const spans = [...document.querySelectorAll(".safe h1, .safe .lead, .safe .kicker, .safe .foot, .safe .logo, .safe .shot, .safe .pic, .safe .pic-credit, .safe .photo-credit")]
+  const spans = [...document.querySelectorAll(".safe h1, .safe .lead, .safe .kicker, .safe .chip, .safe .foot, .safe .logo, .safe .shot, .safe .shot-notes, .safe .pic, .safe .pic-credit, .safe .photo-credit")]
     .map((el) => el.getBoundingClientRect())
     .filter((r) => r.height > 0)
     .map((r) => [Math.max(r.top, safe.top), Math.min(r.bottom, safe.bottom)])

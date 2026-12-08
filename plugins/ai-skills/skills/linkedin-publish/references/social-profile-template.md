@@ -20,6 +20,13 @@ Facts in this file are the only claims the agents may make. Anything not here, o
 Each claim with its source (a file path in this repository or a URL). Agents use only these.
 - <claim> (source: <path or URL>)
 
+## Strengths to feature
+The product's strengths, ranked (most important first). Every item's creative brief names one strength and states its mechanism; a batch gives each strength at least its minimum share, in rank order. The mechanism is one concrete sentence: subject + verb + result, what the product actually does (not a benefit such as "more agility"), and its source is a file or URL that shows it.
+
+| Rank | Id | Strength | Mechanism | Source | Min share per batch |
+|---|---|---|---|---|---|
+| 1 | <kebab-case id> | <strength in the reader's words> | <subject + verb + result, for example "a recorrência emite a nota do mês com o valor do contrato"> | <path or URL> | <for example 1 item, or 30%> |
+
 ## Forbidden claims
 - <for example: numbers of customers, testimonials, savings, "the only", results the product does not guarantee>
 
@@ -57,7 +64,7 @@ Bad (never write like this):
 - <example, with what is wrong: product-description sentence, feature list, generic benefit, repeated template>
 
 ### Visual direction
-<how cards and videos look: which screens to show and how to crop them, what a story without a screen carries, composition rules>
+<how cards and videos look: which screens to show and how to crop them, which field or button to highlight for each strength, required labels (for example "Tela real · dados fictícios") and disclaimers, composition rules; text-only cards (no screen) only when `cards.text_only` allows them>
 
 ## Parameters
 
@@ -78,6 +85,7 @@ Bad (never write like this):
     "logo": "<path/to/logo.svg>",
     "footer": "example.com"
   },
+  "cards": { "text_only": "never", "disclaimer": "<optional: line drawn under every card screenshot, for example Tela real · dados fictícios>" },
   "copy_guard": {
     "forbidden": [{ "pattern": "\\b<TERM>\\b", "reason": "<why and what to say instead>" }],
     "disable": [],
@@ -123,6 +131,8 @@ Bad (never write like this):
 ## Field notes
 
 - `campaign_brief`: optional path (from the repository root) to the current campaign's brief: free-text requests plus an `## Assets` section listing the stock music, sound effects, photos, and video clips the project chose, with Drive ids, license evidence, and SHA-256 (format in the `campaign-assets.md` reference of `social-content-plan`, `image-cards`, and `video-shorts`). The agents read it first, follow its requests within this profile's rules (claims, blackout dates, and the copy guard always win), use its assets when they fit, and fall back to `video.music.tracks` and real screens otherwise. Omit it when there is no campaign.
+- Strengths to feature: the ranked table above. `Id` is what each item's creative brief cites as `Strength: <id>`; `Mechanism` is the sentence the copy states and the media shows (the field, button, or result on a real screen); `Min share per batch` is a count of items or a percentage of the batch. The plan fills the batch in rank order before a lower strength repeats, and the batch pass keeps the same strength and mechanism, and any headline, from repeating across platforms in one week.
+- `cards.text_only`: when `image-cards` may render a card with no screenshot or photo (a statement, cover, or story of text): `"never"` (default) or `"educational"` (only cards marked `"educational": true`, for educational topics such as a rule or a date that has no product screen). `cards.disclaimer`: an optional line `image-cards` draws under every card screenshot, in regular weight and smaller than the headline (a card's own `disclaimer` overrides it).
 - `utm`: `{platform}` and `{theme}` are filled per item; every link to a `site_domains` host carries `utm_source`, `utm_medium`, and `utm_campaign`, with the UTM before any `#anchor`.
 - `blackout_dates` and `calendar_hooks`: list holidays and events yourself; nothing is assumed from a calendar library.
 - `platforms.<p>.days`: `mon`…`sun`; `times`: `HH:MM` in `timezone`; `per_batch`: most items per batch; `formats`: item types to rotate.

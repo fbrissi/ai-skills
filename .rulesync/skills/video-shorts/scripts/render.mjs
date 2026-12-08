@@ -11,6 +11,10 @@
 // refused. Stock clips are not product screens: no screen disclaimer, and their label defaults to "Vídeo: <source>".
 // Screen focus/pan_to frames whose edges slice UI text or controls are refused (luminance scan of the screenshot);
 // --allow-cut-edges skips that scan for a frame you checked by eye.
+// The hook may show a real screenshot (image) or recording (video) with its title over it; a text-only hook warns.
+// Screen and hook scenes may highlight a field with callout {x, y, w, h, label} or point at it with an animated
+// cursor {x, y, click}, both in image pixels and inside the view the camera settles on. A cta needs button and url
+// (on the profile's site_domains), and may show a qr image the project provides.
 // Prints {path, format, width, height, duration, chapters, chapter_lines, synthetic_media, ai_audio, ai_audio_engine, voice, music, assets} (music: the manifest entry with
 // license evidence, checked against its sha256; assets: the ids of the campaign assets used). Paths in the spec are relative to the current
 // directory (the repository root).
@@ -89,14 +93,73 @@ export function screenDisclaimer(config) {
   return typeof text === "string" && text.trim() ? text.trim() : null;
 }
 
+/** Scene kinds that may show a real screenshot (image) or a recording (video): the hook shows one in its first 2 s. */
+export const IMAGE_KINDS = ["screen", "hook"];
+export const VIDEO_KINDS = ["footage", "hook"];
+
 /** Scenes that show the product: screenshots, and recordings that are neither AI-generated footage nor stock clips. */
 export function showsProductScreen(scene) {
-  return scene.kind === "screen" || (scene.kind === "footage" && scene.synthetic !== true && scene.stock !== true);
+  if (scene.kind === "screen") return true;
+  if (scene.kind === "hook" && scene.image) return true;
+  return (scene.kind === "footage" || (scene.kind === "hook" && Boolean(scene.video))) && scene.synthetic !== true && scene.stock !== true;
 }
 
 /** The campaign's video asset a footage scene shows (a stock clip), or null for a recording of the product. */
 export function stockClip(scene, assets) {
-  return scene.kind === "footage" && scene.video ? findAsset(assets, scene.video, "video") : null;
+  return VIDEO_KINDS.includes(scene.kind) && scene.video ? findAsset(assets, scene.video, "video") : null;
+}
+
+/** The camera box a screen settles on: pan_to, else focus, else the whole image. */
+function settledBox(scene, image) {
+  return scene.pan_to ?? scene.focus ?? { x: 0, y: 0, w: image.width, h: image.height };
+}
+
+const inside = (inner, outer) => inner.x >= outer.x - 0.5 && inner.y >= outer.y - 0.5 && inner.x + (inner.w ?? 0) <= outer.x + outer.w + 0.5 && inner.y + (inner.h ?? 0) <= outer.y + outer.h + 0.5;
+
+/** Errors of a scene's callout ({x, y, w, h, label}) and cursor ({x, y, click}): on a screenshot, visible once the camera settles. */
+export function overlayErrors(where, scene, image) {
+  const errors = [];
+  if (scene.callout === undefined && scene.cursor === undefined) return errors;
+  if (!scene.image) return [`${where}: callout and cursor point at a screenshot and need an image`];
+  const view = image ? visibleRect(settledBox(scene, image), image) : null;
+  if (scene.callout !== undefined) {
+    const box = scene.callout;
+    if (!box || !["x", "y", "w", "h"].every((key) => Number.isFinite(box[key])) || box.w <= 0 || box.h <= 0) errors.push(`${where}: callout must be {x, y, w, h, label} in image pixels`);
+    else if (box.label !== undefined && (typeof box.label !== "string" || !box.label.trim())) errors.push(`${where}: callout.label must be a non-empty string`);
+    else if (view && !inside(box, view)) errors.push(`${where}: callout ${box.w}x${box.h} at ${box.x},${box.y} is not inside the view the camera settles on (${Math.round(view.x)},${Math.round(view.y)} ${Math.round(view.w)}x${Math.round(view.h)}); move pan_to or focus so the highlighted field shows whole`);
+  }
+  if (scene.cursor !== undefined) {
+    const point = scene.cursor;
+    if (!point || !Number.isFinite(point.x) || !Number.isFinite(point.y) || (point.click !== undefined && typeof point.click !== "boolean")) errors.push(`${where}: cursor must be {x, y, click} in image pixels`);
+    else if (view && !inside(point, view)) errors.push(`${where}: cursor point ${point.x},${point.y} is not inside the view the camera settles on`);
+  }
+  return errors;
+}
+
+/** The host of a CTA url ("example.com/teste" -> "example.com"). */
+export function urlHost(url) {
+  return String(url ?? "").trim().replace(/^https?:\/\//i, "").replace(/^www\./i, "").split(/[/?#]/)[0].toLowerCase();
+}
+
+/** The CTA shows a button label and the visible domain of a site_domains page; an optional QR is a file the project provides. */
+export function ctaErrors(where, scene, root, config) {
+  const errors = [];
+  if (typeof scene.button !== "string" || !scene.button.trim()) errors.push(`${where}: cta needs a button (the call to action label drawn as the primary button)`);
+  if (typeof scene.url !== "string" || !scene.url.trim()) errors.push(`${where}: cta needs a url (the domain shown under the button)`);
+  else {
+    const domains = (config?.site_domains ?? []).map((domain) => urlHost(domain));
+    const host = urlHost(scene.url);
+    if (domains.length && !domains.some((domain) => host === domain || host.endsWith(`.${domain}`))) errors.push(`${where}: cta url ${scene.url} is not on the profile's site_domains (${domains.join(", ")}); show the domain the item's link goes to`);
+  }
+  if (scene.qr !== undefined && (typeof scene.qr !== "string" || !existsSync(resolve(root, scene.qr)))) errors.push(`${where}: qr file not found: ${scene.qr} (a QR image of the item's link the project generates)`);
+  return errors;
+}
+
+/** Warnings that do not stop the render: a hook with no real screen or result in its first 2 s. */
+export function specWarnings(spec) {
+  const hook = (spec.scenes ?? []).find((scene) => scene.kind === "hook");
+  if (hook && !hook.image && !hook.video) return [`scene ${hook.id}: the hook shows only text; show a real screen or result in the first 2 s (hook image or video, with the title over it)`];
+  return [];
 }
 
 /** Errors of the campaign assets a spec uses: sound effects (which need a brief), stock clips, and brief music, each hash-checked. */
@@ -264,10 +327,16 @@ export function specErrors(spec, root = process.cwd(), config = null, { pixels =
     if (scene.kind === "footage" && !scene.video) errors.push(`${where}: footage scenes need a video (a real recording or a supplied clip)`);
     for (const path of [scene.image, scene.video].filter(Boolean)) if (!existsSync(resolve(root, path))) errors.push(`${where}: file not found: ${path}`);
     if (scene.generated_ui) errors.push(`${where}: AI-generated product UI is not allowed; use a real screenshot or recording`);
-    if (scene.kind === "screen" && scene.image && existsSync(resolve(root, scene.image))) {
+    if (scene.image && !IMAGE_KINDS.includes(scene.kind)) errors.push(`${where}: image is for screen and hook scenes`);
+    if (scene.video && !VIDEO_KINDS.includes(scene.kind)) errors.push(`${where}: video is for footage and hook scenes`);
+    if (scene.kind === "hook" && scene.image && scene.video) errors.push(`${where}: a hook shows an image or a video, not both`);
+    if (scene.kind === "cta") errors.push(...ctaErrors(where, scene, root, config));
+    let imageSizeOf = null;
+    if (IMAGE_KINDS.includes(scene.kind) && scene.image && existsSync(resolve(root, scene.image))) {
       const size = imageSize(resolve(root, scene.image));
       if (size?.width && size?.height) {
         const image = { width: size.width, height: size.height };
+        imageSizeOf = image;
         const gray = pixels ? pixels(resolve(root, scene.image)) : null;
         for (const [name, box] of [["focus", scene.focus ?? { x: 0, y: 0, w: image.width, h: image.height }], ["pan_to", scene.pan_to]]) {
           const error = box ? boxFitError(where, name, box, image) : null;
@@ -276,7 +345,8 @@ export function specErrors(spec, root = process.cwd(), config = null, { pixels =
         }
       }
     }
-    if (scene.kind === "footage" && scene.crop) {
+    errors.push(...overlayErrors(where, scene, imageSizeOf));
+    if (VIDEO_KINDS.includes(scene.kind) && scene.video && scene.crop) {
       const [width, height] = String(scene.crop).split(":").map(Number);
       const error = width > 0 && height > 0 ? footageFitError(where, width, height) : `${where}: crop must be w:h:x:y in pixels`;
       if (error) errors.push(error);
@@ -352,8 +422,9 @@ export function buildProps(spec, { config, root, jobDir, jobPublic, voice, music
   const fontFile = brand.font?.files?.[0] ? copy(typeof brand.font.files[0] === "string" ? brand.font.files[0] : brand.font.files[0].path, `font${extname(typeof brand.font.files[0] === "string" ? brand.font.files[0] : brand.font.files[0].path)}`) : null;
   const scenes = spec.scenes.map((scene, index) => {
     const stock = stockClip(scene, assets);
-    const entry = { id: scene.id, kind: scene.kind, caption: scene.voice ?? "", title: scene.title, highlight: scene.highlight, headline: scene.headline, body: scene.body, url: scene.url, label: scene.label ?? (stock ? videoLabel(stock, config?.language) : undefined), focus: scene.focus, panTo: scene.pan_to, synthetic: scene.synthetic === true ? true : undefined, stock: stock ? true : undefined, disclaimer: disclaimer && showsProductScreen({ ...scene, stock: Boolean(stock) }) ? disclaimer : undefined };
+    const entry = { id: scene.id, kind: scene.kind, caption: scene.voice ?? "", title: scene.title, highlight: scene.highlight, headline: scene.headline, body: scene.body, button: scene.button, url: scene.url, label: scene.label ?? (stock ? videoLabel(stock, config?.language) : undefined), focus: scene.focus, panTo: scene.pan_to, callout: scene.callout, cursor: scene.cursor, synthetic: scene.synthetic === true ? true : undefined, stock: stock ? true : undefined, disclaimer: disclaimer && showsProductScreen({ ...scene, stock: Boolean(stock) }) ? disclaimer : undefined };
     let clipSeconds = null;
+    if (scene.qr) entry.qr = copy(scene.qr, `${index}-qr${extname(scene.qr)}`);
     if (scene.image) {
       entry.image = copy(scene.image, `${index}-${basename(scene.image)}`);
       const size = imageSize(resolve(root, scene.image));
@@ -421,8 +492,9 @@ export function loadInputs(argv, root = process.cwd()) {
     return gray;
   };
   const errors = specErrors(spec, root, config, { pixels: allowCuts ? null : pixels, assets });
+  for (const warning of specWarnings(spec)) process.stderr.write(`warning: ${warning}\n`);
   for (const scene of spec.scenes ?? []) {
-    if (scene.kind !== "footage" || scene.crop || !scene.video || !existsSync(resolve(root, scene.video))) continue;
+    if (!VIDEO_KINDS.includes(scene.kind) || scene.crop || !scene.video || !existsSync(resolve(root, scene.video))) continue;
     const info = videoInfo(resolve(root, scene.video));
     const error = info?.width && info?.height ? footageFitError(`scene ${scene.id}`, info.width, info.height) : null;
     if (error) errors.push(error);

@@ -4,11 +4,13 @@
 //        [--type png|jpeg] [--quality 92] [--html <dir>] [--allow-warnings] [--assets <campaign brief>]
 // A card's photo must be a photo asset of the campaign brief (--assets, else the profile's campaign_brief) matching
 // its sha256; its credit chip defaults to "Foto: <author> / <source>". Without a brief, photos are refused.
+// The profile's cards.text_only ("never" by default, or "educational") decides whether a card with no screenshot or
+// photo may render, and cards.disclaimer is drawn under every card screenshot unless the card sets its own.
 // Writes <out>/<card-id>-<format>.<ext> and prints a JSON report ({cards: [{id, format, path, width, height, warnings}]}).
 import { existsSync, globSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { brandFrom, buildPage, FORMATS, layoutCheck, MAX_EMPTY_SHARE, MIN_SHOT_SCALE, validateCard } from "./cards.mjs";
+import { brandFrom, buildPage, cardRules, FORMATS, layoutCheck, MAX_EMPTY_SHARE, MIN_SHOT_SCALE, textOnlyErrors, validateCard } from "./cards.mjs";
 import { isMain, readProfileConfig } from "./social-manifest.mjs";
 import { findAsset, photoChip, resolveAssets, sha256File } from "./social-assets.mjs";
 
@@ -37,11 +39,17 @@ export function resolvePhoto(card, { assets = null, root = process.cwd() } = {})
   return { card: { ...card, photo: { ...photo, credit: photo.credit ?? photoChip(asset, card.lang), asset: asset.id } }, errors };
 }
 
-export function jobsFor(spec, { only = null, assets = null, root = process.cwd() } = {}) {
+/**
+ * Render jobs (card x format). With rules (from cardRules of the profile), text-only cards must be allowed by
+ * cards.text_only, and cards.disclaimer goes under every screenshot whose card has no disclaimer of its own.
+ */
+export function jobsFor(spec, { only = null, assets = null, root = process.cwd(), rules = null } = {}) {
   const errors = spec.cards.flatMap(validateCard);
+  if (rules) errors.push(...new Set(spec.cards.flatMap((card) => textOnlyErrors(card, rules))));
   const cards = [];
   if (!errors.length) {
-    for (const card of spec.cards) {
+    for (const original of spec.cards) {
+      const card = rules?.disclaimer && original.image && original.disclaimer === undefined ? { ...original, disclaimer: rules.disclaimer } : original;
       const resolved = resolvePhoto(card, { assets, root });
       errors.push(...resolved.errors);
       cards.push(resolved.card);
@@ -64,7 +72,7 @@ export function loadInputs(argv) {
   const config = value("profile") ? readProfileConfig(resolve(root, value("profile"))) : null;
   const brand = brandFrom(config ?? spec);
   const assets = resolveAssets({ assetsPath: value("assets") ?? null, config, root });
-  return { root, spec, brand, assets, jobs: jobsFor(spec, { only: value("only") ?? null, assets, root }) };
+  return { root, spec, brand, assets, jobs: jobsFor(spec, { only: value("only") ?? null, assets, root, rules: cardRules(config) }) };
 }
 
 export async function main(argv) {

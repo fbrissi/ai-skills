@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { credits, findTrack, main as creditsMain, musicEntry, specAssets } from "../../.rulesync/skills/video-shorts/scripts/credits.mjs";
-import { buildProps, DEFAULT_MUSIC_VOLUME, DEFAULT_SFX_VOLUME, loadInputs, musicVolume, disclaimerErrors, edgeCuts, footageFitError, narrationInfo, specErrors, undisclaimedScreens, visibleRect } from "../../.rulesync/skills/video-shorts/scripts/render.mjs";
+import { buildProps, DEFAULT_MUSIC_VOLUME, DEFAULT_SFX_VOLUME, loadInputs, musicVolume, disclaimerErrors, edgeCuts, footageFitError, narrationInfo, specErrors, specWarnings, undisclaimedScreens, urlHost, visibleRect } from "../../.rulesync/skills/video-shorts/scripts/render.mjs";
 import { sceneFrames } from "../../.rulesync/skills/video-shorts/scripts/frames.mjs";
 import { sceneTiming } from "../../.rulesync/skills/video-shorts/scripts/timing.mjs";
 import { azureRequest, escapeXml, main as voiceMain, sceneKey, synthesizeAzure, voiceSettings } from "../../.rulesync/skills/video-shorts/scripts/voice.mjs";
@@ -363,7 +363,7 @@ test("a stock clip footage scene gets a source label, no screen disclaimer, and 
   assert.equal(buildProps(spec, { config: { language: "en" }, root, jobDir: join(root, "b"), jobPublic: "job/v", voice: {}, music: null, assets: assetsOf(clipAsset), cut }).scenes[0].label, "Video: Pixabay");
   assert.equal(buildProps(spec, { config: profile, root, jobDir: join(root, "c"), jobPublic: "job/v", voice: {}, music: null, cut }).scenes[0].disclaimer, DISCLAIMER);
   assert.deepEqual(specErrors(spec, tempDir({ "city.mp4": "other", "lote.mp4": "rec" }), null, { assets: assetsOf(clipAsset) }), [`asset city-clip: city.mp4 does not match the sha256 in the campaign brief (got ${sha("other")}); download it again with drive.mjs download-assets`, `asset city-clip: city.mp4 does not match the sha256 in the campaign brief (got ${sha("other")}); download it again with drive.mjs download-assets`]);
-  assert.match(readFileSync(".rulesync/skills/video-shorts/assets/studio/src/Short.tsx", "utf8"), /scene\.kind === "footage" && !scene\.stock/);
+  assert.match(readFileSync(".rulesync/skills/video-shorts/assets/studio/src/Short.tsx", "utf8"), /\(scene\.video && !scene\.stock\)/);
 });
 
 test("credits list the music asset, each sound effect, and each stock clip the spec uses", () => {
@@ -406,4 +406,59 @@ test("render and credits load the profile's campaign_brief when --assets is abse
   } finally {
     process.chdir(cwd);
   }
+});
+
+const cta = { id: "cta", kind: "cta", title: "Teste grátis", button: "Criar conta", url: "example.com", voice: "Crie sua conta em example ponto com." };
+
+test("the hook shows a real screen with its title over it, gets the disclaimer, and a text-only hook warns", () => {
+  const root = tempDir({ "shot.png": png(1440, 1037) });
+  const hook = { id: "hook", kind: "hook", title: "A nota do mês já saiu", image: "shot.png", focus: { x: 0, y: 0, w: 700, h: 504 }, voice: "A nota do mês já saiu." };
+  const spec = { id: "v", scenes: [hook, cta] };
+  assert.deepEqual(specErrors(spec, root, screenProfile), []);
+  assert.deepEqual(specWarnings(spec), []);
+  assert.deepEqual(specErrors({ id: "v", scenes: [{ ...hook, focus: { x: 1000, y: 0, w: 700, h: 504 } }, cta] }, root), ["scene hook: focus box goes past the image (1440x1037)"]);
+  assert.deepEqual(specErrors({ id: "v", scenes: [{ ...hook, video: "shot.png" }, cta] }, root), ["scene hook: a hook shows an image or a video, not both"]);
+  assert.deepEqual(specErrors({ id: "v", scenes: [{ id: "s", kind: "statement", title: "t", image: "shot.png" }] }, root), ["scene s: image is for screen and hook scenes"]);
+  const props = buildProps(spec, { config: screenProfile, root, jobDir: join(root, "job"), jobPublic: "job/v", voice: {}, music: null });
+  assert.equal(props.scenes[0].disclaimer, DISCLAIMER);
+  assert.equal(props.scenes[0].image, "job/v/0-shot.png");
+  assert.deepEqual(disclaimerErrors(props, screenProfile), []);
+  assert.deepEqual(specWarnings({ id: "v", scenes: [{ id: "hook", kind: "hook", title: "Todo mês?" }, cta] }), ["scene hook: the hook shows only text; show a real screen or result in the first 2 s (hook image or video, with the title over it)"]);
+  assert.deepEqual(sceneFrames({ scenes: [{ ...props.scenes[0], durationInFrames: 72 }] }), [{ id: "hook", kind: "hook", first: 0.6, last: 2.333 }]);
+});
+
+test("callouts and cursors point at a field of the screenshot that stays in view once the camera settles", () => {
+  const root = tempDir({ "shot.png": png(1440, 1037) });
+  const screen = (extra) => ({ id: "tela", kind: "screen", image: "shot.png", focus: { x: 0, y: 0, w: 700, h: 504 }, ...extra });
+  assert.deepEqual(specErrors({ id: "v", scenes: [screen({ callout: { x: 100, y: 200, w: 300, h: 60, label: "Valor do contrato" }, cursor: { x: 250, y: 230, click: true } })] }, root), []);
+  assert.deepEqual(specErrors({ id: "v", scenes: [screen({ callout: { x: 900, y: 200, w: 300, h: 60 } })] }, root), ["scene tela: callout 300x60 at 900,200 is not inside the view the camera settles on (0,0 700x504); move pan_to or focus so the highlighted field shows whole"]);
+  assert.deepEqual(specErrors({ id: "v", scenes: [screen({ pan_to: { x: 700, y: 0, w: 700, h: 504 }, callout: { x: 900, y: 200, w: 300, h: 60 }, cursor: { x: 100, y: 100 } })] }, root), ["scene tela: cursor point 100,100 is not inside the view the camera settles on"]);
+  assert.deepEqual(specErrors({ id: "v", scenes: [screen({ callout: { x: 1, y: 1, w: 0, h: 5 }, cursor: { x: 1, y: 1, click: "yes" } })] }, root), ["scene tela: callout must be {x, y, w, h, label} in image pixels", "scene tela: cursor must be {x, y, click} in image pixels"]);
+  assert.deepEqual(specErrors({ id: "v", scenes: [{ id: "st", kind: "statement", title: "t", callout: { x: 0, y: 0, w: 1, h: 1 } }] }, root), ["scene st: callout and cursor point at a screenshot and need an image"]);
+  const props = buildProps({ id: "v", scenes: [screen({ callout: { x: 100, y: 200, w: 300, h: 60, label: "Valor" }, cursor: { x: 250, y: 230, click: true } })] }, { config: null, root, jobDir: join(root, "job"), jobPublic: "job/v", voice: {}, music: null });
+  assert.deepEqual([props.scenes[0].callout, props.scenes[0].cursor], [{ x: 100, y: 200, w: 300, h: 60, label: "Valor" }, { x: 250, y: 230, click: true }]);
+});
+
+test("the CTA needs a button label and the domain of the item's link, with an optional QR file", () => {
+  const root = tempDir({ "qr.png": png(300, 300) });
+  const profile = { site_domains: ["example.com"] };
+  assert.deepEqual(specErrors({ id: "v", scenes: [cta] }, root, profile), []);
+  assert.deepEqual(specErrors({ id: "v", scenes: [{ ...cta, url: "https://www.example.com/teste?x=1", qr: "qr.png" }] }, root, profile), []);
+  assert.deepEqual(specErrors({ id: "v", scenes: [{ id: "cta", kind: "cta", title: "Teste" }] }, root, profile), ["scene cta: cta needs a button (the call to action label drawn as the primary button)", "scene cta: cta needs a url (the domain shown under the button)"]);
+  assert.deepEqual(specErrors({ id: "v", scenes: [{ ...cta, url: "other.com", qr: "missing.png" }] }, root, profile), ["scene cta: cta url other.com is not on the profile's site_domains (example.com); show the domain the item's link goes to", "scene cta: qr file not found: missing.png (a QR image of the item's link the project generates)"]);
+  assert.deepEqual(["https://www.example.com/a", "app.example.com", "EXAMPLE.com#x"].map(urlHost), ["example.com", "app.example.com", "example.com"]);
+  const props = buildProps({ id: "v", scenes: [{ ...cta, qr: "qr.png" }] }, { config: null, root, jobDir: join(root, "job"), jobPublic: "job/v", voice: {}, music: null });
+  assert.deepEqual([props.scenes[0].button, props.scenes[0].url, props.scenes[0].qr], ["Criar conta", "example.com", "job/v/0-qr.png"]);
+});
+
+test("the studio burns captions into every spoken scene, hook and CTA included, and keeps labels quiet", () => {
+  const studio = ".rulesync/skills/video-shorts/assets/studio/src";
+  const short = readFileSync(`${studio}/Short.tsx`, "utf8");
+  assert.match(short, /\{scene\.caption && <Captions /);
+  assert.doesNotMatch(short, /scene\.kind !== "hook" && scene\.kind !== "cta" && scene\.caption/);
+  assert.match(short, /fontSize: L\.disclaimer\.fontSize, lineHeight: 1\.2, fontWeight: 400/);
+  assert.match(short, /hook: \{ fontSize: 108, titleSize: 84, box: \{ top: 250, bottom: 620, left: 80, right: 80 \} \}/, "the portrait hook title ends above the captions at y 1330");
+  assert.match(short, /cta: \{ box: \{ top: 100, bottom: 100, left: 100, right: 820 \}, gap: 28, qr: 180 \}/, "the landscape CTA stays left of the caption column");
+  const schema = readFileSync(`${studio}/schema.ts`, "utf8");
+  for (const field of ["button: z.string().optional()", "qr: z.string().optional()", "callout: callout.optional()", "cursor: cursor.optional()"]) assert.ok(schema.includes(field), field);
 });
