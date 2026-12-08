@@ -66,6 +66,10 @@ Bad (never write like this):
 ### Visual direction
 <how cards and videos look: which screens to show and how to crop them, which field or button to highlight for each strength, required labels (for example "Tela real · dados fictícios") and disclaimers, composition rules; text-only cards (no screen) only when `cards.text_only` allows them>
 
+### Visual QA
+Extra checks `social-review` adds to its built-in visual QA checklist for every item (one per bullet, as P1, P2, …; omit the section when there are none):
+- <for example: no real customer data and no AI-generated product UI on any screen>
+
 ## Parameters
 
 ```json
@@ -132,6 +136,8 @@ Bad (never write like this):
 
 - `campaign_brief`: optional path (from the repository root) to the current campaign's brief: free-text requests plus an `## Assets` section listing the stock music, sound effects, photos, and video clips the project chose, with Drive ids, license evidence, and SHA-256 (format in the `campaign-assets.md` reference of `social-content-plan`, `image-cards`, and `video-shorts`). The agents read it first, follow its requests within this profile's rules (claims, blackout dates, and the copy guard always win), use its assets when they fit, and fall back to `video.music.tracks` and real screens otherwise. Omit it when there is no campaign.
 - Strengths to feature: the ranked table above. `Id` is what each item's creative brief cites as `Strength: <id>`; `Mechanism` is the sentence the copy states and the media shows (the field, button, or result on a real screen); `Min share per batch` is a count of items or a percentage of the batch. The plan fills the batch in rank order before a lower strength repeats, and the batch pass keeps the same strength and mechanism, and any headline, from repeating across platforms in one week.
+- `### Visual QA` (under Brand): each bullet is a check `social-review` runs on every item's media after its built-in ones and reports as its own column (P1, P2, …) in the visual QA comment of the review issue.
+- `cards`: optional. A profile without it renders as `{ "text_only": "never" }` with no disclaimer, so every card needs a screenshot or photo; add `"text_only": "educational"` before upgrading if the project posts educational text-only cards.
 - `cards.text_only`: when `image-cards` may render a card with no screenshot or photo (a statement, cover, or story of text): `"never"` (default) or `"educational"` (only cards marked `"educational": true`, for educational topics such as a rule or a date that has no product screen). `cards.disclaimer`: an optional line `image-cards` draws under every card screenshot, in regular weight and smaller than the headline (a card's own `disclaimer` overrides it).
 - `utm`: `{platform}` and `{theme}` are filled per item; every link to a `site_domains` host carries `utm_source`, `utm_medium`, and `utm_campaign`, with the UTM before any `#anchor`.
 - `blackout_dates` and `calendar_hooks`: list holidays and events yourself; nothing is assumed from a calendar library.

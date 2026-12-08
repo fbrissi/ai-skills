@@ -56,7 +56,13 @@ node <skill-dir>/scripts/review-batch.mjs costs <manifest> --profile <profile> >
 
 ## Visual QA
 
-Before the issue goes up, open every rendered image and video of the batch (the files in `media` and `thumbnail`; for videos, the frames `video-shorts` extracts with `frames.mjs`, plus a frame at 2 s and one per CTA) and check each item against this list. Read the item's creative brief in `notes` (its `Mechanism` line), its text, its link, and the profile's required labels first. Fix what fails by regenerating the media before posting when you can; what is left goes in the comment as a failure for the reviewers.
+Before the issue goes up, list the checks for this profile:
+
+```bash
+node <skill-dir>/scripts/review-batch.mjs visual-qa-checks --profile docs/ai/social-content.md
+```
+
+It prints the built-in checks below, then every bullet of the profile's `### Visual QA` section (under Brand) as `P1`, `P2`, …, and the comment's columns. Open every rendered image and video of the batch (the files in `media` and `thumbnail`; for videos, the frames `video-shorts` extracts with `frames.mjs`, plus a frame at 2 s and one per CTA) and check each item against all of them. Read the item's creative brief in `notes` (its `Mechanism` line), its text, its link, and the profile's required labels first. Fix what fails by regenerating the media before posting when you can; what is left goes in the comment as a failure for the reviewers.
 
 | Check | Passes when |
 |---|---|
@@ -77,15 +83,17 @@ Mark a check `n/a` when it does not apply (no video, no CTA, no screen in an edu
 <!-- social-content:visual-qa revision=<n> -->
 ## QA visual (revisão <n>)
 
-| Item | Mecanismo | Destaque | Título | Bordas | Vazio | Gancho 2 s | Passos | Legendas | CTA | Rótulos |
-|---|---|---|---|---|---|---|---|---|---|---|
-| <id> | ok | ok | ok | ok | ok | n/a | n/a | n/a | ok | ok |
+Checks do perfil: P1 <first Visual QA item>; P2 <second>
+
+| Item | Mecanismo | Destaque | Título | Bordas | Vazio | Gancho 2 s | Passos | Legendas | CTA | Rótulos | P1 | P2 |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| <id> | ok | ok | ok | ok | ok | n/a | n/a | n/a | ok | ok | ok | ok |
 
 Falhas:
 - <id>: <check>: <what is wrong, with the file and the second or the area> -> <fix or "para o revisor">
 ```
 
-The English version uses "Visual QA (revision <n>)", "Failures:", and the check names of the table above. With no failure, write "Sem falhas." ("No failures."). Post one comment per revision: in Open after the issue body, in Adjust after the revision comment, covering every item (unchanged items keep their earlier result).
+Without a `### Visual QA` section, drop the "Checks do perfil" line and the P columns. The English version uses "Visual QA (revision <n>)", "Profile checks:", "Failures:", and the check names of the table above. With no failure, write "Sem falhas." ("No failures."). Post one comment per revision: in Open after the issue body, in Adjust after the revision comment, covering every item (unchanged items keep their earlier result).
 
 ## Generation costs
 
