@@ -1,14 +1,17 @@
 #!/usr/bin/env node
 // Turns a platform's Parameters (days, times, time zone, frequency, blackout dates, calendar hooks) into the dated
 // publication slots of the next batch, and optionally writes a skeleton manifest for the agent to fill.
-// Usage: plan-slots.mjs --profile <profile.md> --platform <facebook|instagram|youtube|linkedin> [--start YYYY-MM-DD]
-//        [--days N] [--now ISO] [--init <batch-dir>] [--previous <previous batch manifest.json>]
+// Usage: plan-slots.mjs --profile <profile.md> --platform <facebook|instagram|youtube|linkedin|x|threads>
+//        [--start YYYY-MM-DD] [--days N] [--now ISO] [--init <batch-dir>] [--previous <previous batch manifest.json>]
+//        [--themes-from <manifest.json of another platform's batch>]
+// YouTube long-form: platforms.youtube.long_form {days, times, per_batch} adds "video" slots at their own cadence
+// besides the Shorts slots. X: platforms.x.link_in_reply sets options.link_in_reply on every item.
 // Default start: the Monday after --now in the profile's time zone; default window: 7 days.
 // With video.tts voices, video items of the skeleton get a narration voice in publish order; when rotation is
 // "alternate" the first one differs from the voice of the previous batch's last narrated item (--previous).
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { assignVoices, isMain, lastVoice, loadManifest, localIso, readProfileConfig, ttsConfig, UNSCHEDULED_PLATFORMS, zoneOffset } from "./social-manifest.mjs";
+import { assignVoices, isMain, lastVoice, loadManifest, localIso, PLATFORM_TYPES, publishingMode, readProfileConfig, ttsConfig, UNSCHEDULED_PLATFORMS, zoneOffset } from "./social-manifest.mjs";
 
 const WEEKDAYS = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
 
@@ -37,9 +40,18 @@ export function nextMonday(now, timeZone) {
 }
 
 export function platformSettings(config, platform) {
+  if (!PLATFORM_TYPES[platform]) throw new PlanError(`unknown platform ${platform} (${Object.keys(PLATFORM_TYPES).join(", ")})`);
   const settings = config.platforms?.[platform];
   if (!settings) throw new PlanError(`the profile has no platforms.${platform} parameters`);
   if (settings.enabled === false) throw new PlanError(`platforms.${platform} is disabled in the profile`);
+  const formats = settings.formats ?? (platform === "youtube" ? ["short"] : platform === "x" || platform === "threads" ? ["post"] : ["photo"]);
+  const unsupported = formats.filter((format) => !PLATFORM_TYPES[platform].includes(format));
+  if (unsupported.length) throw new PlanError(`platforms.${platform}.formats has ${unsupported.join(", ")}, not supported on ${platform} (${PLATFORM_TYPES[platform].join(", ")})`);
+  const longForm = platform === "youtube" ? settings.long_form ?? null : null;
+  if (longForm) {
+    if (!Array.isArray(longForm.days) || !longForm.days.length || !Array.isArray(longForm.times) || !longForm.times.length) throw new PlanError("platforms.youtube.long_form needs days and times");
+    if (longForm.min_seconds && longForm.max_seconds && longForm.min_seconds > longForm.max_seconds) throw new PlanError("platforms.youtube.long_form.min_seconds is above max_seconds");
+  }
   return {
     timezone: settings.timezone ?? config.timezone ?? "UTC",
     language: settings.language ?? config.language ?? "pt-BR",
@@ -48,7 +60,10 @@ export function platformSettings(config, platform) {
     perBatch: settings.per_batch ?? null,
     scheduled: UNSCHEDULED_PLATFORMS.includes(platform) ? false : settings.scheduled ?? true,
     visibility: settings.visibility ?? "public",
-    formats: settings.formats ?? (platform === "youtube" ? ["short"] : ["photo"]),
+    formats: longForm ? formats.filter((format) => format !== "video") : formats,
+    longForm: longForm ? { days: longForm.days.map((day) => day.toLowerCase().slice(0, 3)), times: longForm.times, perBatch: longForm.per_batch ?? null, minSeconds: longForm.min_seconds ?? null, maxSeconds: longForm.max_seconds ?? null } : null,
+    linkInReply: platform === "x" && settings.link_in_reply === true,
+    publishing: publishingMode(config, platform),
     images: settings.images ?? platform !== "youtube",
     video: settings.video ?? platform === "youtube",
     blackout: new Set([...(config.blackout_dates ?? []), ...(settings.blackout_dates ?? [])].map((entry) => (typeof entry === "string" ? entry : entry.date))),
@@ -57,30 +72,40 @@ export function platformSettings(config, platform) {
   };
 }
 
-export function planSlots(config, platform, { now = new Date(), start = null, days = 7, previousVoice = null } = {}) {
-  const settings = platformSettings(config, platform);
-  if (!/^\d{2}:\d{2}$/.test(settings.times[0] ?? "")) throw new PlanError("times must be HH:MM");
-  const first = start ?? nextMonday(now, settings.timezone);
+function windowSlots(platform, settings, { first, days, now, weekdays, times, type, skipped }) {
+  if (times.some((time) => !/^\d{2}:\d{2}$/.test(time ?? ""))) throw new PlanError("times must be HH:MM");
   const slots = [];
-  const skipped = [];
   for (let index = 0; index < days; index += 1) {
     const date = addDays(first, index);
     const weekday = WEEKDAYS[new Date(`${date}T00:00:00Z`).getUTCDay()];
-    if (!settings.days.includes(weekday)) continue;
+    if (!weekdays.includes(weekday)) continue;
     if (settings.blackout.has(date)) {
-      skipped.push({ date, reason: settings.blackoutReasons[date] ?? "blackout or holiday listed in the profile" });
+      if (!skipped.some((entry) => entry.date === date)) skipped.push({ date, reason: settings.blackoutReasons[date] ?? "blackout or holiday listed in the profile" });
       continue;
     }
-    for (const time of settings.times) {
+    for (const time of times) {
       const publishAt = localIso(date, time, settings.timezone);
       if (Date.parse(publishAt) - now.getTime() < 10 * 60 * 1000) {
         skipped.push({ date, reason: `${time} is less than 10 minutes from now` });
         continue;
       }
-      slots.push({ date, weekday, time, publish_at: UNSCHEDULED_PLATFORMS.includes(platform) ? null : publishAt });
+      slots.push({ date, weekday, time, publish_at: UNSCHEDULED_PLATFORMS.includes(platform) ? null : publishAt, ...(type ? { type } : {}) });
     }
   }
-  const limited = settings.perBatch ? slots.slice(0, settings.perBatch) : slots;
+  return slots;
+}
+
+export function planSlots(config, platform, { now = new Date(), start = null, days = 7, previousVoice = null } = {}) {
+  const settings = platformSettings(config, platform);
+  const first = start ?? nextMonday(now, settings.timezone);
+  const skipped = [];
+  const slots = windowSlots(platform, settings, { first, days, now, weekdays: settings.days, times: settings.times, type: null, skipped });
+  let limited = settings.perBatch ? slots.slice(0, settings.perBatch) : slots;
+  if (settings.longForm) {
+    const long = windowSlots(platform, settings, { first, days, now, weekdays: settings.longForm.days, times: settings.longForm.times, type: "video", skipped });
+    const key = (slot) => `${slot.date}T${slot.time}`;
+    limited = [...limited, ...(settings.longForm.perBatch ? long.slice(0, settings.longForm.perBatch) : long)].sort((a, b) => key(a).localeCompare(key(b)) || (a.type === "video") - (b.type === "video"));
+  }
   const end = addDays(first, days - 1);
   const hooks = settings.hooks.filter((hook) => hook.date >= first && hook.date <= end);
   const warnings = [];
@@ -91,7 +116,7 @@ export function planSlots(config, platform, { now = new Date(), start = null, da
     language: settings.language,
     publication_date: limited[0]?.date ?? first,
     window: { start: first, end },
-    defaults: { scheduled: settings.scheduled, visibility: settings.visibility, formats: settings.formats, images: settings.images, video: settings.video, tts: { ...ttsConfig(config), previous_voice: previousVoice } },
+    defaults: { scheduled: settings.scheduled, visibility: settings.visibility, formats: settings.formats, images: settings.images, video: settings.video, publishing: settings.publishing, ...(settings.longForm ? { long_form: { min_seconds: settings.longForm.minSeconds, max_seconds: settings.longForm.maxSeconds } } : {}), ...(platform === "x" ? { link_in_reply: settings.linkInReply } : {}), tts: { ...ttsConfig(config), previous_voice: previousVoice } },
     slots: limited,
     skipped,
     hooks,
@@ -108,10 +133,19 @@ export function withVoices(items, tts) {
   return items.map((item) => (voiced.has(item.id) ? { ...item, voice: voiced.get(item.id) } : item));
 }
 
+/**
+ * Themes of another platform's batch for the same window ({date, theme, item, link, sources}), so the X and Threads
+ * batches retell the week's themes in their own format. The theme is the item id without its date prefix.
+ */
+export function batchThemes(manifest) {
+  return (manifest?.items ?? []).map((entry) => ({ date: entry.date, theme: entry.id.replace(/^\d{4}-\d{2}-\d{2}-/, ""), item: entry.id, platform: manifest.platform, link: entry.link ?? null, sources: entry.sources ?? [] }));
+}
+
 export function skeletonManifest(plan, { profile = null, generator = null, now = new Date() } = {}) {
+  let rotation = 0;
   const items = plan.slots.map((slot, index) => ({
     id: `${slot.date}-${plan.platform}-${index + 1}`,
-    type: plan.defaults.formats[index % plan.defaults.formats.length],
+    type: slot.type ?? plan.defaults.formats[rotation++ % plan.defaults.formats.length],
     date: slot.date,
     publish_at: slot.publish_at,
     scheduled: plan.defaults.scheduled,
@@ -127,6 +161,7 @@ export function skeletonManifest(plan, { profile = null, generator = null, now =
     credits: null,
     synthetic_media: false,
     sources: [],
+    ...(plan.defaults.link_in_reply ? { options: { link_in_reply: true } } : {}),
   }));
   return {
     schema_version: 1,
@@ -151,7 +186,7 @@ export function main(argv, { out = process.stdout } = {}) {
     return index >= 0 ? argv[index + 1] : undefined;
   };
   if (!value("profile") || !value("platform")) {
-    process.stderr.write("usage: plan-slots.mjs --profile <profile.md> --platform <name> [--start YYYY-MM-DD] [--days N] [--now ISO] [--init <batch-dir>] [--previous <manifest.json>]\n");
+    process.stderr.write("usage: plan-slots.mjs --profile <profile.md> --platform <name> [--start YYYY-MM-DD] [--days N] [--now ISO] [--init <batch-dir>] [--previous <manifest.json>] [--themes-from <manifest.json>]\n");
     return 2;
   }
   try {
@@ -159,6 +194,7 @@ export function main(argv, { out = process.stdout } = {}) {
     const now = value("now") ? new Date(value("now")) : new Date();
     const previousVoice = value("previous") ? lastVoice(loadManifest(value("previous"))) : null;
     const plan = planSlots(config, value("platform"), { now, start: value("start") ?? null, days: Number(value("days") ?? 7), previousVoice });
+    if (value("themes-from")) plan.themes = batchThemes(loadManifest(value("themes-from")));
     if (value("init")) {
       const dir = value("init");
       const path = join(dir, "manifest.json");

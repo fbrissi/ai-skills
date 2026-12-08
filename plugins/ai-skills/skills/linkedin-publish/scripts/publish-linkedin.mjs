@@ -6,12 +6,15 @@
 // (r_organization_social), so a lost response never posts twice. Never prints tokens.
 // Usage: publish-linkedin.mjs <manifest.json> [--execute] [--max N] [--item <id>] [--now ISO]
 //        [--call-budget N] [--daily-calls N] [--poll-seconds N] [--timeout-seconds N]
+//        [--profile <profile.md>] [--manual] [--package-dir <dir>]
+// Manual mode (--manual, or --profile with platforms.linkedin.publishing "manual") writes a ready-to-paste package per
+// due item instead of calling the API, and needs no LinkedIn credentials.
 // Env: LINKEDIN_ORGANIZATION_ID, LINKEDIN_CLIENT_ID, LINKEDIN_CLIENT_SECRET, LINKEDIN_REFRESH_TOKEN,
 //      LINKEDIN_API_VERSION (default 202610), LINKEDIN_DAILY_CALLS (default 500).
 import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { accessToken, LinkedInClient, LinkedInError, linkedinEnv, littleText, postUrl } from "./linkedin.mjs";
-import { composeText, isDone, isMain, loadManifest, recordState, resolveMediaPath, saveManifest, validateManifest, zoneOffset } from "./social-manifest.mjs";
+import { composeText, isDone, isMain, loadManifest, manualRequested, publishManual, recordState, resolveMediaPath, saveManifest, validateManifest, zoneOffset } from "./social-manifest.mjs";
 
 export const DEFAULT_CALL_BUDGET = 100;
 export const DEFAULT_DAILY_CALLS = 500;
@@ -206,10 +209,15 @@ function flag(argv, name) {
 }
 
 export async function main(argv, { env = process.env, fetchImpl = fetch, out = process.stdout } = {}) {
-  const valued = new Set(["--max", "--item", "--now", "--call-budget", "--daily-calls", "--poll-seconds", "--timeout-seconds"]);
+  const valued = new Set(["--max", "--item", "--now", "--call-budget", "--daily-calls", "--poll-seconds", "--timeout-seconds", "--profile", "--package-dir"]);
   const manifestPath = argv.find((arg, index) => !arg.startsWith("--") && !valued.has(argv[index - 1]));
-  if (!manifestPath) throw new PublishError("usage: publish-linkedin.mjs <manifest.json> [--execute] [--max N] [--item <id>] [--call-budget N] [--daily-calls N] [--now ISO]");
+  if (!manifestPath) throw new PublishError("usage: publish-linkedin.mjs <manifest.json> [--execute] [--max N] [--item <id>] [--call-budget N] [--daily-calls N] [--now ISO] [--profile <profile.md>] [--manual] [--package-dir <dir>]");
   const execute = argv.includes("--execute");
+  if (manualRequested(argv, "linkedin")) {
+    const manifest = loadManifest(manifestPath);
+    const now = flag(argv, "now") ? new Date(flag(argv, "now")) : new Date();
+    return publishManual(manifest, { manifestDir: dirname(resolve(manifestPath)), manifestPath, items: dueItems(manifest, now, { item: flag(argv, "item") ?? null }).slice(0, Number(flag(argv, "max") ?? 1)), execute, now, packageDir: flag(argv, "package-dir") ?? null, out });
+  }
   let client = null;
   if (execute) {
     const settings = linkedinEnv(env);

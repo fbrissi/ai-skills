@@ -4,14 +4,16 @@
 // come (plus the stories listed in its with_stories), after uploading its media to a public S3-compatible bucket.
 // Results go to the manifest's state, so re-runs never publish twice. Never prints tokens or keys.
 // Usage: publish-instagram.mjs <manifest.json> [--execute] [--max N] [--item <id>] [--prefix <template>]
-//        [--now ISO] [--poll-seconds N] [--timeout-seconds N]
+//        [--now ISO] [--poll-seconds N] [--timeout-seconds N] [--profile <profile.md>] [--manual] [--package-dir <dir>]
+// Manual mode (--manual, or --profile with platforms.instagram.publishing "manual") writes a ready-to-paste package
+// per due item instead of calling the API.
 // Env: FACEBOOK_PAGE_ID, FACEBOOK_PAGE_ACCESS_TOKEN, FACEBOOK_GRAPH_VERSION, INSTAGRAM_USER_ID (optional, derived
 // from the Page), R2_ACCOUNT_ID or R2_ENDPOINT, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, R2_BUCKET, R2_PUBLIC_BASE_URL.
 import { readFileSync } from "node:fs";
 import { basename, dirname, resolve } from "node:path";
 import { GraphClient, GraphError, graphEnv } from "./graph.mjs";
 import { putObject, s3Config } from "./s3.mjs";
-import { composeText, finalCall, isAiGenerated, isDone, isMain, loadManifest, recordState, resolveMediaPath, saveManifest, UncertainError, validateManifest, zoneOffset } from "./social-manifest.mjs";
+import { composeText, finalCall, isAiGenerated, isDone, isMain, loadManifest, manualRequested, publishManual, recordState, resolveMediaPath, saveManifest, UncertainError, validateManifest, zoneOffset } from "./social-manifest.mjs";
 
 export const DEFAULT_PREFIX = "marketing/instagram/{date}/{id}/";
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
@@ -181,11 +183,15 @@ function flag(argv, name) {
 }
 
 export async function main(argv, { env = process.env, fetchImpl = fetch, out = process.stdout } = {}) {
-  const valued = new Set(["--max", "--item", "--prefix", "--now", "--poll-seconds", "--timeout-seconds"]);
+  const valued = new Set(["--max", "--item", "--prefix", "--now", "--poll-seconds", "--timeout-seconds", "--profile", "--package-dir"]);
   const manifestPath = argv.find((arg, index) => !arg.startsWith("--") && !valued.has(argv[index - 1]));
-  if (!manifestPath) throw new PublishError("usage: publish-instagram.mjs <manifest.json> [--execute] [--max N] [--item <id>] [--prefix <template>] [--now ISO]");
+  if (!manifestPath) throw new PublishError("usage: publish-instagram.mjs <manifest.json> [--execute] [--max N] [--item <id>] [--prefix <template>] [--now ISO] [--profile <profile.md>] [--manual] [--package-dir <dir>]");
   const execute = argv.includes("--execute");
   const manifest = loadManifest(manifestPath);
+  if (manualRequested(argv, "instagram")) {
+    const now = flag(argv, "now") ? new Date(flag(argv, "now")) : new Date();
+    return publishManual(manifest, { manifestDir: dirname(resolve(manifestPath)), manifestPath, items: dueItems(manifest, now, { item: flag(argv, "item") ?? null }).slice(0, Number(flag(argv, "max") ?? 1)), execute, now, packageDir: flag(argv, "package-dir") ?? null, out });
+  }
   let client = null;
   let igUserId = null;
   let s3 = null;

@@ -1,28 +1,28 @@
 # Social content flow
 
-Generate organic content for Facebook, Instagram, YouTube, and LinkedIn from a context the project provides, have a person review it, and publish it only after approval. Generation is done by an agent; review and publishing are deterministic scripts.
+Generate organic content for Facebook, Instagram, YouTube (Shorts and long-form), LinkedIn, X, and Threads from a context the project provides, have a person review it, and publish it only after approval. Generation is done by an agent; review and publishing are deterministic scripts.
 
 ```mermaid
 flowchart LR
-  C["weekly cron"] --> A["facebook-content / instagram-content / youtube-content / linkedin-content<br/>(generate)"]
+  C["weekly cron"] --> A["facebook-content / instagram-content / youtube-content / linkedin-content / x-content / threads-content<br/>(generate)"]
   A --> R["social-review: Drive upload + review issue"]
   R --> H{"reviewer comment"}
   H -->|"/adjust ..."| A2["agent (adjust)"] --> R
   H -->|"/aprove"| P["approve + publisher<br/>facebook-publish / youtube-publish (scheduled)"]
-  H -->|"/aprove"| Q["approve; Instagram and LinkedIn crons run<br/>instagram-publish / linkedin-publish, one item per run"]
+  H -->|"/aprove"| Q["approve; Instagram, LinkedIn, X, and Threads crons run<br/>instagram-publish / linkedin-publish / x-publish / threads-publish, one item per run"]
 ```
 
 ## Pieces
 
 | Piece | Kind | Job |
 | --- | --- | --- |
-| `facebook-content`, `instagram-content`, `youtube-content`, `linkedin-content` | Agents | `generate`: plan, copy, media, copy guard, manifest, review issue. `adjust <issue>`: redo only what `/adjust` comments ask for. Never publish. |
+| `facebook-content`, `instagram-content`, `youtube-content`, `linkedin-content`, `x-content`, `threads-content` | Agents | `generate`: plan, copy, media, copy guard, manifest, review issue. `adjust <issue>`: redo only what `/adjust` comments ask for. Never publish. |
 | [`social-content-plan`](skills/social-content-plan.md) | Skill + script | Dated slots and sourced briefs; skeleton manifest |
 | [`copy-guard`](skills/copy-guard.md) | Skill + script | Mandatory gate against AI tells, bait, unsupported claims |
 | [`image-cards`](skills/image-cards.md) | Skill + script | Cards and thumbnails, Playwright in Docker, offline |
-| [`video-shorts`](skills/video-shorts.md) | Skill + scripts + Remotion studio | 9:16 Shorts and Reels with Piper or Azure AI Speech narration, music, credits |
+| [`video-shorts`](skills/video-shorts.md) | Skill + scripts + Remotion studio | 9:16 Shorts and Reels, or 16:9 long-form videos with chapters, with Piper or Azure AI Speech narration, music, credits |
 | [`social-review`](skills/social-review.md) | Skill + script | Drive upload into one folder per generate run (`<root>/<Platform>/<YYYY-MM-DD HH-mm>/`, with a README), review issue with the manifest marker, `/adjust` requests |
-| [`facebook-publish`](skills/facebook-publish.md), [`instagram-publish`](skills/instagram-publish.md), [`youtube-publish`](skills/youtube-publish.md), [`linkedin-publish`](skills/linkedin-publish.md) | Deterministic publishers | Validate, publish or schedule, record idempotent state |
+| [`facebook-publish`](skills/facebook-publish.md), [`instagram-publish`](skills/instagram-publish.md), [`youtube-publish`](skills/youtube-publish.md), [`linkedin-publish`](skills/linkedin-publish.md), [`x-publish`](skills/x-publish.md), [`threads-publish`](skills/threads-publish.md) | Deterministic publishers | Validate, publish or schedule, record idempotent state; or, in manual mode, write a ready-to-paste package |
 
 The batch contract is one JSON manifest per platform and batch: [`social-manifest.md`](../shared/references/social-manifest.md) and its [JSON Schema](../shared/references/social-manifest.schema.json). Every social skill carries copies in `references/` and the validator in `scripts/social-manifest.mjs`.
 
@@ -32,7 +32,7 @@ One profile per project at `docs/ai/social-content.md`, from [`social-profile-te
 
 ## Running the agents
 
-All four are main agents (`mode: all` on OpenCode) that work headless.
+All of them are main agents (`mode: all` on OpenCode) that work headless.
 
 ```bash
 claude -p --agent ai-skills:youtube-content "generate"
@@ -40,7 +40,7 @@ claude -p --agent ai-skills:instagram-content "adjust 42"
 opencode run --agent facebook-content "generate"
 ```
 
-With the `fbrissi/github-actions` `ai-harness` action, install the agent and the skills it uses: `agent: facebook-content`, `agents: facebook-content`, `skills: social-content-plan copy-guard image-cards video-shorts social-review` (YouTube, Instagram, and LinkedIn the same with their agent), `prompt: generate` or `prompt: adjust <issue>`.
+With the `fbrissi/github-actions` `ai-harness` action, install the agent and the skills it uses: `agent: facebook-content`, `agents: facebook-content`, `skills: social-content-plan copy-guard image-cards video-shorts social-review` (YouTube, Instagram, LinkedIn, X, and Threads the same with their agent), `prompt: generate` or `prompt: adjust <issue>`.
 
 ## Script reference
 
@@ -49,8 +49,8 @@ All scripts are Node.js 22+ ES modules without dependencies, run from the consum
 | Script (skill) | Command |
 | --- | --- |
 | `social-manifest.mjs` (every social skill) | `validate <manifest> [--profile <md>] [--no-files] [--for-publish] [--now ISO]`; `probe <manifest>`; `approve <manifest> --by <login> [--at ISO]`; `text <manifest> [--item <id>]`; `config <profile> [--platform <p>] [--key <dotted.path>]` |
-| `plan-slots.mjs` (social-content-plan) | `--profile <md> --platform <p> [--start YYYY-MM-DD] [--days N] [--now ISO] [--init <batch-dir>]` |
-| `copy-guard.mjs` (copy-guard) | `--manifest <file> | --text <file|->` `[--profile <md>] [--lang <code>] [--json]` |
+| `plan-slots.mjs` (social-content-plan) | `--profile <md> --platform <p> [--start YYYY-MM-DD] [--days N] [--now ISO] [--init <batch-dir>] [--previous <manifest>] [--themes-from <manifest>]` |
+| `copy-guard.mjs` (copy-guard) | `--manifest <file> | --text <file|->` `[--profile <md>] [--lang <code>] [--platform <p>] [--cron] [--json]` |
 | `render.sh` / `render-cards.mjs` (image-cards) | `--spec <cards.json> --out <dir> [--profile <md>] [--only <id>] [--type png|jpeg] [--quality N] [--html <dir>] [--allow-warnings] [--assets <brief>]` |
 | `voice.mjs` (video-shorts) | `--spec <video.json> [--profile <md>] [--work <dir>] [--usage <batch-dir>/usage.jsonl] [--item <id>] [--revision <n>]` |
 | `render.mjs` (video-shorts) | `--spec <video.json> --out <mp4> [--profile <md>] [--work <dir>] [--studio <dir>] [--no-music] [--allow-cut-edges] [--assets <brief>]` |
@@ -62,6 +62,11 @@ All scripts are Node.js 22+ ES modules without dependencies, run from the consum
 | `publish-instagram.mjs` (instagram-publish) | `<manifest> [--execute] [--max N] [--item <id>] [--prefix <template>] [--poll-seconds N] [--timeout-seconds N] [--now ISO]` |
 | `publish-youtube.mjs` (youtube-publish) | `<manifest> [--execute] [--only <id>] [--retry <id,id>] [--daily-limit N] [--now ISO]` |
 | `publish-linkedin.mjs` (linkedin-publish) | `<manifest> [--execute] [--max N] [--item <id>] [--call-budget N] [--daily-calls N] [--poll-seconds N] [--timeout-seconds N] [--now ISO]` |
+| `publish-x.mjs` (x-publish) | `<manifest> [--execute] [--max N] [--item <id>] [--timeout-seconds N] [--now ISO]` |
+| `authorize-x.mjs` (x-publish) | `[--port 8723] [--out <file>]` (optional fallback: local PKCE re-authorization, with a browser) |
+| `publish-threads.mjs` (threads-publish) | `<manifest> [--execute] [--max N] [--item <id>] [--prefix <template>] [--poll-seconds N] [--timeout-seconds N] [--now ISO]` (refreshes the token when due) |
+
+Every publisher also takes `--profile <md>` (reads `platforms.<p>.publishing`), `--manual`, and `--package-dir <dir>`: see [Manual publishing](#manual-publishing).
 
 ## Environment
 
@@ -74,20 +79,25 @@ All scripts are Node.js 22+ ES modules without dependencies, run from the consum
 | Instagram | `FACEBOOK_PAGE_ID`, `FACEBOOK_PAGE_ACCESS_TOKEN`, optional `FACEBOOK_GRAPH_VERSION`, `INSTAGRAM_USER_ID`, `INSTAGRAM_MEDIA_PREFIX`; `R2_ACCOUNT_ID` or `R2_ENDPOINT`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET`, `R2_PUBLIC_BASE_URL`, optional `R2_REGION` |
 | YouTube | `YOUTUBE_CLIENT_ID`, `YOUTUBE_CLIENT_SECRET`, `YOUTUBE_REFRESH_TOKEN`, optional `YOUTUBE_DAILY_UPLOAD_LIMIT` |
 | LinkedIn | `LINKEDIN_ORGANIZATION_ID`, `LINKEDIN_CLIENT_ID`, `LINKEDIN_CLIENT_SECRET`, `LINKEDIN_REFRESH_TOKEN`, optional `LINKEDIN_API_VERSION` (default `202610`), `LINKEDIN_DAILY_CALLS` (default 500) |
+| X | `X_CLIENT_ID`, `X_CLIENT_SECRET`, `X_REFRESH_TOKEN`, `X_REFRESH_TOKEN_OUT` (file the rotated refresh token is written to; store it back in `X_REFRESH_TOKEN` after every run, also a failed one) |
+| Threads | `THREADS_ACCESS_TOKEN`, `THREADS_USER_ID`, optional `THREADS_ACCESS_TOKEN_OUT` (file that receives the refreshed token; store it back in `THREADS_ACCESS_TOKEN`), `THREADS_TOKEN_REFRESHED_AT`, `THREADS_GRAPH_URL`, `THREADS_MEDIA_PREFIX`; the `R2_*` bucket variables for images |
+| Manual mode | none of a platform's credentials |
 
 ## Platform setup
 
 - **Google (Drive, YouTube):** an OAuth consent screen in "Testing" mode issues refresh tokens that expire after 7 days. Publish the app to production; YouTube scopes are sensitive and need Google's verification. Ask only for `youtube.upload` unless batches use playlists (`youtube`) or captions (`youtube.force-ssl`). An expired or revoked token fails with `invalid_grant`, which a workflow should report as "authorize again and update the secret".
 - **Meta (Facebook, Instagram):** the app must be in Live mode with App Review for its permissions, Instagram needs Page Publishing Authorization for the Page, and the token should be a system-user Page token rather than a user token. Instagram Stories published through the API cannot carry a link sticker.
-- **LinkedIn:** the app needs the Community Management API product (scopes `w_organization_social` and `r_organization_social`), a Page admin's refresh token (access tokens last 60 days and are refreshed every run), and fits the Development tier's 500 calls per app per day.
+- **LinkedIn:** the app needs the Community Management API product (scopes `w_organization_social` and `r_organization_social`), a Page admin's refresh token (access tokens last 60 days and are refreshed every run), and fits the Development tier's 500 calls per app per day. Until LinkedIn approves the product, publish manually (`platforms.linkedin.publishing: "manual"`).
+- **X:** OAuth 2.0 user authentication (OAuth 1.0a is not offered to apps created since December 2026) with a confidential client and the scopes `tweet.read tweet.write users.read media.write offline.access`. Take the first refresh token from the X developer console (the button that generates tokens for the app owner's account); `authorize-x.mjs` (PKCE on `http://127.0.0.1:<port>/callback`) is an optional fallback for re-authorization or another account. Each refresh returns a new refresh token and spends the old one, so the workflow must save `X_REFRESH_TOKEN_OUT` into the `X_REFRESH_TOKEN` secret after every run (with a token that can write secrets). X charges more for posts with a URL: `platforms.x.link_in_reply` moves the link to a self-reply.
+- **Threads:** a Meta app with the Threads use case, `threads_basic` and `threads_content_publish`, and a long-lived token (60 days) from the `th_exchange_token` exchange, with the user id from `GET /me` (steps in `threads-publish`). Each publisher run refreshes it once it is 24 hours old and writes the new one to `THREADS_ACCESS_TOKEN_OUT` for the workflow to store; the old token keeps working until it expires, so this never blocks a run. Images need the public bucket, like Instagram.
 
 ## AI and music labels
 
-| Item flag | Facebook | Instagram | YouTube | LinkedIn |
-| --- | --- | --- | --- | --- |
-| `ai_audio` (TTS narration) | `is_ai_generated` on Reels | `is_ai_generated` | nothing (a non-identifiable synthetic voice needs no disclosure) | text disclosure |
-| `synthetic_media` (realistic AI footage) | `is_ai_generated` on Reels | `is_ai_generated` | `containsSyntheticMedia` | text disclosure |
-| `music` | copyright check read after upload, warnings in state | | Shorts with music at most 60 s | |
+| Item flag | Facebook | Instagram | YouTube | LinkedIn | X | Threads |
+| --- | --- | --- | --- | --- | --- | --- |
+| `ai_audio` (TTS narration) | `is_ai_generated` on Reels | `is_ai_generated` | nothing (a non-identifiable synthetic voice needs no disclosure) | text disclosure | `made_with_ai` | `is_made_with_ai` |
+| `synthetic_media` (realistic AI footage) | `is_ai_generated` on Reels | `is_ai_generated` | `containsSyntheticMedia` | text disclosure | `made_with_ai` | `is_made_with_ai` |
+| `music` | copyright check read after upload, warnings in state | | Shorts with music at most 60 s | | | |
 
 YouTube uploads always declare `paidProductPlacementDetails` (`options.paid_product_placement`, default false).
 
@@ -97,7 +107,7 @@ A deterministic workflow handles `/aprove` (the command is `review.commands.appr
 
 1. `node review-batch.mjs approve --issue <n> --comment-id <comment id> --out <dir>/manifest.json [--profile <md>]`. It fails unless the issue is open and is a review issue, the comment starts with the approve command, its author has write, maintain, or admin access and is not a bot, the comment is newer than the last revision comment (only revision comments from bots or writers count), and the body header, marker, and last revision comment agree on the revision. It writes the manifest with `approval` stamped with that revision.
 2. `node review-batch.mjs fetch <dir>/manifest.json` (downloads media from Drive and checks checksums).
-3. Facebook and YouTube: run the publisher with `--execute` right away (they schedule natively). Instagram and LinkedIn: write the approved manifest to the issue body and let the platform's cron run `publish-instagram.mjs --execute` or `publish-linkedin.mjs --execute`, after restoring it with `marker` and `fetch`.
+3. Facebook and YouTube: run the publisher with `--execute` right away (they schedule natively). Instagram, LinkedIn, X, and Threads: write the approved manifest to the issue body and let the platform's cron run `publish-instagram.mjs`, `publish-linkedin.mjs`, `publish-x.mjs`, or `publish-threads.mjs` with `--execute`, after restoring it with `marker` and `fetch`. Pass `--profile docs/ai/social-content.md` so a platform set to manual publishing hands its items to a person instead.
 4. Persist the state after every publisher run, **including failed runs** (`if: always()`): `review-batch.mjs issue-body <manifest> | gh issue edit <n> --body-file -`, then optionally `review-batch.mjs readme <manifest> --profile <md>` so the run folder README shows the published status. Publishers save each success before moving on, so dropping the manifest of a failed run would publish the earlier items again on the next run. Close the issue when every item is `scheduled` or `published`, or was reported `stale` (stale items get no state; move them to a new batch).
 5. Serialize everything that reads and writes one issue: a `concurrency` group per issue for the approve, adjust, and Instagram cron jobs, with `cancel-in-progress: false`. The last writer of the body wins, so two overlapping runs could otherwise lose each other's state.
 
@@ -112,5 +122,13 @@ steps:
   - if: always() && hashFiles('batch/manifest.json') != ''
     run: node "$SKILLS/social-review/scripts/review-batch.mjs" issue-body batch/manifest.json --profile docs/ai/social-content.md | gh issue edit "$ISSUE" --body-file -
 ```
+
+## Manual publishing
+
+A platform with `platforms.<p>.publishing: "manual"` is planned, generated, reviewed, and approved like any other; only the last step changes. Its publisher, run with `--profile` (or `--manual`), calls no API and needs no credentials: for each item it would have published it writes `<batch-dir>/manual/<item-id>.json` (`schema: social-manual-package/v1`: final `text`, the X `reply`, `link`, `link_placement`, `utm`, `media` with batch paths, absolute files, and Drive links, `thumbnail`, `ai_label`, `publish_at`, `review_issue`) and a Markdown rendering `<item-id>.md`, records the item as `manual`, and prints `manual: <item-id> package <path>`. The workflow delivers the package (for example to a chat channel) and persists the state like after any run; the item is not handed out again. LinkedIn is the first user, while its API access is pending. Every publisher hands out only due items: `publish_at` passed, or without it, `date` today or earlier in the batch time zone (the API-mode rule), so a scheduled cron run delivers each item at its time. Cron platforms also respect `--max`; `--item` (or `--only` on Facebook and YouTube) forces one.
+
+## Long-form YouTube
+
+`platforms.youtube.long_form` adds 16:9 `video` slots (for example two per week) besides the Shorts. `youtube-content` writes them as tutorials for search: a title with the words viewers search for, a description with the chapters `video-shorts` prints (`chapter_lines`), a `yt-thumbnail`, real screen recordings, narration, and licensed music. `validate` checks 16:9, the thumbnail, the chapters, and (with `--profile`) the length bounds; `youtube-publish` uploads both formats the same way, scheduled at `publish_at`.
 
 Items in `unknown` state (the final publish call got no response) need a person: the publisher prints `needs a manual check`; rerun with `--retry <id>` only after confirming the item is not live. Items whose `publish_at` passed before approval are skipped as `stale` and belong in a new batch.

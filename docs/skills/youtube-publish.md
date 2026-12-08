@@ -11,6 +11,8 @@ Deterministic YouTube uploader for an approved batch of Shorts or videos: resuma
 | Manifest | approved YouTube batch | asks |
 | Execute | `--execute` | dry run |
 | Daily limit | `--daily-limit` | 100 |
+| Formats | `short` (vertical) and `video` (long-form 16:9 with thumbnail and chapters) in the same batch | both |
+| Manual | `--manual`, or `--profile` with `platforms.youtube.publishing: "manual"` | API |
 
 ## Examples
 

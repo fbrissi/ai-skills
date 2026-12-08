@@ -64,7 +64,7 @@ The `costs` comment starts with `<!-- social-content:costs revision=<n> -->` and
 
 ## Links in the issue
 
-Every item with a `link` shows it under its text, with how it is sent (link preview for a Facebook or LinkedIn `post`, at the end of the text, already in the text, or not sent on Instagram) and its UTM parameters, so the reviewer checks a link that is not part of the text.
+Every item with a `link` shows it under its text, with how it is sent (link preview for a Facebook or LinkedIn `post`, at the end of the text, already in the text, in a self-reply on X with `options.link_in_reply`, or not sent on Instagram) and its UTM parameters, and the X self-reply's full text, so the reviewer checks a link that is not part of the text. Platforms: `facebook`, `instagram`, `youtube` (Shorts and long-form in the same batch), `linkedin`, `x`, `threads`; the run folder is `<drive_root>/<Platform>/…` with the platform's display name (`X`, `Threads`). An item a publisher handed to a person in manual mode shows as "publicação manual" (manual post) in the README.
 
 ## Text in the media
 
