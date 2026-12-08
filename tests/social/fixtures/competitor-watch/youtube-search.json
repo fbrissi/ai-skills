@@ -1,0 +1,1 @@
+{ "items": [{ "id": { "kind": "youtube#video", "videoId": "vid2" }, "snippet": { "title": "Como emitir NFS-e" } }, { "id": { "kind": "youtube#video", "videoId": "vid1" } }] }

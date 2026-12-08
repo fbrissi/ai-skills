@@ -1,0 +1,7 @@
+{ "type": "search", "web": { "results": [
+  { "url": "https://www.acme.com.br/", "title": "Acme Notas | Emissão de NFS-e para prestadores", "description": "Emita notas de serviço recorrentes para seus clientes. Feito para MEI e contadores." },
+  { "url": "https://pt.wikipedia.org/wiki/Nota_fiscal", "title": "Nota fiscal - Wikipédia", "description": "artigo" },
+  { "url": "https://www.instagram.com/beta.notas/", "title": "Beta Notas (@beta.notas) • Instagram", "description": "emissão de nfs-e" },
+  { "url": "https://apps.apple.com/br/app/gamma-nfse/id123", "title": "Gamma NFS-e na App Store", "description": "Emissão de NFS-e no celular" },
+  { "url": "https://ours.example/blog", "title": "Nosso blog", "description": "emissão de nfs-e" }
+] } }

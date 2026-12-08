@@ -1,6 +1,6 @@
 # Social content profile
 
-Copy this template to `docs/ai/social-content.md` in your repository and fill it in. Every social content skill and agent reads it (`social-content-plan`, `copy-guard`, `image-cards`, `video-shorts`, `social-review`, the publishers, and the `facebook-content`, `instagram-content`, and `youtube-content` agents). The prose sections are the context for writing; the JSON block under `## Parameters` is read by the scripts, so keep it valid JSON.
+Copy this template to `docs/ai/social-content.md` in your repository and fill it in. Every social content skill and agent reads it (`social-content-plan`, `copy-guard`, `image-cards`, `video-shorts`, `social-review`, the publishers, and the `facebook-content`, `instagram-content`, `youtube-content`, `linkedin-content`, `x-content`, and `threads-content` agents). The prose sections are the context for writing; the JSON block under `## Parameters` is read by the scripts, so keep it valid JSON.
 
 Facts in this file are the only claims the agents may make. Anything not here, or not in a source listed here, is not said.
 
@@ -81,7 +81,7 @@ Bad (never write like this):
   "copy_guard": {
     "forbidden": [{ "pattern": "\\b<TERM>\\b", "reason": "<why and what to say instead>" }],
     "disable": [],
-    "max_hashtags": { "instagram": 5, "default": 3 },
+    "max_hashtags": { "instagram": 5, "x": 1, "threads": 1, "default": 3 },
     "max_emoji": 3,
     "allowed_numbers": []
   },
@@ -94,8 +94,10 @@ Bad (never write like this):
   "platforms": {
     "facebook": { "enabled": true, "days": ["mon", "tue", "wed", "thu", "fri"], "times": ["12:30"], "per_batch": 5, "scheduled": true, "visibility": "public", "formats": ["photo", "post"], "images": true, "video": false },
     "instagram": { "enabled": true, "days": ["mon", "wed", "fri"], "times": ["12:00"], "per_batch": 3, "formats": ["photo", "carousel"], "images": true, "video": false, "stories_with_feed": false, "media_prefix": "marketing/instagram/{date}/{id}/" },
-    "youtube": { "enabled": true, "days": ["thu"], "times": ["18:00"], "per_batch": 1, "scheduled": true, "visibility": "public", "formats": ["short"], "video": true, "category_id": "28", "playlist_id": null, "made_for_kids": false, "paid_product_placement": false },
-    "linkedin": { "enabled": false, "days": ["tue", "thu"], "times": ["09:00"], "per_batch": 2, "formats": ["photo", "post"], "images": true, "video": false, "ai_disclosure": null }
+    "youtube": { "enabled": true, "days": ["thu"], "times": ["18:00"], "per_batch": 1, "scheduled": true, "visibility": "public", "formats": ["short", "video"], "video": true, "long_form": { "days": ["tue", "fri"], "times": ["10:00"], "per_batch": 2, "min_seconds": 180, "max_seconds": 600 }, "category_id": "28", "playlist_id": null, "made_for_kids": false, "paid_product_placement": false },
+    "linkedin": { "enabled": true, "publishing": "manual", "days": ["tue", "thu"], "times": ["09:00"], "per_batch": 2, "formats": ["photo", "post"], "images": true, "video": false, "ai_disclosure": null },
+    "x": { "enabled": false, "days": ["mon", "wed", "fri"], "times": ["11:00"], "per_batch": 3, "formats": ["post", "photo"], "images": true, "video": false, "link_in_reply": true },
+    "threads": { "enabled": false, "days": ["tue", "thu"], "times": ["12:00"], "per_batch": 2, "formats": ["post", "photo"], "images": true, "video": false, "media_prefix": "marketing/threads/{date}/{id}/" }
   },
   "costs": {
     "prices": {
@@ -124,7 +126,10 @@ Bad (never write like this):
 - `utm`: `{platform}` and `{theme}` are filled per item; every link to a `site_domains` host carries `utm_source`, `utm_medium`, and `utm_campaign`, with the UTM before any `#anchor`.
 - `blackout_dates` and `calendar_hooks`: list holidays and events yourself; nothing is assumed from a calendar library.
 - `platforms.<p>.days`: `mon`…`sun`; `times`: `HH:MM` in `timezone`; `per_batch`: most items per batch; `formats`: item types to rotate.
-- `platforms.instagram` and `platforms.linkedin`: always published by the consumer's cron (no scheduling APIs). Keep `linkedin.enabled` false until LinkedIn approves the Community Management API for your app. `media_prefix` is the bucket key prefix (`{date}`, `{id}`).
+- `platforms.instagram`, `platforms.linkedin`, `platforms.x`, and `platforms.threads`: always published by the consumer's cron (no scheduling APIs). `media_prefix` is the bucket key prefix (`{date}`, `{id}`; Instagram and Threads).
+- `platforms.<p>.publishing`: `"api"` (default) or `"manual"`. Manual platforms are planned and reviewed the same way, but the publisher (run with `--profile`) writes a ready-to-paste package per due item (final text, link with UTM, media files) for the workflow to deliver to a person, instead of calling the API; use it while API access is pending (for example LinkedIn's Community Management API).
+- `platforms.youtube.long_form`: optional long-form (16:9) cadence besides the Shorts of `days` and `times`: `days`, `times`, `per_batch`, and the length bounds `min_seconds` and `max_seconds` (checked by `validate --profile`). List `video` in `formats` too.
+- `platforms.x.link_in_reply`: `true` sends each X item's link in a self-reply instead of the post (X charges more for posts with a URL). X posts fit 280 characters (each link counts 23); Threads posts 500. `copy_guard.max_hashtags` per platform caps their hashtags.
 - `review.drive_root`: the Drive folder of the batches. Each generate run gets `<drive_root>/<Platform>/<YYYY-MM-DD HH-mm>/` (the run's creation time in `timezone`) with a `README.md` and one subfolder per publish date; adjust revisions reuse the batch's run folder.
 - `video.music.drive_folder_id`: a Drive folder whose tracks the app can see (uploaded with `drive.mjs upload`, since the `drive.file` scope only sees app-created files), or a public folder read with `GOOGLE_API_KEY`. Every track used must be listed in `tracks` with its license, `license_url`, `evidence` (Drive file id of the license evidence) and `sha256`; `video-shorts` refuses a track without them or whose file hash differs, and the review issue links the evidence.
 - `video.music.bed_volume` and `video.music.ducked_volume`: optional music levels (gain in (0, 1]) between narration lines and under the voice; defaults 0.18 and 0.07, and `ducked_volume` must not exceed `bed_volume`. A video spec can override them with `music_volume: {bed, ducked}`.

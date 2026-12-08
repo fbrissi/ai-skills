@@ -35,15 +35,18 @@
 | Operations | [`merge-risk`](skills/merge-risk.md) | Rates a PR's production risk 1-5 and decides MERGE or HOLD; merges only when allowed | PR comment, merge when allowed |
 | Brazil | [`inpi-trademark-watch`](skills/inpi-trademark-watch.md) | Analyzes an INPI RPI issue for a watched trademark: actions and deadlines | Writes an issue body file |
 | Brazil | [`nfse-technical-note-analysis`](skills/nfse-technical-note-analysis.md) | Maps an NFS-e Nacional technical note to code changes and a rollout plan | Writes an issue body file |
+| Social | [`competitor-watch`](skills/competitor-watch.md) | Collects competitors' posts and ads from official APIs and a manual inbox and writes the competitive brief (formats, hooks, offers, cadence, gaps, counter-angles tied to allowed claims) the planner reads | Writes the brief files |
 | Social | [`social-content-plan`](skills/social-content-plan.md) | Dated slots and sourced briefs for the next Facebook, Instagram, or YouTube batch; skeleton manifest | Writes the batch directory |
 | Social | [`copy-guard`](skills/copy-guard.md) | Mandatory check for AI writing tells, engagement bait, unsupported claims (pt-BR and English) | None |
 | Social | [`image-cards`](skills/image-cards.md) | Social cards and thumbnails rendered offline with Playwright in Docker | Writes images |
-| Social | [`video-shorts`](skills/video-shorts.md) | 9:16 Shorts and Reels with Remotion, Piper or Azure AI Speech narration, music, and credits | Writes videos |
+| Social | [`video-shorts`](skills/video-shorts.md) | 9:16 Shorts and Reels, or 16:9 long-form videos with chapters, with Remotion, Piper or Azure AI Speech narration, music, and credits | Writes videos |
 | Social | [`social-review`](skills/social-review.md) | Drive upload and GitHub review issue with a manifest marker; `/adjust` revisions | Drive files, issue, comments |
 | Social | [`facebook-publish`](skills/facebook-publish.md) | Deterministic Graph API scheduler for approved posts, photos, and Reels | Scheduled Page posts |
 | Social | [`instagram-publish`](skills/instagram-publish.md) | Deterministic Instagram publisher, one due item per run, media in a public bucket | Instagram posts, bucket objects |
 | Social | [`youtube-publish`](skills/youtube-publish.md) | Deterministic YouTube uploader with `publishAt` scheduling | YouTube videos |
-| Social | [`linkedin-publish`](skills/linkedin-publish.md) | Deterministic LinkedIn Page publisher, one due item per run, read-back duplicate check | LinkedIn posts |
+| Social | [`linkedin-publish`](skills/linkedin-publish.md) | Deterministic LinkedIn Page publisher, one due item per run, read-back duplicate check, manual mode | LinkedIn posts |
+| Social | [`x-publish`](skills/x-publish.md) | Deterministic X publisher (API v2, OAuth 2.0), one due item per run, link in a self-reply, manual mode | X posts |
+| Social | [`threads-publish`](skills/threads-publish.md) | Deterministic Threads publisher, container then publish, one due item per run, manual mode | Threads posts, bucket objects |
 | Media | [`flow-video-ad`](skills/flow-video-ad.md) | Plans a Google Flow ad with real screen footage and assembles the video | Writes files in the ads folder |
 
 How they fit together:
@@ -67,7 +70,7 @@ dependency-updates ──► dev (breaking changes) ──► quality-cycle ─�
 
 business-refinement ──► technical-refinement ──► readiness-review ──► delivery-orchestration ──► dev ──► quality-cycle ──► pr-create
 
-social-content-plan ──► image-cards / video-shorts ──► copy-guard ──► social-review ──► (approval) ──► facebook-publish / instagram-publish / youtube-publish / linkedin-publish
+social-content-plan ──► image-cards / video-shorts ──► copy-guard ──► social-review ──► (approval) ──► facebook-publish / instagram-publish / youtube-publish / linkedin-publish / x-publish / threads-publish
 ```
 
 The delivery skills, their agents, statuses, and CI use are described once in [delivery-flow.md](delivery-flow.md).

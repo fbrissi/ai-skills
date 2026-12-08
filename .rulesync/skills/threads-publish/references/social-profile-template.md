@@ -1,0 +1,140 @@
+# Social content profile
+
+Copy this template to `docs/ai/social-content.md` in your repository and fill it in. Every social content skill and agent reads it (`social-content-plan`, `copy-guard`, `image-cards`, `video-shorts`, `social-review`, the publishers, and the `facebook-content`, `instagram-content`, `youtube-content`, `linkedin-content`, `x-content`, and `threads-content` agents). The prose sections are the context for writing; the JSON block under `## Parameters` is read by the scripts, so keep it valid JSON.
+
+Facts in this file are the only claims the agents may make. Anything not here, or not in a source listed here, is not said.
+
+````markdown
+# Social content: <Project>
+
+## Audience
+<who reads the posts: segments, their problem, the words they use>
+
+## Goal
+<what a post should make the reader do: visit, sign up, learn; one primary goal>
+
+## Offer
+<the current offer, with dates and conditions, and its source; or "none">
+
+## Allowed claims
+Each claim with its source (a file path in this repository or a URL). Agents use only these.
+- <claim> (source: <path or URL>)
+
+## Forbidden claims
+- <for example: numbers of customers, testimonials, savings, "the only", results the product does not guarantee>
+
+## Sources
+Files and URLs agents may read for facts and for screenshots: <paths, URLs>.
+Real product screens for images and videos: <folder of screenshots or recordings with fictitious data, and how to capture new ones>. Never generate product UIs with AI.
+
+## Calendar hooks
+Dated events worth a post, each with its source (they also go in Parameters):
+- <YYYY-MM-DD>: <hook> (source: <URL>)
+
+## Voice and style
+<tone, person (você/tu, we/I), words to prefer and avoid, pronunciation notes for narration ("say" spellings)>
+
+## Brand
+The creative context for copy and images (`social-content-plan`'s creative method). Ground every line in the product and the audience; claims still come only from Allowed claims.
+
+### Positioning
+<one or two sentences: for whom, what job the product does in their month, and how it differs from the alternative they use today, without unsupported comparisons>
+
+### Personality
+<three to five traits with what each means in copy, for example "direct: one idea per post, plain verbs">
+
+### Audience pains in their words
+- <a sentence a reader would actually say about a recurring moment ("todo fim de mês eu emito as mesmas notas"), with the segment>
+
+### Messaging pillars
+- <pillar>: <what it says, the allowed claims behind it>
+
+### Copy examples
+Good (imitate the moves, never reuse the sentences):
+- <example caption or headline, with why it works>
+
+Bad (never write like this):
+- <example, with what is wrong: product-description sentence, feature list, generic benefit, repeated template>
+
+### Visual direction
+<how cards and videos look: which screens to show and how to crop them, what a story without a screen carries, composition rules>
+
+## Parameters
+
+```json
+{
+  "project": "<Project>",
+  "language": "pt-BR",
+  "timezone": "America/Sao_Paulo",
+  "batches_dir": "social/batches",
+  "campaign_brief": "<optional: docs/ai/campaigns/<campaign>.md>",
+  "site_domains": ["example.com"],
+  "utm": { "source": "{platform}", "medium": "social", "campaign": "organic-{theme}" },
+  "blackout_dates": [{ "date": "2026-12-25", "reason": "Natal" }],
+  "calendar_hooks": [{ "date": "2026-12-01", "hook": "<hook>", "source": "<URL>" }],
+  "brand": {
+    "colors": { "background": "#f5f7fa", "ink": "#14213d", "primary": "#2d5bab", "on_primary": "#ffffff", "accent": "#2a7d45", "muted": "#4a5d78" },
+    "font": { "family": "<Brand Sans>", "files": [{ "path": "<path/to/font.woff2>", "weight": "100 900" }] },
+    "logo": "<path/to/logo.svg>",
+    "footer": "example.com"
+  },
+  "copy_guard": {
+    "forbidden": [{ "pattern": "\\b<TERM>\\b", "reason": "<why and what to say instead>" }],
+    "disable": [],
+    "max_hashtags": { "instagram": 5, "x": 1, "threads": 1, "default": 3 },
+    "max_emoji": 3,
+    "allowed_numbers": []
+  },
+  "review": {
+    "label": "marketing-content",
+    "drive_root": "<Project>",
+    "drive_share": true,
+    "commands": { "adjust": "/adjust", "approve": "/aprove" }
+  },
+  "platforms": {
+    "facebook": { "enabled": true, "days": ["mon", "tue", "wed", "thu", "fri"], "times": ["12:30"], "per_batch": 5, "scheduled": true, "visibility": "public", "formats": ["photo", "post"], "images": true, "video": false },
+    "instagram": { "enabled": true, "days": ["mon", "wed", "fri"], "times": ["12:00"], "per_batch": 3, "formats": ["photo", "carousel"], "images": true, "video": false, "stories_with_feed": false, "media_prefix": "marketing/instagram/{date}/{id}/" },
+    "youtube": { "enabled": true, "days": ["thu"], "times": ["18:00"], "per_batch": 1, "scheduled": true, "visibility": "public", "formats": ["short", "video"], "video": true, "long_form": { "days": ["tue", "fri"], "times": ["10:00"], "per_batch": 2, "min_seconds": 180, "max_seconds": 600 }, "category_id": "28", "playlist_id": null, "made_for_kids": false, "paid_product_placement": false },
+    "linkedin": { "enabled": true, "publishing": "manual", "days": ["tue", "thu"], "times": ["09:00"], "per_batch": 2, "formats": ["photo", "post"], "images": true, "video": false, "ai_disclosure": null },
+    "x": { "enabled": false, "days": ["mon", "wed", "fri"], "times": ["11:00"], "per_batch": 3, "formats": ["post", "photo"], "images": true, "video": false, "link_in_reply": true },
+    "threads": { "enabled": false, "days": ["tue", "thu"], "times": ["12:00"], "per_batch": 2, "formats": ["post", "photo"], "images": true, "video": false, "media_prefix": "marketing/threads/{date}/{id}/" }
+  },
+  "costs": {
+    "prices": {
+      "azure-speech": { "unit": "characters", "per_million_usd": 16, "voices": { "pt-BR-Macerio:DragonHDLatestNeural": 30 }, "note": "<price page and date you copied it>" }
+    }
+  },
+  "video": {
+    "voice": "pt_BR-faber-medium",
+    "length_scale": 0.92,
+    "music": {
+      "drive_folder_id": "<Drive folder id with the tracks>",
+      "bed_volume": 0.18,
+      "ducked_volume": 0.07,
+      "tracks": [{ "file": "city-sunshine.mp3", "title": "City Sunshine", "author": "Kevin MacLeod", "source": "FreePD", "license": "CC0", "license_url": "<URL of the license or the track page>", "evidence": "<Drive file id of the saved license page or receipt>", "sha256": "<sha256 of the mp3: shasum -a 256 city-sunshine.mp3>" }]
+    },
+    "footnote": "<for example: Telas reais com dados fictícios>",
+    "screen_disclaimer": "<required line under every product screen, or omit; for example: Alíquotas e tributação: informadas por você ou pelo seu contador.>"
+  }
+}
+```
+````
+
+## Field notes
+
+- `campaign_brief`: optional path (from the repository root) to the current campaign's brief: free-text requests plus an `## Assets` section listing the stock music, sound effects, photos, and video clips the project chose, with Drive ids, license evidence, and SHA-256 (format in the `campaign-assets.md` reference of `social-content-plan`, `image-cards`, and `video-shorts`). The agents read it first, follow its requests within this profile's rules (claims, blackout dates, and the copy guard always win), use its assets when they fit, and fall back to `video.music.tracks` and real screens otherwise. Omit it when there is no campaign.
+- `utm`: `{platform}` and `{theme}` are filled per item; every link to a `site_domains` host carries `utm_source`, `utm_medium`, and `utm_campaign`, with the UTM before any `#anchor`.
+- `blackout_dates` and `calendar_hooks`: list holidays and events yourself; nothing is assumed from a calendar library.
+- `platforms.<p>.days`: `mon`…`sun`; `times`: `HH:MM` in `timezone`; `per_batch`: most items per batch; `formats`: item types to rotate.
+- `platforms.instagram`, `platforms.linkedin`, `platforms.x`, and `platforms.threads`: always published by the consumer's cron (no scheduling APIs). `media_prefix` is the bucket key prefix (`{date}`, `{id}`; Instagram and Threads).
+- `platforms.<p>.publishing`: `"api"` (default) or `"manual"`. Manual platforms are planned and reviewed the same way, but the publisher (run with `--profile`) writes a ready-to-paste package per due item (final text, link with UTM, media files) for the workflow to deliver to a person, instead of calling the API; use it while API access is pending (for example LinkedIn's Community Management API).
+- `platforms.youtube.long_form`: optional long-form (16:9) cadence besides the Shorts of `days` and `times`: `days`, `times`, `per_batch`, and the length bounds `min_seconds` and `max_seconds` (checked by `validate --profile`). List `video` in `formats` too.
+- `platforms.x.link_in_reply`: `true` sends each X item's link in a self-reply instead of the post (X charges more for posts with a URL). X posts fit 280 characters (each link counts 23); Threads posts 500. `copy_guard.max_hashtags` per platform caps their hashtags.
+- `review.drive_root`: the Drive folder of the batches. Each generate run gets `<drive_root>/<Platform>/<YYYY-MM-DD HH-mm>/` (the run's creation time in `timezone`) with a `README.md` and one subfolder per publish date; adjust revisions reuse the batch's run folder.
+- `video.music.drive_folder_id`: a Drive folder whose tracks the app can see (uploaded with `drive.mjs upload`, since the `drive.file` scope only sees app-created files), or a public folder read with `GOOGLE_API_KEY`. Every track used must be listed in `tracks` with its license, `license_url`, `evidence` (Drive file id of the license evidence) and `sha256`; `video-shorts` refuses a track without them or whose file hash differs, and the review issue links the evidence.
+- `video.music.bed_volume` and `video.music.ducked_volume`: optional music levels (gain in (0, 1]) between narration lines and under the voice; defaults 0.18 and 0.07, and `ducked_volume` must not exceed `bed_volume`. A video spec can override them with `music_volume: {bed, ducked}`.
+- `costs.prices`: optional USD prices of the paid generation tools, keyed by the ledger `service` (today `azure-speech`): `unit` (the billed unit, `characters`), `per_million_usd` (service default), and `voices` (`{<voice>: <USD per million>}` overrides, for example HD voices). Copy them from the provider's price page; the review issue's "Custos de geração" comment and the run README estimate from them, and a missing price shows "preço não configurado" instead of a guess. Only generation tools count: no AI tokens, subscriptions, or infrastructure.
+- `copy_guard.allowed_numbers`: numeric claims allowed besides those in Offer, Allowed claims, and Calendar hooks, written with the word that follows the number (`"50 números"`); a bare `"30"` allows the number in any context. `copy-guard` flags every other number in digits.
+- `video.screen_disclaimer`: a line `video-shorts` draws under every product screen (screenshots and real recordings), at most 80 characters; when set, the render stops when a product screen lacks it. Optional: without it product screens render bare with a warning. `video.footnote` is the small line near the bottom of screen scenes when the spec has none.
+- `video.tts`: optional; without it narration uses Piper with `video.voice`. `engine` is `piper` (default) or `azure` (Azure AI Speech, needs `AZURE_SPEECH_KEY` and `AZURE_SPEECH_REGION`); `voices` lists the allowed voice ids (a spec's `voice` must be one of them); more than one voice requires `rotation: "alternate"` (anything else is rejected), and then the plan assigns voices in publish order so consecutive videos of a platform never share one. Azure example: `{ "engine": "azure", "voices": ["pt-BR-Macerio:DragonHDLatestNeural", "pt-BR-FranciscaNeural"], "rotation": "alternate" }`. `video.length_scale` applies to Piper only.
+- `video.voice_credits.<voice>.<pt|en>`: credit text for a Piper voice other than `pt_BR-faber-medium` (required), or for an Azure voice (optional: Azure prebuilt voices get no credit line without it).

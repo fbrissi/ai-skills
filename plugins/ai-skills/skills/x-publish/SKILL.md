@@ -1,0 +1,74 @@
+---
+name: x-publish
+description: >-
+  Deterministically publish the next approved item of an X batch with the X API
+  v2: media through the v2 media upload (simple for images, chunked for video),
+  POST /2/tweets with the AI label, an optional self-reply that carries the
+  link, a read-back duplicate check, and idempotent state; or, in manual mode, a
+  ready-to-paste package. X has no scheduling API, so a cron runs it. Use when a
+  scheduled job or the user publishes approved X content.
+---
+# X publish
+
+Each run publishes the next due item (one by default) and records it. The consumer's cron decides when.
+
+## Inputs
+
+- **Manifest**: an approved X batch with its media in place (`social-review` `fetch`).
+- **Env**: `X_CLIENT_ID`, `X_CLIENT_SECRET` (a confidential OAuth 2.0 client), `X_REFRESH_TOKEN`, and `X_REFRESH_TOKEN_OUT` (a file path). The app needs OAuth 2.0 user authentication with the scopes `tweet.read tweet.write users.read media.write offline.access`; OAuth 1.0a is not available to apps created since December 2026.
+- **Profile** (optional): `--profile docs/ai/social-content.md` reads `platforms.x.publishing`.
+
+Every run refreshes the access token once (it lasts about two hours and serves every item of the run). X returns a new refresh token on each refresh and the old one stops working, so the script writes the new one to `X_REFRESH_TOKEN_OUT` (mode 600) before posting anything, and the workflow must store it back in the `X_REFRESH_TOKEN` secret after every run, also a failed one. The value never appears in the output. Without `X_REFRESH_TOKEN_OUT` the run stops before the refresh.
+
+## Initial refresh token
+
+The usual source is the X developer console: its button that generates an OAuth 2.0 access token and refresh token for the app owner's own account gives the first `X_REFRESH_TOKEN` (the app must have the scopes above). After that, every run rotates it through `X_REFRESH_TOKEN_OUT`.
+
+The PKCE helper is an optional fallback, for re-authorizing after the token chain broke (a run whose new token was not stored) or for posting as another account than the app owner. On a machine with a browser, register `http://127.0.0.1:8723/callback` as a callback URL of the X app, then:
+
+```bash
+X_CLIENT_ID=... X_CLIENT_SECRET=... node <skill-dir>/scripts/authorize-x.mjs [--port 8723] [--out <file>]
+```
+
+It prints the authorization URL (PKCE S256), waits for the callback, exchanges the code, and writes the refresh token to `--out` (default `X_REFRESH_TOKEN_OUT`, else `.x-refresh-token`), printing only the path. Store the file's content in `X_REFRESH_TOKEN` and delete the file. Sign in as the account that posts.
+
+## Run
+
+```bash
+node <skill-dir>/scripts/publish-x.mjs <batch-dir>/manifest.json             # dry run
+node <skill-dir>/scripts/publish-x.mjs <batch-dir>/manifest.json --execute
+```
+
+Flags: `--max N` (items per run, default 1), `--item <id>` (that item, even if not yet due), `--timeout-seconds` (video processing wait, default 600), `--now <ISO>`, `--profile <profile.md>`, `--manual`, `--package-dir <dir>`.
+
+Due items, in manifest order: not yet published, and with `date` on or before today in the batch time zone (or `publish_at` passed when it is set).
+
+| Type | Calls |
+|---|---|
+| `post` | `POST /2/tweets` with the text |
+| `photo`, `carousel` | `POST /2/media/upload` (multipart, `media_category=tweet_image`) per image, then the post with `media.media_ids` (1 image; 2 to 4 for a carousel) |
+| `video` | `POST /2/media/upload/initialize` (`tweet_video`), `append` in 4 MB segments, `finalize`, `GET /2/media/upload?command=STATUS` until `succeeded`, then the post |
+
+The text is the item's composed text (caption, link, credits, hashtags) and must fit 280 characters as X counts them (each link 23, CJK and emoji 2). Items with `ai_audio` or `synthetic_media` send `made_with_ai: true`.
+
+**Link in a self-reply**: X charges more for a post that contains a URL. When the profile sets `platforms.x.link_in_reply: true`, the plan marks every item `options.link_in_reply`: the post goes out without the link and the publisher replies to it right away with `options.reply_text` (optional) and the link. The item is `published` once the post is out; the reply is tracked in `state.<id>.extra.reply` (`pending`, `published`, `failed`, `unknown`) and an owed reply is sent by the next run before anything new, never reposting the post.
+
+**Duplicate check**: before `POST /2/tweets` the item is saved as `unknown`. If the call gets no response (or a 5xx), the next run reads the account's last 20 posts (`GET /2/users/:id/tweets`) and marks the item published when one has the same text (links compared masked, since X returns `t.co` links) and was created after the attempt's first send; otherwise it posts again. A reply left `unknown` is resolved the same way, by a post that replies to the item's post and carries the link. A 4xx answer is a refusal and is recorded as `failed`; after 3 failed attempts cron runs skip the item (`--item <id>` forces it).
+
+## Manual mode
+
+With `platforms.x.publishing: "manual"` (read through `--profile`) or `--manual`, the run calls no API and needs no credentials: for each due item it writes `<batch-dir>/manual/<item-id>.json` and `.md` (or `--package-dir`) with the final text, the self-reply, the link with its UTM, the media paths and Drive links, and the AI label to switch on, records the item as `manual`, and prints `manual: <id> package <path>`. The workflow delivers the package to a person; the item is not handed out again.
+
+## Rules
+
+- Never publish an unapproved batch, never publish twice (state decides), never print tokens.
+- Keep `platforms.x.enabled` false until the app has write access and the scopes above.
+
+## Output
+
+```text
+published: <item-id> (<post id>) https://x.com/i/web/status/<id>
+replied: <item-id> (<reply id>) with the link
+manual: <item-id> package <path>
+nothing due
+```

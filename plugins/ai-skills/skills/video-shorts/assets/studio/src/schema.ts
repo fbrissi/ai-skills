@@ -46,6 +46,7 @@ export const shortSchema = z.object({
     musicVolume: z.object({ bed: z.number().gt(0).lte(1), ducked: z.number().gt(0).lte(1) }),
     sfx: z.array(z.object({ src: z.string(), from: z.number().int().nonnegative(), volume: z.number().gt(0).lte(1) })),
     footnote: z.string().nullable(),
+    format: z.enum(["portrait", "landscape"]).optional(),
     scenes: z.array(sceneSchema),
 });
 

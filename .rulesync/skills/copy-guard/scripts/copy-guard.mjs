@@ -8,9 +8,10 @@
 //   copy-guard.mjs --text <file|-> [--profile <profile.md>] [--lang en] [--platform <name>] [--cron] [--json]
 // copy_guard.max_hashtags in the profile is a number or a per-platform map ({"instagram": 5, "default": 5}).
 // copy_guard.allowed_numbers lists extra numeric claims ("50 números", or a bare "30" for any context).
+// X (280) and Threads (500) texts longer than the platform allows, counted the platform's way, are errors.
 import { existsSync, readFileSync } from "node:fs";
 import { dirname } from "node:path";
-import { UNSCHEDULED_PLATFORMS, composeText, isMain, readProfileConfig, resolveMediaPath } from "./social-manifest.mjs";
+import { TEXT_LIMITS, UNSCHEDULED_PLATFORMS, composeText, isMain, readProfileConfig, replyText, resolveMediaPath, textLength } from "./social-manifest.mjs";
 
 const EMOJI = "\\p{Extended_Pictographic}";
 
@@ -196,9 +197,19 @@ export function hashtagCap(maxHashtags, platform) {
   return fromPlatform === null ? fromProfile : Math.min(fromProfile, fromPlatform);
 }
 
-export function checkText(text, { lang = "pt-BR", extra = [], disabled = new Set(), maxHashtags = null, maxEmoji = 3, where = "text", cron = false, allowedClaims = null, exclude = [] } = {}) {
+/** A text longer than its platform's post limit (X 280, Threads 500), counted the way the platform counts. */
+export function lengthFinding(text, platform, where = "text") {
+  const limit = TEXT_LIMITS[platform];
+  if (!limit) return null;
+  const length = textLength(text, platform);
+  return length > limit ? { where, rule: "too-long", level: "error", reason: `${length} of ${limit} characters on ${platform}${platform === "x" ? " (each link counts 23)" : ""}: cut it`, excerpt: "" } : null;
+}
+
+export function checkText(text, { lang = "pt-BR", extra = [], disabled = new Set(), maxHashtags = null, maxEmoji = 3, where = "text", cron = false, allowedClaims = null, exclude = [], platform = null } = {}) {
   const group = languageGroup(lang);
   const findings = [];
+  const tooLong = disabled.has("too-long") ? null : lengthFinding(text, platform, where);
+  if (tooLong) findings.push(tooLong);
   for (const rule of [...RULES, ...extra]) {
     if (disabled.has(rule.id)) continue;
     if (rule.when === "cron" && !cron) continue;
@@ -281,7 +292,7 @@ export function checkManifest(manifest, options = {}) {
   const { manifestDir = null, ...rest } = options;
   options = rest;
   for (const item of manifest.items) {
-    const fields = [["text", composeText(item, manifest.platform, manifest.language)], ["title", item.title ?? ""], ["first_comment", item.options?.first_comment ?? ""]];
+    const fields = [["text", composeText(item, manifest.platform, manifest.language)], ["title", item.title ?? ""], ["first_comment", item.options?.first_comment ?? ""], ["reply", replyText(item, manifest.platform) ?? ""]];
     for (const media of item.media ?? []) if (media.alt) fields.push([`alt:${media.path}`, media.alt]);
     for (const [field, text] of itemSpecFields(item, manifestDir)) {
       if (text === null) findings.push({ where: `${item.id}.spec`, rule: "spec", level: "warn", reason: `spec not found: ${item.spec}; the text drawn in its media was not checked`, excerpt: "" });
@@ -290,7 +301,7 @@ export function checkManifest(manifest, options = {}) {
     for (const [field, text] of fields) {
       if (!text) continue;
       const scoped = { ...options, lang: options.lang ?? manifest.language, where: `${item.id}.${field}`, maxHashtags: hashtagCap(options.maxHashtags ?? null, manifest.platform), cron: cronPublished(item, manifest.platform), exclude: [item.credits] };
-      findings.push(...checkText(text, field === "text" ? scoped : { ...scoped, maxHashtags: null }).filter((f) => field === "text" || f.rule !== "broetry"));
+      findings.push(...checkText(text, field === "text" || field === "reply" ? { ...scoped, platform: manifest.platform, ...(field === "reply" ? { maxHashtags: null } : {}) } : { ...scoped, maxHashtags: null }).filter((f) => field === "text" || f.rule !== "broetry"));
     }
   }
   if (!options.disabled?.has("repeated-template")) findings.push(...repeatedTemplates(manifest, { lang: options.lang ?? manifest.language }));
@@ -317,7 +328,7 @@ export function main(argv, { out = process.stdout, readStdin = () => readFileSyn
   if (value("manifest")) findings = checkManifest(JSON.parse(readFileSync(value("manifest"), "utf8")), { ...options, manifestDir: dirname(value("manifest")) });
   else if (value("text")) {
     const cron = argv.includes("--cron") || UNSCHEDULED_PLATFORMS.includes(value("platform"));
-    findings = checkText(value("text") === "-" ? readStdin() : readFileSync(value("text"), "utf8"), { ...options, lang: options.lang ?? "pt-BR", maxHashtags: hashtagCap(maxHashtags, value("platform") ?? null), cron });
+    findings = checkText(value("text") === "-" ? readStdin() : readFileSync(value("text"), "utf8"), { ...options, lang: options.lang ?? "pt-BR", maxHashtags: hashtagCap(maxHashtags, value("platform") ?? null), cron, platform: value("platform") ?? null });
   } else {
     process.stderr.write("usage: copy-guard.mjs (--manifest <file> | --text <file|->) [--profile <md>] [--lang <code>] [--platform <name>] [--cron] [--json]\n");
     return 2;

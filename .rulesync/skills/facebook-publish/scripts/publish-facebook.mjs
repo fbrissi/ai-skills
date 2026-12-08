@@ -9,7 +9,7 @@
 import { readFileSync, statSync } from "node:fs";
 import { dirname, extname, resolve } from "node:path";
 import { GraphClient, GraphError, graphEnv } from "./graph.mjs";
-import { LIMITS, splitStale, composeText, isAiGenerated, finalCall, isDone, isMain, loadManifest, pendingItems, recordState, reportBlocked, resolveMediaPath, saveManifest, UncertainError, validateManifest } from "./social-manifest.mjs";
+import { LIMITS, splitStale, composeText, isAiGenerated, finalCall, isDone, isDueNow, manualRequested, publishManual, isMain, loadManifest, pendingItems, recordState, reportBlocked, resolveMediaPath, saveManifest, UncertainError, validateManifest } from "./social-manifest.mjs";
 
 const IMAGE_TYPES = { ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg" };
 const RUPLOAD = "https://rupload.facebook.com/video-upload";
@@ -116,8 +116,17 @@ export async function main(argv, { env = process.env, fetchImpl = fetch, out = p
   const nowIndex = argv.indexOf("--now");
   const onlyIndex = argv.indexOf("--only");
   const retryIndex = argv.indexOf("--retry");
-  const manifestPath = argv.find((arg, index) => !arg.startsWith("--") && !["--now", "--only", "--retry"].includes(argv[index - 1]));
-  if (!manifestPath) throw new PublishError("usage: publish-facebook.mjs <manifest.json> [--execute] [--now ISO] [--only <id>]");
+  const manifestPath = argv.find((arg, index) => !arg.startsWith("--") && !["--now", "--only", "--retry", "--profile", "--package-dir"].includes(argv[index - 1]));
+  if (!manifestPath) throw new PublishError("usage: publish-facebook.mjs <manifest.json> [--execute] [--now ISO] [--only <id>] [--profile <profile.md>] [--manual] [--package-dir <dir>]");
+  if (manualRequested(argv, "facebook")) {
+    const manifest = loadManifest(manifestPath);
+    const packageIndex = argv.indexOf("--package-dir");
+    const now = nowIndex >= 0 ? new Date(argv[nowIndex + 1]) : new Date();
+    const only = onlyIndex >= 0 ? argv[onlyIndex + 1] : null;
+    // Manual items go to a person at their time: only due ones (--only forces one).
+    const items = pendingItems(manifest, { only }).filter((entry) => only || isDueNow(manifest, entry, now));
+    return publishManual(manifest, { manifestDir: dirname(resolve(manifestPath)), manifestPath, items, execute, now, packageDir: packageIndex >= 0 ? argv[packageIndex + 1] : null, out });
+  }
   const { pageId, token, version } = graphEnv(env);
   if (execute && (!pageId || !token)) throw new PublishError("set FACEBOOK_PAGE_ID and FACEBOOK_PAGE_ACCESS_TOKEN");
   const client = execute ? await new GraphClient({ token, version, fetchImpl }).usePageToken(pageId) : null;

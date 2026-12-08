@@ -27,7 +27,7 @@ A JSON file with a `cards` array. Paths are relative to the repository root (the
 | Field | Required | Meaning |
 |---|---|---|
 | `id` | yes | kebab-case; output files are `<id>-<format>.<ext>` |
-| `formats` | yes | one or more of `ig-portrait`, `ig-square`, `story`, `fb-portrait`, `fb-landscape`, `yt-thumbnail` |
+| `formats` | yes | one or more of `ig-portrait`, `ig-square`, `story`, `fb-portrait`, `fb-landscape`, `yt-thumbnail`, `li-landscape`, `li-square`, `x-landscape`, `threads-portrait` |
 | `headline` | yes | main line; keep it under about 60 characters |
 | `template` | no | `headline` (default: kicker, headline, lead, screenshot, footer), `statement` (large text on the primary color, no screenshot), `slide` (carousel slide with `index`/`total` counter), `thumbnail` (larger headline for YouTube) |
 | `highlight` | no | part of the headline drawn in the primary color (last occurrence) |

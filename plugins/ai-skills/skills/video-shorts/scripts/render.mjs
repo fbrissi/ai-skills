@@ -1,6 +1,7 @@
 #!/usr/bin/env node
-// Renders a 9:16 Short/Reel from a video spec with the bundled Remotion studio, then normalizes the mix to
-// -16 LUFS integrated (two-pass ffmpeg loudnorm, video stream copied). Run voice.mjs first.
+// Renders a 9:16 Short/Reel (spec format "portrait", the default) or a 16:9 long-form video (format "landscape") from a
+// video spec with the bundled Remotion studio, then normalizes the mix to -16 LUFS integrated (two-pass ffmpeg
+// loudnorm, video stream copied). Run voice.mjs first. Scenes with a "chapter" title give the YouTube chapters.
 // When the profile sets video.screen_disclaimer, every product screen gets it under it and the render stops when one
 // lacks it. Without it (opt-in) product screens render bare and the render warns.
 // Usage: render.mjs --spec <video.json> --out <file.mp4> [--profile <profile.md>] [--work .cache/video-shorts]
@@ -10,14 +11,14 @@
 // refused. Stock clips are not product screens: no screen disclaimer, and their label defaults to "Vídeo: <source>".
 // Screen focus/pan_to frames whose edges slice UI text or controls are refused (luminance scan of the screenshot);
 // --allow-cut-edges skips that scan for a frame you checked by eye.
-// Prints {path, width, height, duration, synthetic_media, ai_audio, ai_audio_engine, voice, music, assets} (music: the manifest entry with
+// Prints {path, format, width, height, duration, chapters, chapter_lines, synthetic_media, ai_audio, ai_audio_engine, voice, music, assets} (music: the manifest entry with
 // license evidence, checked against its sha256; assets: the ids of the campaign assets used). Paths in the spec are relative to the current
 // directory (the repository root).
 import { execFileSync, spawnSync } from "node:child_process";
 import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { imageSize, isMain, readProfileConfig, videoInfo } from "./social-manifest.mjs";
+import { chapterLines, imageSize, isMain, readProfileConfig, videoInfo } from "./social-manifest.mjs";
 import { FPS, sceneTiming, totalSeconds } from "./timing.mjs";
 import { musicEntry, specAssets } from "./credits.mjs";
 import { findAsset, resolveAssets, sha256File, videoLabel } from "./social-assets.mjs";
@@ -57,7 +58,27 @@ export function musicVolume(spec, config) {
   return { volume: { bed, ducked }, errors };
 }
 
-/** The window that shows screens and footage in Short.tsx (L.screen): 1000x720 on the 1080x1920 canvas. */
+/** Spec formats: the Remotion composition and canvas of each. */
+export const FORMATS = { portrait: { composition: "Short", width: 1080, height: 1920 }, landscape: { composition: "Video", width: 1920, height: 1080 } };
+
+export const specFormat = (spec) => spec?.format ?? "portrait";
+
+/**
+ * Chapters of a rendered video: each scene with a `chapter` title starts one at the scene's start, for the YouTube
+ * description ("0:00 <title>" lines). scenes: the render props scenes, in the spec's order.
+ */
+export function sceneChapters(spec, scenes) {
+  const chapters = [];
+  let frames = 0;
+  scenes.forEach((scene, index) => {
+    const title = spec.scenes[index]?.chapter;
+    if (typeof title === "string" && title.trim()) chapters.push({ at: Math.round((frames / FPS) * 100) / 100, title: title.trim() });
+    frames += scene.durationInFrames;
+  });
+  return chapters;
+}
+
+/** The window that shows screens and footage in Short.tsx (L.screen): 1000x720 on both canvases. */
 export const SCREEN_FRAME = { width: 1000, height: 720 };
 /** Longest screen disclaimer that fits one line under the screen frame. */
 export const DISCLAIMER_MAX = 80;
@@ -231,7 +252,11 @@ export function specErrors(spec, root = process.cwd(), config = null, { pixels =
   const disclaimer = screenDisclaimer(config);
   if (disclaimer && disclaimer.length > DISCLAIMER_MAX) errors.push(`video.screen_disclaimer has ${disclaimer.length} characters; keep it within ${DISCLAIMER_MAX} so it fits one line under the screen`);
   if (!/^[a-z0-9][a-z0-9-]*$/.test(spec.id ?? "")) errors.push("id must be kebab-case");
+  if (!FORMATS[specFormat(spec)]) errors.push(`format must be ${Object.keys(FORMATS).join(" or ")} (got ${JSON.stringify(spec.format)})`);
   if (!Array.isArray(spec.scenes) || !spec.scenes.length) errors.push("scenes is required");
+  const chaptered = (spec.scenes ?? []).filter((scene) => scene.chapter !== undefined);
+  for (const scene of chaptered) if (typeof scene.chapter !== "string" || !scene.chapter.trim()) errors.push(`scene ${scene.id ?? "?"}: chapter must be a non-empty title`);
+  if (chaptered.length && spec.scenes[0]?.chapter === undefined) errors.push("chapters: the first scene needs a chapter (YouTube chapters start at 0:00)");
   for (const scene of spec.scenes ?? []) {
     const where = `scene ${scene.id ?? "?"}`;
     if (!scene.id) errors.push(`${where}: id is required`);
@@ -370,6 +395,7 @@ export function buildProps(spec, { config, root, jobDir, jobPublic, voice, music
     musicVolume: volume,
     sfx,
     footnote: spec.footnote ?? config?.video?.footnote ?? null,
+    format: specFormat(spec),
     scenes,
   };
 }
@@ -434,15 +460,20 @@ export function main(argv) {
   const out = resolve(value("out"));
   mkdirSync(dirname(out), { recursive: true });
   const raw = out.replace(/\.mp4$/i, ".raw.mp4");
-  sh(join(studio, "node_modules", ".bin", "remotion"), ["render", "src/index.ts", "Short", raw, `--props=${propsPath}`, "--audio-codec=aac", "--audio-bitrate=320k"], { cwd: studio });
+  const format = FORMATS[specFormat(spec)];
+  sh(join(studio, "node_modules", ".bin", "remotion"), ["render", "src/index.ts", format.composition, raw, `--props=${propsPath}`, "--audio-codec=aac", "--audio-bitrate=320k"], { cwd: studio });
   normalizeLoudness(raw, out);
   rmSync(raw, { force: true });
   const info = videoInfo(out) ?? {};
+  const chapters = sceneChapters(spec, props.scenes);
   const result = {
     path: value("out"),
-    width: info.width ?? 1080,
-    height: info.height ?? 1920,
+    format: specFormat(spec),
+    width: info.width ?? format.width,
+    height: info.height ?? format.height,
     duration: Math.round((info.duration ?? totalSeconds(props.scenes)) * 100) / 100,
+    chapters,
+    chapter_lines: chapters.length ? chapterLines(chapters) : null,
     synthetic_media: spec.scenes.some((scene) => scene.synthetic === true),
     ...narrationInfo(props.scenes, voice),
     music: musicInfo,

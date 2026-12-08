@@ -1,0 +1,4 @@
+{ "items": [
+  { "id": "UCacme", "snippet": { "title": "Acme Notas", "customUrl": "@acme", "description": "Site: https://acme.com.br/ e https://instagram.com/acmenotas" }, "statistics": { "subscriberCount": "8100" } },
+  { "id": "UCother", "snippet": { "title": "Viajante", "customUrl": "@viajante", "description": "" }, "statistics": {} }
+] }

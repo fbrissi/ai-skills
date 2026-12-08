@@ -12,6 +12,7 @@ Deterministic LinkedIn company Page publisher (Community Management API): each r
 | Execute | `--execute` | dry run |
 | Items per run | `--max` | 1 |
 | Call budget | `--call-budget`, `--daily-calls` | 100 per run, 500 per 24 h |
+| Manual | `--manual`, or `--profile` with `platforms.linkedin.publishing: "manual"` | API |
 
 ## Examples
 
@@ -27,6 +28,7 @@ Deterministic LinkedIn company Page publisher (Community Management API): each r
 2. Uploads images (`initializeUpload`, `PUT`) or a video (parts with ETags, `finalizeUpload`), waits until they are `AVAILABLE`, and posts as `urn:li:organization:<id>` with the commentary in LinkedIn's little text format; link posts become article cards, multi-image posts use `multiImage`.
 3. Adds a plain-text AI disclosure when the item has `ai_audio` or `synthetic_media`.
 4. Saves the item as `unknown` before the final post; a lost response is resolved next run by reading the Page's latest posts, so nothing is posted twice.
+5. In manual mode (while API access is pending) calls nothing: writes a ready-to-paste package per due item (`<batch-dir>/manual/<item-id>.json` and `.md`: final text, link with UTM, media files) for the workflow to deliver, and records the item as `manual`.
 
 ## Side effects
 

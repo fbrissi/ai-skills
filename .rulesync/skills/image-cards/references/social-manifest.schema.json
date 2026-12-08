@@ -25,7 +25,9 @@
         "facebook",
         "instagram",
         "youtube",
-        "linkedin"
+        "linkedin",
+        "x",
+        "threads"
       ]
     },
     "batch_id": {
@@ -159,7 +161,8 @@
             "string",
             "null"
           ],
-          "maxLength": 100
+          "maxLength": 100,
+          "description": "YouTube title (100 characters); optional elsewhere."
         },
         "caption": {
           "type": [
@@ -425,6 +428,17 @@
             "null"
           ],
           "description": "LinkedIn: disclosure line added to the text when ai_audio or synthetic_media is true (default per language)."
+        },
+        "link_in_reply": {
+          "type": "boolean",
+          "description": "X: send the link in a self-reply right after the post instead of in it (X charges more for posts with a URL); planned from platforms.x.link_in_reply."
+        },
+        "reply_text": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "X: text before the link in the self-reply (options.link_in_reply)."
         }
       }
     },
@@ -644,9 +658,10 @@
             "published",
             "failed",
             "unknown",
-            "skipped"
+            "skipped",
+            "manual"
           ],
-          "description": "unknown: the final publish call got no response, so the item may be live; publishers never retry it on their own (Instagram checks its container)."
+          "description": "unknown: the final publish call got no response, so the item may be live; publishers never retry it on their own (Instagram and Threads check their container). manual: handed to a person as a ready-to-paste package (platforms.<p>.publishing manual); the publisher does not hand it out again."
         },
         "remote_id": {
           "type": [
