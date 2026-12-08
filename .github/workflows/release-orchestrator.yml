@@ -15,3 +15,13 @@ jobs:
     permissions:
       actions: write
       contents: write
+
+  moving-tags:
+    name: Moving Tags
+    needs: release
+    if: ${{ needs.release.outputs.skipped != 'true' && needs.release.outputs.version != '' }}
+    uses: ./.github/workflows/move-release-tags.yml
+    permissions:
+      contents: write
+    with:
+      version: ${{ needs.release.outputs.version }}

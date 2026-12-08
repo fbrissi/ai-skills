@@ -30,3 +30,13 @@ jobs:
       version: ${{ inputs.version }}
       prerelease: ${{ inputs.prerelease }}
       release-notes: ${{ inputs.release_notes }}
+
+  moving-tags:
+    name: Moving Tags
+    needs: release
+    if: ${{ !inputs.prerelease && needs.release.outputs.skipped != 'true' && needs.release.outputs.version != '' }}
+    uses: ./.github/workflows/move-release-tags.yml
+    permissions:
+      contents: write
+    with:
+      version: ${{ needs.release.outputs.version }}

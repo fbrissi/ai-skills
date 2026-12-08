@@ -3,6 +3,12 @@
 All notable changes to this project are documented here. Release versions follow
 [Semantic Versioning](https://semver.org/).
 
+## v0.26.0
+
+### Added
+
+- Releases move the tags `vX` and `vX.Y` to each new stable `vX.Y.Z` (`move-release-tags.yml`, called by both release workflows, with `scripts/move-release-tags.sh`), so callers that pin a moving tag get every later release of that line. A tag moves only when the release is the newest of its line, so a patch of an older minor moves only its `vX.Y`; prereleases move nothing. Run by hand, the workflow defaults to a dry run. While the major is 0, pin `v0.Y`: `v0` also takes breaking minor releases. Documented in the README, `docs/install-in-a-project.md`, `docs/contributing.md`, and `docs/delivery-flow.md`; `tests/release/move-release-tags.test.mjs` covers the script against a local remote.
+
 ## v0.25.2
 
 ### Changed
