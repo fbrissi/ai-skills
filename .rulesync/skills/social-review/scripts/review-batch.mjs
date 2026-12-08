@@ -35,6 +35,13 @@ const LABELS = {
   en: { music: "Music", license: "license", evidence: "evidence", ai: (item) => `AI: ${[item.ai_audio ? "synthetic narration" : null, item.synthetic_media ? "AI-generated footage" : null].filter(Boolean).join(" and ")} (Meta AI label${item.synthetic_media ? ", YouTube containsSyntheticMedia" : ""}, LinkedIn text disclosure)`, title: (p, d, n) => `${p}: batch of ${d} (${n} ${n === 1 ? "item" : "items"})`, date: "Date", type: "Type", text: "Text", drive: "Drive", folder: "folder", how: "How to review", howText: (adjust, approve) => `Comment \`${adjust} <id>: <what to change>\` (one or more items) to redo only what you ask for, or \`${approve}\` to approve and publish the batch. Only comments from people with write access count.`, full: "Full copy", sources: "Sources", credits: "Credits", next: "next run", revision: (n) => `Revision ${n}`, changed: "Items redone", synthetic: "contains synthetic (AI) media", link: "Link", sent: { preview: "link preview", text: "at the end of the text", inText: "in the text", none: "not sent: Instagram links are not clickable; use the link in bio" }, noUtm: "none", inMedia: "Text in the media (from the spec; review it like the caption)", fields: { kicker: "Kicker", headline: "Headline", title: "Title", lead: "Lead", body: "Body", badge: "Badge", voice: "Narration" }, readme: { batch: "Batch", platform: "Platform", created: "Created at", issue: "Review issue", noIssue: "not open yet", revision: "Revision", approval: "Approval", schedule: "Schedule", time: "Time", files: "Files", status: "Status", notes: "Credits and AI notices", none: "No item has credits, music, or AI.", generated: "Generated from the batch's manifest.json on every upload or revision. Do not edit: the next update replaces this file.", cost: "Generation cost (campaign)", approvalStatus: { pending: "pending", approved: "approved", rejected: "rejected" }, itemStatus: { review: "in review", approved: "approved", scheduled: "scheduled", published: "published", failed: "failed", unknown: "to check", skipped: "skipped" } }, costs: { heading: "Generation costs", thisRun: (n) => `Revision ${n} (this run)`, tool: "Tool", detail: "Detail", quantity: "Quantity", cost: "Estimated cost (USD)", total: "Total", noPrice: "price not configured", unpriced: "excluding unpriced rows", none: "No paid tool used in this run.", campaign: (n) => `Campaign so far (revisions 1 to ${n})`, campaignNone: "no paid tool", note: "Estimates from the profile prices (`costs.prices`). Only paid tools used to generate the content; no AI tokens, subscriptions, or infrastructure.", units: { characters: "characters" } } },
 };
 
+const COUNTERS = { pt: "Responde à concorrência", en: "Answers a competitor move" };
+/** The item's `Counters: <angle> (<competitor>: <ids>)` notes lines (from a competitive brief), as one review line. */
+const counterLine = (item, manifest) => {
+  const counters = String(item.notes ?? "").split("\n").map((line) => line.match(/^\s*Counters:\s*(.+)$/i)?.[1]?.trim()).filter(Boolean);
+  return counters.length ? `${String(manifest.language).toLowerCase().startsWith("pt") ? COUNTERS.pt : COUNTERS.en}: ${counters.map(cell).join("; ")}` : null;
+};
+
 const labelsFor = (manifest) => (String(manifest.language).toLowerCase().startsWith("pt") ? LABELS.pt : LABELS.en);
 const commands = (review) => ({ adjust: review.commands?.adjust ?? "/adjust", approve: review.commands?.approve ?? "/aprove" });
 
@@ -166,6 +173,7 @@ export function issueBody(manifest, { review = {}, readSpec = () => null } = {})
     if (inMedia.length) lines.push(...mediaTextBlock(inMedia, labels));
     if (item.link) lines.push("", ...linkLines(item, manifest.platform, labels));
     if (item.sources?.length) lines.push("", `${labels.sources}: ${item.sources.map(cell).join("; ")}`);
+    if (counterLine(item, manifest)) lines.push("", counterLine(item, manifest));
     if (item.music) lines.push("", musicLine(item.music, labels));
     if (item.ai_audio || item.synthetic_media) lines.push("", labels.ai(item));
   }
