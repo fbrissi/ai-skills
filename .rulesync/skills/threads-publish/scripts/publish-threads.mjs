@@ -5,8 +5,10 @@
 // publish call; a later run publishes the same container again, which Threads answers with the existing post when it
 // already went out, so a post never goes out twice. Manual mode (--manual, or --profile with
 // platforms.threads.publishing "manual") writes a ready-to-paste package instead. Never prints tokens or keys.
-// Usage: publish-threads.mjs <manifest.json> [--execute] [--max N] [--item <id>] [--prefix <template>] [--now ISO]
-//        [--poll-seconds N] [--timeout-seconds N] [--profile <profile.md>] [--manual] [--package-dir <dir>]
+// Usage: publish-threads.mjs <manifest.json> [--execute] [--max N] [--item <id> [--repeat]] [--prefix <template>]
+//        [--now ISO] [--poll-seconds N] [--timeout-seconds N] [--profile <profile.md>] [--manual] [--package-dir <dir>]
+// --item <id> publishes that item now, whatever its date; on an item already out it prints "already published: <id>",
+// and with --repeat posts it again as a new post appended to the item's state history ("repeat: <id> <url>").
 // Env: THREADS_ACCESS_TOKEN, THREADS_USER_ID, optional THREADS_ACCESS_TOKEN_OUT (file that receives the refreshed
 // token), THREADS_TOKEN_REFRESHED_AT (ISO time of the last refresh; under 24 hours skips it), THREADS_GRAPH_URL,
 // THREADS_MEDIA_PREFIX, and for images the bucket: R2_ACCOUNT_ID or R2_ENDPOINT, R2_ACCESS_KEY_ID,
@@ -15,7 +17,7 @@ import { readFileSync } from "node:fs";
 import { basename, dirname, resolve } from "node:path";
 import { putObject, s3Config } from "./s3.mjs";
 import { refreshIfDue, ThreadsClient, ThreadsError, threadsEnv } from "./threads.mjs";
-import { composeText, isAiGenerated, isDone, isMain, loadManifest, manualRequested, publishManual, recordState, resolveMediaPath, saveManifest, validateManifest, zoneOffset } from "./social-manifest.mjs";
+import { alreadyPublished, composeText, findItem, isAiGenerated, isDone, isMain, isPublished, itemFlags, loadManifest, manualRequested, openRepeat, publishManual, recordState, repeatLine, settleRepeat, startRepeat, resolveMediaPath, saveManifest, validateManifest, zoneOffset } from "./social-manifest.mjs";
 
 export const DEFAULT_PREFIX = "marketing/threads/{date}/{id}/";
 export const MAX_ATTEMPTS = 3;
@@ -32,12 +34,15 @@ function today(timeZone, now) {
 
 export const gaveUp = (manifest, id) => manifest.state?.[id]?.status === "failed" && (manifest.state[id].extra?.failed_attempts ?? 0) >= MAX_ATTEMPTS;
 
-/** Items due now, in manifest order: not done, and dated today or earlier (or publish_at passed when set). */
+/**
+ * Items due now, in manifest order: not done, and dated today or earlier (or publish_at passed when set). With
+ * `item` (--item) only that item, whatever its date, unless it is already out.
+ */
 export function dueItems(manifest, now = new Date(), { item = null } = {}) {
   const day = today(manifest.timezone, now);
   return manifest.items.filter((entry) => {
+    if (item) return entry.id === item && !isPublished(manifest, entry.id, now);
     if (isDone(manifest, entry.id)) return false;
-    if (item) return entry.id === item;
     if (gaveUp(manifest, entry.id)) return false;
     if (entry.publish_at) return Date.parse(entry.publish_at) <= now.getTime();
     return entry.date <= day;
@@ -121,10 +126,49 @@ async function publishOne(item, { client, userId, s3, prefix, manifestDir, fetch
   return { ...(await publishContainer(client, userId, creationId)), media_urls: urls };
 }
 
-export async function publish(manifest, { manifestDir, manifestPath, client, userId, s3, execute, now = new Date(), max = 1, item = null, prefix = DEFAULT_PREFIX, fetchImpl = fetch, pollMs = 5000, timeoutMs = 300000, out = process.stdout }) {
-  const errors = validateManifest(manifest, { manifestDir, forPublish: execute, now }).filter((error) => !manifest.items.some((entry) => error.startsWith(`${entry.id}:`) && isDone(manifest, entry.id)));
+export async function publish(manifest, { manifestDir, manifestPath, client, userId, s3, execute, now = new Date(), max = 1, item = null, repeat = false, prefix = DEFAULT_PREFIX, fetchImpl = fetch, pollMs = 5000, timeoutMs = 300000, out = process.stdout }) {
+  const target = item ? findItem(manifest, item) : null;
+  const errors = validateManifest(manifest, { manifestDir, forPublish: execute, now }).filter((error) => !manifest.items.some((entry) => error.startsWith(`${entry.id}:`) && (target ? entry !== target : isDone(manifest, entry.id))));
   if (manifest.platform !== "threads") errors.unshift(`manifest platform is ${manifest.platform}, not threads`);
   if (errors.length) throw new PublishError(`invalid batch:\n- ${errors.join("\n- ")}`);
+  if (target && isPublished(manifest, target.id, now)) {
+    if (!repeat) {
+      out.write(alreadyPublished(target.id));
+      return [];
+    }
+    const open = openRepeat(manifest, target.id);
+    if (!execute) {
+      out.write(`dry run: repeat ${target.id} ${target.type}${target.media.length ? ` -> ${mediaKey(prefix, target, target.media[0].path)}` : ""}${open ? " (publishes the open repeat's container first)" : ""}\n`);
+      return [];
+    }
+    const save = () => saveManifest(manifestPath, manifest);
+    // An open repetition publishes its saved container again (Threads answers with the existing post when it already
+    // went out) before a new container is made; the item's own container and result stay as they are.
+    let record = open;
+    let result = null;
+    try {
+      if (open) result = await resume({ extra: open.extra, media_urls: open.extra?.media_urls }, { client, userId, pollMs, timeoutMs });
+      if (open && !result) settleRepeat(open, { status: "failed", error: `container not publishable: ${open.error ?? "no response"}` }, now);
+      if (!result) {
+        record = startRepeat(manifest, target.id, now);
+        save();
+        const checkpoint = (state) => {
+          settleRepeat(record, { extra: { ...state.extra, media_urls: state.media_urls } }, now);
+          save();
+        };
+        result = await publishOne(target, { client, userId, s3, prefix, manifestDir, fetchImpl, pollMs, timeoutMs, checkpoint });
+      }
+    } catch (error) {
+      const uncertain = Boolean(record?.extra?.creation_id) || Boolean(error.uncertain);
+      if (record) settleRepeat(record, { status: uncertain ? "unknown" : "failed", error: error.message }, now);
+      save();
+      throw new PublishError(`${target.id}: repeat failed${uncertain ? " without a response (it may be live: the next --repeat publishes its saved container before posting again)" : ""}: ${error.message}`);
+    }
+    settleRepeat(record, { status: "published", post_id: result.remote_id, url: result.url, error: null, extra: result.extra }, now);
+    save();
+    out.write(repeatLine(target.id, result.url ?? result.remote_id));
+    return [target.id];
+  }
   for (const entry of manifest.items) if (!item && gaveUp(manifest, entry.id)) out.write(`gave up after ${MAX_ATTEMPTS} failed attempts: ${entry.id} (${manifest.state[entry.id].error}); fix it and run with --item ${entry.id}\n`);
   const due = dueItems(manifest, now, { item }).slice(0, max);
   if (!due.length) {
@@ -170,14 +214,14 @@ function flag(argv, name) {
 export async function main(argv, { env = process.env, fetchImpl = fetch, out = process.stdout } = {}) {
   const valued = new Set(["--max", "--item", "--prefix", "--now", "--poll-seconds", "--timeout-seconds", "--profile", "--package-dir"]);
   const manifestPath = argv.find((arg, index) => !arg.startsWith("--") && !valued.has(argv[index - 1]));
-  if (!manifestPath) throw new PublishError("usage: publish-threads.mjs <manifest.json> [--execute] [--max N] [--item <id>] [--prefix <template>] [--now ISO] [--profile <profile.md>] [--manual] [--package-dir <dir>]");
+  if (!manifestPath) throw new PublishError("usage: publish-threads.mjs <manifest.json> [--execute] [--max N] [--item <id> [--repeat]] [--prefix <template>] [--now ISO] [--profile <profile.md>] [--manual] [--package-dir <dir>]");
   const execute = argv.includes("--execute");
   const manifest = loadManifest(manifestPath);
   const manifestDir = dirname(resolve(manifestPath));
   const now = flag(argv, "now") ? new Date(flag(argv, "now")) : new Date();
   const max = Number(flag(argv, "max") ?? 1);
-  const item = flag(argv, "item") ?? null;
-  if (manualRequested(argv, "threads")) return publishManual(manifest, { manifestDir, manifestPath, items: dueItems(manifest, now, { item }).slice(0, max), execute, now, packageDir: flag(argv, "package-dir") ?? null, out });
+  const { item, repeat } = itemFlags(argv);
+  if (manualRequested(argv, "threads")) return publishManual(manifest, { manifestDir, manifestPath, items: dueItems(manifest, now).slice(0, max), item, repeat, execute, now, packageDir: flag(argv, "package-dir") ?? null, out });
   let client = null;
   let userId = null;
   let s3 = null;
@@ -185,7 +229,7 @@ export async function main(argv, { env = process.env, fetchImpl = fetch, out = p
     const settings = threadsEnv(env);
     const { token, message } = await refreshIfDue(settings, { now, fetchImpl });
     out.write(`${message}\n`);
-    if (manifest.items.some((entry) => entry.media.length && !isDone(manifest, entry.id))) s3 = s3Config(env);
+    if (manifest.items.some((entry) => entry.media.length && (!isDone(manifest, entry.id) || (repeat && entry.id === item)))) s3 = s3Config(env);
     client = new ThreadsClient({ token, base: settings.base, fetchImpl });
     userId = settings.userId;
   }
@@ -199,6 +243,7 @@ export async function main(argv, { env = process.env, fetchImpl = fetch, out = p
     now,
     max,
     item,
+    repeat,
     prefix: flag(argv, "prefix") ?? env.THREADS_MEDIA_PREFIX ?? DEFAULT_PREFIX,
     fetchImpl,
     pollMs: Number(flag(argv, "poll-seconds") ?? 5) * 1000,

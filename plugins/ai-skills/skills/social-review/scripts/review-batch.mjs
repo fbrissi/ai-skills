@@ -43,7 +43,8 @@ const counterLine = (item, manifest) => {
 };
 
 const labelsFor = (manifest) => (String(manifest.language).toLowerCase().startsWith("pt") ? LABELS.pt : LABELS.en);
-const commands = (review) => ({ adjust: review.commands?.adjust ?? "/adjust", approve: review.commands?.approve ?? "/aprove" });
+/** Review-issue commands from the profile (review.commands); publish and republish drive the publishers' --item and --item --repeat. */
+export const commands = (review = {}) => ({ adjust: review.commands?.adjust ?? "/adjust", approve: review.commands?.approve ?? "/aprove", publish: review.commands?.publish ?? "/publicar", republish: review.commands?.republish ?? "/republicar" });
 
 /**
  * Usage with the entries of revisions before `revision` folded into one aggregate per revision, service, voice,

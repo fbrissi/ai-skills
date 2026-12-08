@@ -3,8 +3,10 @@
 // Instagram has no scheduling API: each run publishes the next approved, not yet published item whose date has
 // come (plus the stories listed in its with_stories), after uploading its media to a public S3-compatible bucket.
 // Results go to the manifest's state, so re-runs never publish twice. Never prints tokens or keys.
-// Usage: publish-instagram.mjs <manifest.json> [--execute] [--max N] [--item <id>] [--prefix <template>]
+// Usage: publish-instagram.mjs <manifest.json> [--execute] [--max N] [--item <id> [--repeat]] [--prefix <template>]
 //        [--now ISO] [--poll-seconds N] [--timeout-seconds N] [--profile <profile.md>] [--manual] [--package-dir <dir>]
+// --item <id> publishes that item now, whatever its date; on an item already out it prints "already published: <id>",
+// and with --repeat posts it again (the item alone, not its stories) as a new post appended to its state history.
 // Manual mode (--manual, or --profile with platforms.instagram.publishing "manual") writes a ready-to-paste package
 // per due item instead of calling the API.
 // Env: FACEBOOK_PAGE_ID, FACEBOOK_PAGE_ACCESS_TOKEN, FACEBOOK_GRAPH_VERSION, INSTAGRAM_USER_ID (optional, derived
@@ -13,7 +15,7 @@ import { readFileSync } from "node:fs";
 import { basename, dirname, resolve } from "node:path";
 import { GraphClient, GraphError, graphEnv } from "./graph.mjs";
 import { putObject, s3Config } from "./s3.mjs";
-import { composeText, finalCall, isAiGenerated, isDone, isMain, loadManifest, manualRequested, publishManual, recordState, resolveMediaPath, saveManifest, UncertainError, validateManifest, zoneOffset } from "./social-manifest.mjs";
+import { alreadyPublished, composeText, finalCall, findItem, isAiGenerated, isDone, isMain, isPublished, itemFlags, loadManifest, manualRequested, openRepeat, publishManual, recordState, repeatLine, settleRepeat, startRepeat, resolveMediaPath, saveManifest, UncertainError, validateManifest, zoneOffset } from "./social-manifest.mjs";
 
 export const DEFAULT_PREFIX = "marketing/instagram/{date}/{id}/";
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
@@ -29,14 +31,15 @@ function today(timeZone, now) {
 
 /**
  * Items due now, in manifest order. A story attached to a feed item travels with it while the parent is pending;
- * once the parent is done, a story that is still not done (it failed) is due on its own.
+ * once the parent is done, a story that is still not done (it failed) is due on its own. With `item` (--item) only
+ * that item, whatever its date, unless it is already out.
  */
 export function dueItems(manifest, now = new Date(), { item = null } = {}) {
   const parents = new Map(manifest.items.flatMap((entry) => (entry.with_stories ?? []).map((story) => [story, entry.id])));
   const day = today(manifest.timezone, now);
   return manifest.items.filter((entry) => {
+    if (item) return entry.id === item && !isPublished(manifest, entry.id, now);
     if (isDone(manifest, entry.id)) return false;
-    if (item) return entry.id === item;
     if (parents.has(entry.id)) return isDone(manifest, parents.get(entry.id));
     if (entry.publish_at) return Date.parse(entry.publish_at) <= now.getTime();
     return entry.date <= day;
@@ -131,10 +134,57 @@ async function publishOne(item, { client, igUserId, s3, prefix, manifestDir, fet
   return { ...(await publishContainer(client, igUserId, creationId)), media_urls: urls, extra: { creation_id: creationId } };
 }
 
-export async function publish(manifest, { manifestDir, manifestPath, client, igUserId, s3, execute, now = new Date(), max = 1, item = null, prefix = DEFAULT_PREFIX, fetchImpl = fetch, pollMs = 5000, timeoutMs = 600000, out = process.stdout }) {
-  const errors = validateManifest(manifest, { manifestDir, forPublish: execute, now }).filter((error) => !manifest.items.some((entry) => error.startsWith(`${entry.id}:`) && isDone(manifest, entry.id)));
+export async function publish(manifest, { manifestDir, manifestPath, client, igUserId, s3, execute, now = new Date(), max = 1, item = null, repeat = false, prefix = DEFAULT_PREFIX, fetchImpl = fetch, pollMs = 5000, timeoutMs = 600000, out = process.stdout }) {
+  const target = item ? findItem(manifest, item) : null;
+  const errors = validateManifest(manifest, { manifestDir, forPublish: execute, now }).filter((error) => !manifest.items.some((entry) => error.startsWith(`${entry.id}:`) && (target ? entry !== target && !(target.with_stories ?? []).includes(entry.id) : isDone(manifest, entry.id))));
   if (manifest.platform !== "instagram") errors.unshift(`manifest platform is ${manifest.platform}, not instagram`);
   if (errors.length) throw new PublishError(`invalid batch:\n- ${errors.join("\n- ")}`);
+  if (target && isPublished(manifest, target.id, now)) {
+    if (!repeat) {
+      out.write(alreadyPublished(target.id));
+      return [];
+    }
+    const open = openRepeat(manifest, target.id);
+    if (!execute) {
+      out.write(`dry run: repeat ${target.id} ${target.type} -> ${mediaKey(prefix, target, target.media[0].path)}${open ? " (resolves the open repeat's container first)" : ""}\n`);
+      return [];
+    }
+    const quota = await publishingQuota(client, igUserId);
+    if (quota.left < 1) {
+      out.write(`publishing limit reached (${quota.used}/${quota.total} in 24 h): ${target.id} waits for the next run\n`);
+      return [];
+    }
+    const save = () => saveManifest(manifestPath, manifest);
+    // An open repetition is resolved from its saved container (PUBLISHED: live; FINISHED: published now) before a new
+    // container is made; the item's own container and result stay as they are.
+    let record = open;
+    let result = open ? await resumeContainer({ extra: open.extra, media_urls: open.extra?.media_urls }, { client, igUserId }).catch((error) => {
+      settleRepeat(open, { status: "unknown", error: error.message }, now);
+      save();
+      throw new PublishError(`${target.id}: the open repeat's container could not be resolved: ${error.message}`);
+    }) : null;
+    if (open && !result) settleRepeat(open, { status: "failed", error: `container not publishable: ${open.error ?? "no response"}` }, now);
+    if (!result) {
+      record = startRepeat(manifest, target.id, now);
+      save();
+      const checkpoint = (state) => {
+        settleRepeat(record, { extra: { ...state.extra, media_urls: state.media_urls } }, now);
+        save();
+      };
+      try {
+        result = await publishOne(target, { client, igUserId, s3, prefix, manifestDir, fetchImpl, pollMs, timeoutMs, checkpoint });
+      } catch (error) {
+        const uncertain = Boolean(record.extra?.creation_id) || error instanceof UncertainError;
+        settleRepeat(record, { status: uncertain ? "unknown" : "failed", error: error.message }, now);
+        save();
+        throw new PublishError(`${target.id}: repeat failed${uncertain ? " without a response (it may be live: the next --repeat resolves its saved container before posting again)" : ""}: ${error.message}`);
+      }
+    }
+    settleRepeat(record, { status: "published", post_id: result.remote_id, url: result.url, error: null, extra: result.extra }, now);
+    save();
+    out.write(repeatLine(target.id, result.url ?? result.remote_id));
+    return [target.id];
+  }
 
   const due = dueItems(manifest, now, { item }).slice(0, max);
   if (!due.length) {
@@ -185,12 +235,13 @@ function flag(argv, name) {
 export async function main(argv, { env = process.env, fetchImpl = fetch, out = process.stdout } = {}) {
   const valued = new Set(["--max", "--item", "--prefix", "--now", "--poll-seconds", "--timeout-seconds", "--profile", "--package-dir"]);
   const manifestPath = argv.find((arg, index) => !arg.startsWith("--") && !valued.has(argv[index - 1]));
-  if (!manifestPath) throw new PublishError("usage: publish-instagram.mjs <manifest.json> [--execute] [--max N] [--item <id>] [--prefix <template>] [--now ISO] [--profile <profile.md>] [--manual] [--package-dir <dir>]");
+  if (!manifestPath) throw new PublishError("usage: publish-instagram.mjs <manifest.json> [--execute] [--max N] [--item <id> [--repeat]] [--prefix <template>] [--now ISO] [--profile <profile.md>] [--manual] [--package-dir <dir>]");
   const execute = argv.includes("--execute");
   const manifest = loadManifest(manifestPath);
+  const { item, repeat } = itemFlags(argv);
   if (manualRequested(argv, "instagram")) {
     const now = flag(argv, "now") ? new Date(flag(argv, "now")) : new Date();
-    return publishManual(manifest, { manifestDir: dirname(resolve(manifestPath)), manifestPath, items: dueItems(manifest, now, { item: flag(argv, "item") ?? null }).slice(0, Number(flag(argv, "max") ?? 1)), execute, now, packageDir: flag(argv, "package-dir") ?? null, out });
+    return publishManual(manifest, { manifestDir: dirname(resolve(manifestPath)), manifestPath, items: dueItems(manifest, now).slice(0, Number(flag(argv, "max") ?? 1)), item, repeat, execute, now, packageDir: flag(argv, "package-dir") ?? null, out });
   }
   let client = null;
   let igUserId = null;
@@ -211,7 +262,8 @@ export async function main(argv, { env = process.env, fetchImpl = fetch, out = p
     execute,
     now: flag(argv, "now") ? new Date(flag(argv, "now")) : new Date(),
     max: Number(flag(argv, "max") ?? 1),
-    item: flag(argv, "item") ?? null,
+    item,
+    repeat,
     prefix: flag(argv, "prefix") ?? env.INSTAGRAM_MEDIA_PREFIX ?? DEFAULT_PREFIX,
     fetchImpl,
     pollMs: Number(flag(argv, "poll-seconds") ?? 5) * 1000,

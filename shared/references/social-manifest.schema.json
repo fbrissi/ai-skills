@@ -703,6 +703,72 @@
         },
         "extra": {
           "type": "object"
+        },
+        "history": {
+          "type": "array",
+          "description": "Repetitions of the item, appended by publishers run with --item <id> --repeat; the item's own result above never changes.",
+          "items": {
+            "$ref": "#/$defs/publication"
+          }
+        }
+      }
+    },
+    "publication": {
+      "type": "object",
+      "required": [
+        "trigger",
+        "status",
+        "published_at"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "trigger": {
+          "enum": [
+            "repeat"
+          ]
+        },
+        "status": {
+          "enum": [
+            "pending",
+            "unknown",
+            "published",
+            "failed",
+            "manual"
+          ],
+          "description": "pending: saved right before the final publish call; unknown: that call got no answer, so it may be live (the next --repeat resolves it first, or needs --retry on Facebook and YouTube); published; failed: refused, nothing went out; manual: handed out again as a package."
+        },
+        "error": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "post_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "url": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "published_at": {
+          "type": "string",
+          "format": "date-time",
+          "description": "When the repetition was published (or handed out); for pending, unknown, and failed, when it was attempted."
+        },
+        "package": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Manual mode: the package handed out again, relative to the batch directory."
+        },
+        "extra": {
+          "type": "object"
         }
       }
     }

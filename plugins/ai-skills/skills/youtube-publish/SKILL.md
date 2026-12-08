@@ -24,7 +24,7 @@ node <skill-dir>/scripts/publish-youtube.mjs <batch-dir>/manifest.json          
 node <skill-dir>/scripts/publish-youtube.mjs <batch-dir>/manifest.json --execute
 ```
 
-Flags: `--only <item-id>`, `--retry <id,id>` (items left `unknown`, after a manual check), `--daily-limit N`, `--now <ISO>`, `--profile <profile.md>`, `--manual`, `--package-dir <dir>`.
+Flags: `--item <item-id>` (alias `--only`: that item now, see below), `--repeat` (with `--item`: upload it again), `--retry <id,id>` (items left `unknown`, after a manual check), `--daily-limit N`, `--now <ISO>`, `--profile <profile.md>`, `--manual`, `--package-dir <dir>`.
 
 Both formats go through the same upload: `short` (vertical, at most 180 s, Shorts URL) and `video` (long-form 16:9, watch URL). A long-form item is validated for its 16:9 frame, a custom thumbnail, and chapters in the description (first at `0:00`, at least three, each at least 10 s); with `--profile`, `validate` also checks `platforms.youtube.long_form.min_seconds` and `max_seconds`.
 
@@ -32,9 +32,15 @@ Per item: `videos.insert` (resumable, `part=snippet,status`) with the title, the
 
 Limits: Shorts are vertical or square and at most 180 s (validated). The run stops (exit 0) when the uploads of the last 24 hours recorded in this manifest reach the daily limit (uploads from other batches or tools on the same project are not counted, so set `--daily-limit` to what is left for this batch), or when the API reports a quota error; the rest waits for the next run.
 
+## Publish now and repeat
+
+- `--item <id>` (alias `--only`) uploads that approved item now with its `visibility` instead of private until `publish_at`, and the 15-minute lead does not apply. When the video is already uploaded and scheduled and its time has not come, it is made public now instead of uploaded again: `videos.list part=status`, then `videos.update part=status` with `privacyStatus: public` and the other mutable status fields sent back unchanged (an update replaces the whole part, so the omitted `publishAt` is cleared while `embeddable`, `license`, and `publicStatsViewable` would reset if left out); the answer must show `public` with no `publishAt`. The state becomes `published` with `extra.scheduled_for`. An item already out (`published`, `manual`, or `scheduled` with a `publish_at` that has passed) is a no-op that prints `already published: <id>` and exits 0. An `unknown` item still needs `--retry <id>`.
+- `--item <id> --repeat` uploads an item that is already out again, as a new video (with its thumbnail, playlist, and captions). The item's own result stays; the repetition is appended to `state.<id>.history` (`{trigger: "repeat", status, post_id, url, published_at, error, extra}`, warnings in `extra`) and printed as `repeat: <id> <url>`; it counts toward the daily upload limit. Without `--item`, `--repeat` is an error. Each repetition is saved in the history as `pending` before the final call; a refusal marks it `failed` (with `error`), no answer marks it `unknown`: it may be live, so every later `--repeat` of the item prints `needs a manual check: <id> repeat ...` until a person checks YouTube Studio and reruns with `--item <id> --repeat --retry <id>`. After a workflow retry or a failed run, check YouTube Studio before running `--repeat` again.
+- An unapproved batch (or an approval of another revision) is still refused. In manual mode `--item` hands the item out now and `--repeat` hands it out again as `manual/<id>.repeat-<n>.json` and `.md`, recorded in the history with `package` and printed as `repeat: <id> <package path>`.
+
 ## Manual mode
 
-With `platforms.youtube.publishing: "manual"` in the profile (read through `--profile docs/ai/social-content.md`) or `--manual`, the run calls no API and needs no credentials: for each pending item whose `publish_at` has passed (`--only <id>` forces one), with its title and thumbnail, it writes `<batch-dir>/manual/<item-id>.json` and `.md` (or `--package-dir <dir>`) with the final text, the link with its UTM and where it goes, the media paths and Drive links, and the AI label to switch on, records the item as `manual` (never handed out again), and prints `manual: <id> package <path>`. The workflow delivers the package to a person, who posts it by hand.
+With `platforms.youtube.publishing: "manual"` in the profile (read through `--profile docs/ai/social-content.md`) or `--manual`, the run calls no API and needs no credentials: for each pending item whose `publish_at` has passed (`--item <id>` hands one out now), with its title and thumbnail, it writes `<batch-dir>/manual/<item-id>.json` and `.md` (or `--package-dir <dir>`) with the final text, the link with its UTM and where it goes, the media paths and Drive links, and the AI label to switch on, records the item as `manual` (never handed out again), and prints `manual: <id> package <path>`. The workflow delivers the package to a person, who posts it by hand.
 
 ## Policy
 
@@ -56,4 +62,8 @@ With `platforms.youtube.publishing: "manual"` in the profile (read through `--pr
 
 ```text
 <scheduled|published>: <item-id> <private until ...|visibility> <URL> [warnings: ...]
+repeat: <item-id> <URL>
+already published: <item-id>
+warnings: <item-id> repeat <video id>: <warnings>
+needs a manual check: <item-id> repeat of <time> may already be live (...); ... --retry <item-id> ...
 ```

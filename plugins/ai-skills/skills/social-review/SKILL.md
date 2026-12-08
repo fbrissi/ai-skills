@@ -17,7 +17,7 @@ The review issue is the batch's durable record: its body holds the current manif
 
 - **Mode**: `open` (new batch) or `adjust` (an issue number with `/adjust` comments).
 - **Batch**: `<batch-dir>/manifest.json`, already through the `copy-guard` skill and `social-manifest.mjs validate --profile`.
-- **Profile**: default `docs/ai/social-content.md`; `review.label` (default `marketing-content`), `review.drive_root` (required), `review.drive_share` (default true), `review.commands`, and `costs.prices` (optional, for the generation-cost estimates).
+- **Profile**: default `docs/ai/social-content.md`; `review.label` (default `marketing-content`), `review.drive_root` (required), `review.drive_share` (default true), `review.commands` (`adjust`, `approve`, `publish`, `republish`; defaults `/adjust`, `/aprove`, `/publicar`, `/republicar`), and `costs.prices` (optional, for the generation-cost estimates).
 - **Usage ledger**: `<batch-dir>/usage.jsonl`, written by paid generators such as `video-shorts` `voice.mjs --usage` (absent when only free tools ran). `upload` and `costs` merge it into the manifest's `usage` (once per entry id), tagging untagged entries with the current revision, so the marker keeps the campaign's history.
 - **Env**: `GOOGLE_DRIVE_CLIENT_ID`, `GOOGLE_DRIVE_CLIENT_SECRET`, `GOOGLE_DRIVE_REFRESH_TOKEN` (OAuth refresh token with scope `https://www.googleapis.com/auth/drive.file`; a service account cannot upload to a personal My Drive), and `gh` authenticated with issue write access. A Google OAuth consent screen in "Testing" mode issues refresh tokens that expire after 7 days (they then fail with `invalid_grant`); publish the app to production so the token lasts.
 

@@ -33,11 +33,17 @@ node <skill-dir>/scripts/publish-threads.mjs <batch-dir>/manifest.json          
 node <skill-dir>/scripts/publish-threads.mjs <batch-dir>/manifest.json --execute
 ```
 
-Flags: `--max N` (items per run, default 1), `--item <id>`, `--prefix <template>` (bucket key prefix, default `marketing/threads/{date}/{id}/`), `--poll-seconds`, `--timeout-seconds` (container wait, default 5 s and 300 s), `--now <ISO>`, `--profile <profile.md>`, `--manual`, `--package-dir <dir>`.
+Flags: `--max N` (items per run, default 1), `--item <id>` (that item now, even if not yet due), `--repeat` (with `--item`: post it again), `--prefix <template>` (bucket key prefix, default `marketing/threads/{date}/{id}/`), `--poll-seconds`, `--timeout-seconds` (container wait, default 5 s and 300 s), `--now <ISO>`, `--profile <profile.md>`, `--manual`, `--package-dir <dir>`.
 
 Per item: upload each JPEG to the bucket with a signed PUT; create the container (`POST /{user-id}/threads`: `media_type=TEXT` with `text`; `IMAGE` with `image_url` and `text`; a carousel's children with `is_carousel_item`, each polled, then `CAROUSEL` with `children` and `text`); poll `GET /{container-id}?fields=status,error_message` until `FINISHED`; save the container id with status `unknown`; `POST /{user-id}/threads_publish` with `creation_id`; read the permalink; write `state.<id>`. If the publish call gets no answer, the next run publishes the same container again: Threads answers with the existing post when it already went out, so a post never goes out twice. A container that ended in `ERROR` or `EXPIRED` is redone. Items with `ai_audio` or `synthetic_media` send `is_made_with_ai=true` on the top container (the carousel parent, never its children). Failures before the container is saved are `failed`; after 3 failed attempts cron runs skip the item (`--item <id>` forces it).
 
 Limits (validated): text up to 500 characters (an emoji counts its UTF-8 bytes), JPEG images, carousels of 2 to 20 images. Profiles may publish 250 posts in 24 hours.
+
+## Publish now and repeat
+
+- `--item <id>` publishes that approved item now, whatever its `date` or `publish_at`. An item that is already out (`published`, or handed out as `manual`) is a no-op that prints `already published: <id>` and exits 0. A `skipped` or `failed` item is published.
+- `--item <id> --repeat` posts an item that is already out again, as a new post. The item's own result stays; the repetition is appended to `state.<id>.history` (`{trigger: "repeat", status, post_id, url, published_at, error, extra}`) and printed as `repeat: <id> <url>`. Without `--item`, `--repeat` is an error. Each repetition is saved in the history as `pending` (with its checkpoint, such as the container id or media URNs) before the final publish call; a refusal marks it `failed` (with `error`), and no answer marks it `unknown`: it may be live, so the next `--repeat` publishes its saved container again (Threads answers with the existing post) before making a new one. After a workflow retry or a failed run, check the platform before running `--repeat` again. The platform may refuse a post identical to a recent one; the copy is never changed here.
+- An unapproved batch (or an approval of another revision) is still refused. In manual mode `--item` hands the item out now and `--repeat` hands it out again as `manual/<id>.repeat-<n>.json` and `.md`, recorded in the history with `package` and printed as `repeat: <id> <package path>`.
 
 ## Manual mode
 
@@ -52,6 +58,8 @@ With `platforms.threads.publishing: "manual"` (through `--profile`) or `--manual
 
 ```text
 published: <item-id> (<media id>) <permalink>
+repeat: <item-id> <url>
+already published: <item-id>
 manual: <item-id> package <path>
 nothing due
 ```
