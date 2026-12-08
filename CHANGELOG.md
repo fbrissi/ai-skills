@@ -3,6 +3,17 @@
 All notable changes to this project are documented here. Release versions follow
 [Semantic Versioning](https://semver.org/).
 
+## v1.1.0
+
+### Added
+
+- Every social publisher (`facebook-publish`, `instagram-publish`, `linkedin-publish`, `youtube-publish`, `x-publish`, `threads-publish`) publishes one approved item now with `--item <id>`, whatever its date or `publish_at` (`--only` stays an alias on Facebook and YouTube). Facebook and YouTube publish it immediately instead of scheduling; an item already natively scheduled goes out now instead of being posted again: Facebook sends `is_published=true` to the scheduled post (a scheduled Reel has no documented early-publish call and is refused, to publish from Meta Business Suite), YouTube reads the video status and updates it to `privacyStatus: public` without `publishAt`, keeping the other status fields. `--item` on an item already out prints `already published: <id>` and exits 0.
+- `--item <id> --repeat` publishes an item that is already out again as a new post: the item's own result stays, the repetition is appended to `state.<id>.history` (`{trigger: "repeat", post_id, url, published_at}`) and printed as `repeat: <id> <url>`. Manual mode honours both flags (`--item` hands the item out now, `--repeat` hands it out again as `manual/<id>.repeat-<n>.json` and `.md`). `--repeat` without `--item` is an error, and an unapproved batch is still refused. The manifest schema and `social-manifest.mjs` validate the history; YouTube counts repetitions toward the daily upload limit and LinkedIn toward the daily call limit.
+
+### Changed
+
+- With `--item`, the publishers validate only that item, and an id that is not in the batch is an error instead of `nothing due`.
+
 ## v1.0.1
 
 ### Changed
