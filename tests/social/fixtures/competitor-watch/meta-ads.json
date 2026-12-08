@@ -1,0 +1,18 @@
+{
+  "data": [
+    {
+      "id": "1111",
+      "ad_creation_time": "2026-11-23T10:00:00+0000",
+      "ad_creative_bodies": ["Emita suas notas de serviço em lote sem planilha, teste grátis por quatorze dias e veja como fica simples", "Variante B"],
+      "ad_creative_link_titles": ["Teste grátis"],
+      "ad_delivery_start_time": "2026-11-24T00:00:00+0000",
+      "ad_delivery_stop_time": null,
+      "ad_snapshot_url": "https://www.facebook.com/ads/archive/render_ad/?id=1111&access_token=SECRET",
+      "languages": ["pt"],
+      "page_id": "900",
+      "page_name": "Acme Notas",
+      "publisher_platforms": ["FACEBOOK", "INSTAGRAM"]
+    }
+  ],
+  "paging": { "next": "https://graph.facebook.com/v24.0/ads_archive?after=abc&access_token=SECRET" }
+}
