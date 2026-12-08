@@ -352,7 +352,7 @@ test("Facebook: a failed publish-now of a scheduled post keeps it scheduled", as
   assert.equal(saved(s).state.a.remote_id, "123_sched");
 });
 
-test("Facebook repeat: a refusal is failed, a duplicate says to adjust, and a lost answer waits for --retry", async () => {
+test("Facebook repeat: a refusal is failed, a duplicate points to a new batch, and a lost answer waits for --retry", async () => {
   const s = setup("facebook", [item({ id: "a", type: "post", media: [] })], { state: { a: done() } });
   const before = original(s);
   let mode = "refuse";
@@ -361,7 +361,7 @@ test("Facebook repeat: a refusal is failed, a duplicate says to adjust, and a lo
   assert.deepEqual(history(s).map((entry) => entry.status), ["failed"]);
   assert.match(history(s)[0].error, /Invalid parameter/);
   mode = "dup";
-  await assert.rejects(facebook(s, fetchImpl, { item: "a", repeat: true }), /repeat refused: the platform rejects copy identical .* \/adjust, approve the new revision/);
+  await assert.rejects(facebook(s, fetchImpl, { item: "a", repeat: true }), /Error: a: repeat refused: the platform rejects copy identical .* put the new copy in a new batch and publish it from there$/);
   mode = "network";
   await assert.rejects(facebook(s, fetchImpl, { item: "a", repeat: true }), /without a response .* needs --retry a/);
   assert.deepEqual(history(s).map((entry) => entry.status), ["failed", "failed", "unknown"]);
@@ -406,7 +406,7 @@ test("YouTube repeat: a refusal is failed, a lost upload waits for --retry, and 
   assert.equal(uploadsInLast24h(saved(p), NOW), 0, "going public early is not a new upload");
 });
 
-test("X repeat: a refusal is failed, a duplicate says to adjust, and a lost answer is read back instead of posted twice", async () => {
+test("X repeat: a refusal is failed, a duplicate points to a new batch, and a lost answer is read back instead of posted twice", async () => {
   const s = setup("x", [item({ id: "a", date: "2026-11-20", ...post })], { state: { a: done() } });
   let mode = "refuse";
   const fetchImpl = fakeFetch([
@@ -431,7 +431,7 @@ test("X repeat: a refusal is failed, a duplicate says to adjust, and a lost answ
   assert.equal(saved(s).state.a.remote_id, "orig");
 });
 
-test("LinkedIn repeat: failures keep their API calls, a duplicate says to adjust, and a lost answer is read back", async () => {
+test("LinkedIn repeat: failures keep their API calls, a duplicate points to a new batch, and a lost answer is read back", async () => {
   const s = setup("linkedin", [item({ id: "a", date: "2026-11-20", ...post })], { state: { a: done() } });
   let mode = "dup";
   const commentary = littleText(composeText(s.data.items[0], "linkedin", "pt-BR"));

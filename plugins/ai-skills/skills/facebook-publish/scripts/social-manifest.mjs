@@ -756,9 +756,9 @@ export function isDuplicateRefusal(error) {
   return (error?.status === undefined || (error.status >= 400 && error.status < 500)) && /duplicate/i.test(String(error?.message ?? ""));
 }
 
-/** The message for a repetition refused as a duplicate: the copy must change through a new approved revision. */
+/** The message for a repetition refused as a duplicate: new copy goes out from a new batch, never by changing this one. */
 export function duplicateMessage(id, error) {
-  return `${id}: repeat refused: the platform rejects copy identical to an earlier post (${error.message}). Change the text with /adjust, approve the new revision, then run --item ${id} --repeat again`;
+  return `${id}: repeat refused: the platform rejects copy identical to an earlier post (${error.message}). A batch already approved and published cannot be adjusted: put the new copy in a new batch and publish it from there`;
 }
 
 /** Repetitions recorded in the last 24 hours, for publishers that count their own uploads or calls against a limit. */
