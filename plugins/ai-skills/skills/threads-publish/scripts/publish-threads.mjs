@@ -7,13 +7,14 @@
 // platforms.threads.publishing "manual") writes a ready-to-paste package instead. Never prints tokens or keys.
 // Usage: publish-threads.mjs <manifest.json> [--execute] [--max N] [--item <id>] [--prefix <template>] [--now ISO]
 //        [--poll-seconds N] [--timeout-seconds N] [--profile <profile.md>] [--manual] [--package-dir <dir>]
-//        [--refresh-token-out <file>]
-// Env: THREADS_ACCESS_TOKEN, THREADS_USER_ID, optional THREADS_GRAPH_URL, THREADS_MEDIA_PREFIX, and for images the
-// bucket: R2_ACCOUNT_ID or R2_ENDPOINT, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, R2_BUCKET, R2_PUBLIC_BASE_URL.
+// Env: THREADS_ACCESS_TOKEN, THREADS_USER_ID, optional THREADS_ACCESS_TOKEN_OUT (file that receives the refreshed
+// token), THREADS_TOKEN_REFRESHED_AT (ISO time of the last refresh; under 24 hours skips it), THREADS_GRAPH_URL,
+// THREADS_MEDIA_PREFIX, and for images the bucket: R2_ACCOUNT_ID or R2_ENDPOINT, R2_ACCESS_KEY_ID,
+// R2_SECRET_ACCESS_KEY, R2_BUCKET, R2_PUBLIC_BASE_URL. Every --execute run refreshes the 60-day token when due.
 import { readFileSync } from "node:fs";
 import { basename, dirname, resolve } from "node:path";
 import { putObject, s3Config } from "./s3.mjs";
-import { refreshToken, ThreadsClient, ThreadsError, threadsEnv } from "./threads.mjs";
+import { refreshIfDue, ThreadsClient, ThreadsError, threadsEnv } from "./threads.mjs";
 import { composeText, isAiGenerated, isDone, isMain, loadManifest, manualRequested, publishManual, recordState, resolveMediaPath, saveManifest, validateManifest, zoneOffset } from "./social-manifest.mjs";
 
 export const DEFAULT_PREFIX = "marketing/threads/{date}/{id}/";
@@ -167,9 +168,9 @@ function flag(argv, name) {
 }
 
 export async function main(argv, { env = process.env, fetchImpl = fetch, out = process.stdout } = {}) {
-  const valued = new Set(["--max", "--item", "--prefix", "--now", "--poll-seconds", "--timeout-seconds", "--profile", "--package-dir", "--refresh-token-out"]);
+  const valued = new Set(["--max", "--item", "--prefix", "--now", "--poll-seconds", "--timeout-seconds", "--profile", "--package-dir"]);
   const manifestPath = argv.find((arg, index) => !arg.startsWith("--") && !valued.has(argv[index - 1]));
-  if (!manifestPath) throw new PublishError("usage: publish-threads.mjs <manifest.json> [--execute] [--max N] [--item <id>] [--prefix <template>] [--now ISO] [--profile <profile.md>] [--manual] [--package-dir <dir>] [--refresh-token-out <file>]");
+  if (!manifestPath) throw new PublishError("usage: publish-threads.mjs <manifest.json> [--execute] [--max N] [--item <id>] [--prefix <template>] [--now ISO] [--profile <profile.md>] [--manual] [--package-dir <dir>]");
   const execute = argv.includes("--execute");
   const manifest = loadManifest(manifestPath);
   const manifestDir = dirname(resolve(manifestPath));
@@ -182,11 +183,8 @@ export async function main(argv, { env = process.env, fetchImpl = fetch, out = p
   let s3 = null;
   if (execute) {
     const settings = threadsEnv(env);
-    let { token } = settings;
-    if (flag(argv, "refresh-token-out")) {
-      token = (await refreshToken(token, flag(argv, "refresh-token-out"), fetchImpl)).token;
-      out.write("refreshed the Threads token for 60 days; written to --refresh-token-out (value not printed); store it in THREADS_ACCESS_TOKEN\n");
-    }
+    const { token, message } = await refreshIfDue(settings, { now, fetchImpl });
+    out.write(`${message}\n`);
     if (manifest.items.some((entry) => entry.media.length && !isDone(manifest, entry.id))) s3 = s3Config(env);
     client = new ThreadsClient({ token, base: settings.base, fetchImpl });
     userId = settings.userId;

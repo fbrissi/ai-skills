@@ -64,7 +64,7 @@ All scripts are Node.js 22+ ES modules without dependencies, run from the consum
 | `publish-linkedin.mjs` (linkedin-publish) | `<manifest> [--execute] [--max N] [--item <id>] [--call-budget N] [--daily-calls N] [--poll-seconds N] [--timeout-seconds N] [--now ISO]` |
 | `publish-x.mjs` (x-publish) | `<manifest> [--execute] [--max N] [--item <id>] [--timeout-seconds N] [--now ISO]` |
 | `authorize-x.mjs` (x-publish) | `[--port 8723] [--out <file>]` (optional fallback: local PKCE re-authorization, with a browser) |
-| `publish-threads.mjs` (threads-publish) | `<manifest> [--execute] [--max N] [--item <id>] [--prefix <template>] [--poll-seconds N] [--timeout-seconds N] [--refresh-token-out <file>] [--now ISO]` |
+| `publish-threads.mjs` (threads-publish) | `<manifest> [--execute] [--max N] [--item <id>] [--prefix <template>] [--poll-seconds N] [--timeout-seconds N] [--now ISO]` (refreshes the token when due) |
 
 Every publisher also takes `--profile <md>` (reads `platforms.<p>.publishing`), `--manual`, and `--package-dir <dir>`: see [Manual publishing](#manual-publishing).
 
@@ -80,7 +80,7 @@ Every publisher also takes `--profile <md>` (reads `platforms.<p>.publishing`), 
 | YouTube | `YOUTUBE_CLIENT_ID`, `YOUTUBE_CLIENT_SECRET`, `YOUTUBE_REFRESH_TOKEN`, optional `YOUTUBE_DAILY_UPLOAD_LIMIT` |
 | LinkedIn | `LINKEDIN_ORGANIZATION_ID`, `LINKEDIN_CLIENT_ID`, `LINKEDIN_CLIENT_SECRET`, `LINKEDIN_REFRESH_TOKEN`, optional `LINKEDIN_API_VERSION` (default `202610`), `LINKEDIN_DAILY_CALLS` (default 500) |
 | X | `X_CLIENT_ID`, `X_CLIENT_SECRET`, `X_REFRESH_TOKEN`, `X_REFRESH_TOKEN_OUT` (file the rotated refresh token is written to; store it back in `X_REFRESH_TOKEN` after every run, also a failed one) |
-| Threads | `THREADS_ACCESS_TOKEN`, `THREADS_USER_ID`, optional `THREADS_GRAPH_URL`, `THREADS_MEDIA_PREFIX`; the `R2_*` bucket variables for images |
+| Threads | `THREADS_ACCESS_TOKEN`, `THREADS_USER_ID`, optional `THREADS_ACCESS_TOKEN_OUT` (file that receives the refreshed token; store it back in `THREADS_ACCESS_TOKEN`), `THREADS_TOKEN_REFRESHED_AT`, `THREADS_GRAPH_URL`, `THREADS_MEDIA_PREFIX`; the `R2_*` bucket variables for images |
 | Manual mode | none of a platform's credentials |
 
 ## Platform setup
@@ -89,7 +89,7 @@ Every publisher also takes `--profile <md>` (reads `platforms.<p>.publishing`), 
 - **Meta (Facebook, Instagram):** the app must be in Live mode with App Review for its permissions, Instagram needs Page Publishing Authorization for the Page, and the token should be a system-user Page token rather than a user token. Instagram Stories published through the API cannot carry a link sticker.
 - **LinkedIn:** the app needs the Community Management API product (scopes `w_organization_social` and `r_organization_social`), a Page admin's refresh token (access tokens last 60 days and are refreshed every run), and fits the Development tier's 500 calls per app per day. Until LinkedIn approves the product, publish manually (`platforms.linkedin.publishing: "manual"`).
 - **X:** OAuth 2.0 user authentication (OAuth 1.0a is not offered to apps created since December 2026) with a confidential client and the scopes `tweet.read tweet.write users.read media.write offline.access`. Take the first refresh token from the X developer console (the button that generates tokens for the app owner's account); `authorize-x.mjs` (PKCE on `http://127.0.0.1:<port>/callback`) is an optional fallback for re-authorization or another account. Each refresh returns a new refresh token and spends the old one, so the workflow must save `X_REFRESH_TOKEN_OUT` into the `X_REFRESH_TOKEN` secret after every run (with a token that can write secrets). X charges more for posts with a URL: `platforms.x.link_in_reply` moves the link to a self-reply.
-- **Threads:** a Meta app with the Threads use case, `threads_basic` and `threads_content_publish`, and a long-lived token (60 days); refresh it at least weekly with `--refresh-token-out` and store the new value. Images need the public bucket, like Instagram.
+- **Threads:** a Meta app with the Threads use case, `threads_basic` and `threads_content_publish`, and a long-lived token (60 days) from the `th_exchange_token` exchange, with the user id from `GET /me` (steps in `threads-publish`). Each publisher run refreshes it once it is 24 hours old and writes the new one to `THREADS_ACCESS_TOKEN_OUT` for the workflow to store; the old token keeps working until it expires, so this never blocks a run. Images need the public bucket, like Instagram.
 
 ## AI and music labels
 

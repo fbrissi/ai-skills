@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import { readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { containerFields, publish } from "../../.rulesync/skills/threads-publish/scripts/publish-threads.mjs";
-import { refreshToken, ThreadsClient, threadsEnv } from "../../.rulesync/skills/threads-publish/scripts/threads.mjs";
+import { containerFields, main, publish } from "../../.rulesync/skills/threads-publish/scripts/publish-threads.mjs";
+import { refreshIfDue, refreshToken, ThreadsClient, threadsEnv } from "../../.rulesync/skills/threads-publish/scripts/threads.mjs";
 import { threadsLength, validateManifest } from "../../shared/scripts/social-manifest.mjs";
 import { fakeFetch, item, jpeg, json, manifest, NOW, sink, tempDir, writeManifest } from "./helpers.mjs";
 
@@ -105,4 +105,32 @@ test("env names, the token never in errors, and the refreshed token only in the 
   assert.equal(refreshed.token, "new-long-lived");
   assert.equal(readFileSync(out, "utf8"), "new-long-lived\n");
   assert.equal(statSync(out).mode & 0o777, 0o600);
+});
+
+test("the token is refreshed only when at least 24 hours old, and a refused refresh keeps the current token", async () => {
+  let calls = 0;
+  const ok = async () => ((calls += 1), json({ access_token: "rotated-tok", token_type: "bearer", expires_in: 5184000 }));
+  const fresh = await refreshIfDue({ token: "cur-tok", tokenOut: null, refreshedAt: new Date(NOW.getTime() - 3600 * 1000).toISOString() }, { now: NOW, fetchImpl: ok });
+  assert.deepEqual([fresh.token, fresh.refreshed, calls], ["cur-tok", false, 0]);
+  const noOut = await refreshIfDue({ token: "cur-tok", tokenOut: null, refreshedAt: "2026-11-01T00:00:00Z" }, { now: NOW, fetchImpl: ok });
+  assert.equal(noOut.token, "rotated-tok");
+  assert.match(noOut.message, /^warning: .*THREADS_ACCESS_TOKEN_OUT is not set/);
+  const refused = await refreshIfDue({ token: "cur-tok", tokenOut: null, refreshedAt: null }, { now: NOW, fetchImpl: async () => json({ error: { message: "Token too new" } }, 400) });
+  assert.deepEqual([refused.token, refused.refreshed], ["cur-tok", false]);
+  assert.ok(![fresh, noOut, refused].some((result) => /cur-tok|rotated-tok/.test(result.message)));
+  assert.throws(() => threadsEnv({ THREADS_ACCESS_TOKEN: "t", THREADS_USER_ID: "u", THREADS_TOKEN_REFRESHED_AT: "yesterday" }), /ISO 8601/);
+});
+
+test("an --execute run refreshes the token, writes it to THREADS_ACCESS_TOKEN_OUT, and posts with the new one", async () => {
+  const s = setup([th("a", "2026-11-27", { type: "post", media: [] })]);
+  const out = join(s.dir, "threads-token");
+  const base = api();
+  const fetchImpl = async (url, init) => (String(url).startsWith("https://graph.threads.com/refresh_access_token") ? json({ access_token: "rotated-tok", token_type: "bearer", expires_in: 5184000 }) : base(url, init));
+  const output = sink();
+  assert.deepEqual(await main([s.path, "--execute", "--now", NOW.toISOString()], { env: { THREADS_ACCESS_TOKEN: "cur-tok", THREADS_USER_ID: "U1", THREADS_ACCESS_TOKEN_OUT: out }, fetchImpl, out: output }), ["a"]);
+  assert.equal(readFileSync(out, "utf8"), "rotated-tok\n");
+  assert.equal(statSync(out).mode & 0o777, 0o600);
+  assert.ok(base.calls.filter((call) => call.method === "POST").every((call) => call.body.get("access_token") === "rotated-tok"));
+  assert.match(output.text(), /refreshed the Threads token for 60 days/);
+  assert.ok(!/cur-tok|rotated-tok/.test(output.text()));
 });
