@@ -34,7 +34,7 @@ Limits: Shorts are vertical or square and at most 180 s (validated). The run sto
 
 ## Manual mode
 
-With `platforms.youtube.publishing: "manual"` in the profile (read through `--profile docs/ai/social-content.md`) or `--manual`, the run calls no API and needs no credentials: for every pending item (`--only <id>` for one), with its planned `publish_at`, title, and thumbnail, it writes `<batch-dir>/manual/<item-id>.json` and `.md` (or `--package-dir <dir>`) with the final text, the link with its UTM and where it goes, the media paths and Drive links, and the AI label to switch on, records the item as `manual` (never handed out again), and prints `manual: <id> package <path>`. The workflow delivers the package to a person, who posts it by hand.
+With `platforms.youtube.publishing: "manual"` in the profile (read through `--profile docs/ai/social-content.md`) or `--manual`, the run calls no API and needs no credentials: for each pending item whose `publish_at` has passed (`--only <id>` forces one), with its title and thumbnail, it writes `<batch-dir>/manual/<item-id>.json` and `.md` (or `--package-dir <dir>`) with the final text, the link with its UTM and where it goes, the media paths and Drive links, and the AI label to switch on, records the item as `manual` (never handed out again), and prints `manual: <id> package <path>`. The workflow delivers the package to a person, who posts it by hand.
 
 ## Policy
 

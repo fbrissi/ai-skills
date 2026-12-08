@@ -6,6 +6,10 @@ import { checkManifest, checkText, main as guardMain } from "../../.rulesync/ski
 import { batchThemes, planSlots, skeletonManifest } from "../../.rulesync/skills/social-content-plan/scripts/plan-slots.mjs";
 import { main as linkedinMain } from "../../.rulesync/skills/linkedin-publish/scripts/publish-linkedin.mjs";
 import { main as youtubeMain } from "../../.rulesync/skills/youtube-publish/scripts/publish-youtube.mjs";
+import { main as facebookMain } from "../../.rulesync/skills/facebook-publish/scripts/publish-facebook.mjs";
+import { main as instagramMain } from "../../.rulesync/skills/instagram-publish/scripts/publish-instagram.mjs";
+import { main as xMain } from "../../.rulesync/skills/x-publish/scripts/publish-x.mjs";
+import { main as threadsMain } from "../../.rulesync/skills/threads-publish/scripts/publish-threads.mjs";
 import { issueBody, linkLines, PLATFORM_NAMES } from "../../.rulesync/skills/social-review/scripts/review-batch.mjs";
 import { FORMATS, sceneChapters, specErrors } from "../../.rulesync/skills/video-shorts/scripts/render.mjs";
 import { chapterErrors, chapterLines, composeText, formatErrors, isDone, linkPlacement, main as manifestMain, manualPackage, parseChapters, publishingMode, validateManifest } from "../../shared/scripts/social-manifest.mjs";
@@ -167,15 +171,40 @@ test("manual mode still refuses an unapproved batch and only dry-runs without --
   await assert.rejects(linkedinMain([s.path, "--execute", "--manual", "--now", NOW.toISOString()], { env: {}, out: sink() }), /not approved/);
 });
 
-test("YouTube manual mode hands out every pending item with its time and thumbnail", async () => {
+test("YouTube manual mode hands out an item only once its publish_at has passed, with its title and thumbnail", async () => {
   const dir = tempDir({ "media/v.mp4": "mp4", "media/t.jpg": jpeg(1280, 720) });
   const video = item({ id: "v", type: "short", title: "Lote", caption: null, description: "Emita o lote.", hashtags: [], thumbnail: "media/t.jpg", media: [{ path: "media/v.mp4", kind: "video", width: 1080, height: 1920, duration: 20 }] });
   const path = writeManifest(dir, manifest("youtube", [video]));
-  assert.deepEqual(await youtubeMain([path, "--execute", "--manual", "--now", NOW.toISOString()], { env: {}, out: sink() }), ["v"]);
+  assert.deepEqual(await youtubeMain([path, "--execute", "--manual", "--now", NOW.toISOString()], { env: {}, out: sink() }), []);
+  assert.deepEqual(await youtubeMain([path, "--execute", "--manual", "--now", "2026-11-30T12:31:00-03:00"], { env: {}, out: sink() }), ["v"]);
   const pkg = JSON.parse(readFileSync(join(dir, "manual/v.json"), "utf8"));
   assert.equal(pkg.publish_at, "2026-11-30T12:30:00-03:00");
   assert.equal(pkg.title, "Lote");
   assert.equal(pkg.thumbnail.path, "media/t.jpg");
+});
+
+test("every publisher's manual mode hands out only due items, at each item's time", async () => {
+  const at = (iso) => ["--execute", "--manual", "--max", "5", "--now", iso];
+  const cases = [
+    ["facebook", facebookMain, { scheduled: true }, ["--execute", "--manual"]],
+    ["youtube", youtubeMain, { type: "short", caption: null, description: "Emita o lote.", title: "Lote", media: [{ path: "media/v.mp4", kind: "video", width: 1080, height: 1920, duration: 20 }] }, ["--execute", "--manual"]],
+    ["instagram", instagramMain, { scheduled: false, media: [{ path: "media/a.jpg", kind: "image", width: 1080, height: 1350 }] }, null],
+    ["linkedin", linkedinMain, { scheduled: false }, null],
+    ["x", xMain, { scheduled: false, type: "post", media: [] }, null],
+    ["threads", threadsMain, { scheduled: false, type: "post", media: [] }, null],
+  ];
+  for (const [platform, main, extra, flags] of cases) {
+    const dir = tempDir({ "media/a.jpg": jpeg(1080, 1350), "media/card.png": png(1080, 1350), "media/v.mp4": "mp4" });
+    const cron = !extra.scheduled && platform !== "youtube";
+    const entry = (id, date, time) => item({ id, date, publish_at: cron ? null : `${date}T${time}:00-03:00`, caption: "Fechou o mês?", hashtags: [], ...extra });
+    const path = writeManifest(dir, manifest(platform, [entry("a", "2026-11-30", "12:30"), entry("b", "2026-12-01", "12:30")]));
+    const run = (iso) => main([path, ...(flags ?? at(iso)), ...(flags ? ["--now", iso] : [])], { env: {}, out: sink() });
+    assert.deepEqual(await run("2026-11-29T23:00:00-03:00"), [], `${platform}: nothing before the first item's time`);
+    // Cron platforms go by date in the batch time zone (02:30 UTC on 11-30 is still 11-29 in São Paulo).
+    assert.deepEqual(await run("2026-11-30T02:30:00Z"), [], `${platform}: the batch time zone decides the day`);
+    assert.deepEqual(await run(cron ? "2026-11-30T08:00:00-03:00" : "2026-11-30T12:31:00-03:00"), ["a"], `${platform}: only the due item`);
+    assert.deepEqual(await run("2026-12-01T12:31:00-03:00"), ["b"], `${platform}: the next item at its time, the first not again`);
+  }
 });
 
 test("the manual package carries the X self-reply", () => {

@@ -676,6 +676,19 @@ export function publishingMode(config, platform) {
   return mode;
 }
 
+/**
+ * Whether an item is due at `now`, the rule the cron publishers use: its publish_at has passed, or, without one, its
+ * date is today or earlier in the batch time zone. Manual mode hands out only due items, so a person gets each one at
+ * its time instead of the whole batch at once.
+ */
+export function isDueNow(manifest, item, now = new Date()) {
+  if (item.publish_at) return Date.parse(item.publish_at) <= now.getTime();
+  const offset = zoneOffset(manifest.timezone, now);
+  const sign = offset.startsWith("-") ? -1 : 1;
+  const [hours, minutes] = offset.slice(1).split(":").map(Number);
+  return item.date <= new Date(now.getTime() + sign * (hours * 60 + minutes) * 60000).toISOString().slice(0, 10);
+}
+
 /** Manual mode for a publisher run: --manual, or --profile <path> whose platforms.<platform>.publishing is "manual". */
 export function manualRequested(argv, platform) {
   if (argv.includes("--manual")) return true;

@@ -9,7 +9,7 @@
 import { readFileSync, statSync } from "node:fs";
 import { dirname, extname, resolve } from "node:path";
 import { GraphClient, GraphError, graphEnv } from "./graph.mjs";
-import { LIMITS, splitStale, composeText, isAiGenerated, finalCall, isDone, manualRequested, publishManual, isMain, loadManifest, pendingItems, recordState, reportBlocked, resolveMediaPath, saveManifest, UncertainError, validateManifest } from "./social-manifest.mjs";
+import { LIMITS, splitStale, composeText, isAiGenerated, finalCall, isDone, isDueNow, manualRequested, publishManual, isMain, loadManifest, pendingItems, recordState, reportBlocked, resolveMediaPath, saveManifest, UncertainError, validateManifest } from "./social-manifest.mjs";
 
 const IMAGE_TYPES = { ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg" };
 const RUPLOAD = "https://rupload.facebook.com/video-upload";
@@ -121,7 +121,11 @@ export async function main(argv, { env = process.env, fetchImpl = fetch, out = p
   if (manualRequested(argv, "facebook")) {
     const manifest = loadManifest(manifestPath);
     const packageIndex = argv.indexOf("--package-dir");
-    return publishManual(manifest, { manifestDir: dirname(resolve(manifestPath)), manifestPath, items: pendingItems(manifest, { only: onlyIndex >= 0 ? argv[onlyIndex + 1] : null }), execute, now: nowIndex >= 0 ? new Date(argv[nowIndex + 1]) : new Date(), packageDir: packageIndex >= 0 ? argv[packageIndex + 1] : null, out });
+    const now = nowIndex >= 0 ? new Date(argv[nowIndex + 1]) : new Date();
+    const only = onlyIndex >= 0 ? argv[onlyIndex + 1] : null;
+    // Manual items go to a person at their time: only due ones (--only forces one).
+    const items = pendingItems(manifest, { only }).filter((entry) => only || isDueNow(manifest, entry, now));
+    return publishManual(manifest, { manifestDir: dirname(resolve(manifestPath)), manifestPath, items, execute, now, packageDir: packageIndex >= 0 ? argv[packageIndex + 1] : null, out });
   }
   const { pageId, token, version } = graphEnv(env);
   if (execute && (!pageId || !token)) throw new PublishError("set FACEBOOK_PAGE_ID and FACEBOOK_PAGE_ACCESS_TOKEN");
