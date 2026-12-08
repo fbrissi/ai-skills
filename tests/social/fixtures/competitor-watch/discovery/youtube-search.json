@@ -1,0 +1,4 @@
+{ "items": [
+  { "id": { "videoId": "v1" }, "snippet": { "channelId": "UCacme", "publishedAt": "2026-11-24T12:00:00Z", "title": "Emissão de NFS-e em 1 minuto", "description": "Acme" } },
+  { "id": { "videoId": "v2" }, "snippet": { "channelId": "UCother", "publishedAt": "2026-11-01T12:00:00Z", "title": "Vlog de viagem", "description": "" } }
+] }

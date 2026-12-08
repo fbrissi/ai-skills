@@ -1,6 +1,6 @@
 # Competitor watch profile
 
-The competitor watch reads the project's social profile (`docs/ai/social-content.md`, from the social skills' `social-profile-template.md`). Add these two keys to its `## Parameters` JSON block. Counter-angles may only use the bullets of the profile's `## Allowed claims` section, quoted without their `(source: ...)` part.
+The competitor watch reads the project's social profile (`docs/ai/social-content.md`, from the social skills' `social-profile-template.md`). Add these two keys to its `## Parameters` JSON block. The profile's top-level `site_domains` (your own sites) are never discovered as competitors. Counter-angles may only use the bullets of the profile's `## Allowed claims` section, quoted without their `(source: ...)` part.
 
 ```json
 {
@@ -18,6 +18,25 @@ The competitor watch reads the project's social profile (`docs/ai/social-content
     "region": "BR",
     "keywords": ["<niche term>"],
     "hashtags": ["#<tag>"],
+    "discovery": {
+      "enabled": true,
+      "description": "<one sentence: what the product does and for whom>",
+      "queries": ["<extra search query>"],
+      "audience_terms": ["<word your audience uses for itself>"],
+      "max_queries": 10,
+      "max_hashtags": 5,
+      "threshold": 0.6,
+      "min_sources": 2,
+      "drop_below": 0.4,
+      "stale_days": 60,
+      "max_competitors": 15,
+      "fetch_sites": true,
+      "app_stores": true,
+      "weights": { "niche_fit": 0.4, "audience_overlap": 0.2, "recency": 0.2, "activity": 0.2 },
+      "ignore_domains": ["<marketplace or news site that is not a competitor>"]
+    },
+    "allow": ["<domain, name, or @handle that joins as soon as it is found>"],
+    "deny": ["<domain, name, or @handle never to watch>"],
     "competitors": [
       {
         "name": "<Competitor>",
@@ -42,6 +61,9 @@ The competitor watch reads the project's social profile (`docs/ai/social-content
 - `networks`: which networks to watch. `content_types`: `organic` (feed posts, X and Threads posts), `ads` (Meta Ad Library), `reels_shorts` (Reels, and YouTube videos up to 180 s), `long_videos` (longer YouTube videos).
 - `ad_reached_countries`: ISO codes for the Ad Library query (default `["BR"]`). `region`: optional YouTube `regionCode` for keyword search.
 - `keywords` and `hashtags`: niche terms searched beyond the named competitors (Ad Library, YouTube, X, Threads topic tags). YouTube keyword search spends its own small daily quota: keep the list short.
+- `competitors`: optional pins, always watched even when discovery does not find them. With discovery on, leave it empty unless a competitor must never drop out.
+- `discovery`: finds and keeps the competitor list in `<output_dir>/competitors.json` (on by default). Queries come from `queries`, `keywords`, `description`, and the Allowed claims (first 8 words), at most `max_queries`. `audience_terms` raise the audience-overlap score when found in a candidate's evidence (with the region: a `.<region>` domain or a region-limited source). A candidate joins at `threshold` (0-1) with evidence from at least `min_sources` sources (web, site, ads, YouTube, Instagram, X, Threads), stays until its score falls below `drop_below` or it is unseen for `stale_days`, and leaves the file after twice `stale_days`. At most `max_competitors` are active (highest scores). `fetch_sites` reads candidates' public home pages for handles (robots.txt respected); `app_stores` adds `site:apps.apple.com` and `site:play.google.com` web queries; `max_hashtags` caps Instagram hashtag searches (Instagram allows 30 unique hashtags per 7 days per account). `ignore_domains` adds to the built-in list of non-competitor sites (encyclopedias, search engines, forums, government).
+- `allow` and `deny`: names, domains, or `@handles`. `deny` always wins, also over pins; `allow` joins a discovered candidate regardless of its score.
 - `competitors[].meta_page_id`: the Page id the Ad Library uses (from the Page's Ad Library URL, `view_all_page_id=`). Without it the competitor's ads are found only by keyword.
 - `inbox`: a folder (default layout `<inbox>/<competitor-slug>/...`: `.md` or `.txt` lines with a URL and an optional note, `.json` entries, and screenshots kept by path) or a list of entries `{ "url", "screenshot", "competitor", "network", "format", "note", "seen_at" }`. Entries older than the window (by `seen_at`, else the file date) are ignored. Keep screenshots out of public repositories when they show people.
 
@@ -49,6 +71,7 @@ The competitor watch reads the project's social profile (`docs/ai/social-content
 
 | Source | Variables | Notes |
 | --- | --- | --- |
+| Web search (discovery) | `BRAVE_SEARCH_API_KEY` | Brave Search API; without it the agent saves its own web search results to `web.json` |
 | Meta Ad Library | `META_AD_LIBRARY_TOKEN`, optional `FACEBOOK_GRAPH_VERSION` | token of an app whose user confirmed identity for the Ad Library API |
 | Instagram business discovery | `INSTAGRAM_USER_ID`, `INSTAGRAM_DISCOVERY_TOKEN` (falls back to `FACEBOOK_PAGE_ACCESS_TOKEN`) | your own Instagram professional account; competitors must be business or creator accounts |
 | YouTube Data API v3 | `YOUTUBE_API_KEY` (falls back to `GOOGLE_API_KEY`) | an API key is enough for public data |

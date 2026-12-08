@@ -5,7 +5,7 @@
 // reused from competitors. It stores links, metadata, and short excerpts only: never media and never full copy.
 // Usage:
 //   competitor-watch.mjs config --profile <md>
-//   competitor-watch.mjs collect --profile <md> [--out <items.json>] [--now ISO]
+//   competitor-watch.mjs collect --profile <md> [--out <items.json>] [--registry <competitors.json>] [--now ISO]
 //   competitor-watch.mjs build --profile <md> --items <items.json> [--analysis <analysis.json>] [--out-dir <dir>] [--now ISO]
 //   competitor-watch.mjs overlap --brief <brief.json> (--manifest <manifest.json> | --text <file|->) [--n 5]
 // Exit codes: 0 ok, 1 error or failed check, 2 usage.
@@ -54,7 +54,7 @@ export function allowedClaims(text) {
     .filter((claim) => claim && !claim.startsWith("<"));
 }
 
-const norm = (text) => String(text ?? "").normalize("NFKD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/\s+/g, " ").trim();
+export const norm = (text) => String(text ?? "").normalize("NFKD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/\s+/g, " ").trim();
 
 /** Validated competitor_watch settings with defaults, or a WatchError listing every problem. */
 export function watchConfig(params) {
@@ -74,7 +74,7 @@ export function watchConfig(params) {
     return value;
   };
   const competitors = Array.isArray(raw.competitors) ? raw.competitors : [];
-  if (!Array.isArray(raw.competitors)) errors.push("competitor_watch.competitors must be an array");
+  if (raw.competitors !== undefined && !Array.isArray(raw.competitors)) errors.push("competitor_watch.competitors must be an array");
   const names = new Set();
   competitors.forEach((competitor, index) => {
     if (!competitor?.name) errors.push(`competitor_watch.competitors[${index}].name is required`);
@@ -98,13 +98,88 @@ export function watchConfig(params) {
     region: raw.region ?? null,
     competitors: competitors.map((c) => ({ name: c.name, site: c.site ?? null, meta_page_id: c.meta_page_id ? String(c.meta_page_id) : null, threads_query: c.threads_query ?? null, handles: c.handles ?? {} })),
     inbox: raw.inbox ?? null,
+    site_domains: Array.isArray(params.site_domains) ? params.site_domains : [],
+    allow: Array.isArray(raw.allow) ? raw.allow.map(String) : [],
+    deny: Array.isArray(raw.deny) ? raw.deny.map(String) : [],
+    discovery: discoveryConfig(raw.discovery, errors),
   };
-  if (!competitors.length && !config.keywords.length && !config.hashtags.length && !config.inbox) errors.push("competitor_watch needs competitors, keywords, hashtags, or an inbox");
+  for (const key of ["allow", "deny"]) if (raw[key] !== undefined && !Array.isArray(raw[key])) errors.push(`competitor_watch.${key} must be an array of names, domains, or handles`);
+  if (!competitors.length && !config.keywords.length && !config.hashtags.length && !config.inbox && !config.discovery.enabled) errors.push("competitor_watch needs competitors, keywords, hashtags, an inbox, or discovery");
+  if (config.discovery.enabled && !config.keywords.length && !config.hashtags.length && !config.discovery.queries.length && !config.discovery.description) errors.push("competitor_watch.discovery needs keywords, hashtags, discovery.queries, or discovery.description to search with");
   if (raw.keywords !== undefined && !Array.isArray(raw.keywords)) errors.push("competitor_watch.keywords must be an array");
   if (!Array.isArray(config.ad_reached_countries) || !config.ad_reached_countries.length) errors.push("competitor_watch.ad_reached_countries must be a non-empty array of ISO country codes");
   if (config.inbox !== null && typeof config.inbox !== "string" && !Array.isArray(config.inbox)) errors.push("competitor_watch.inbox must be a folder path or a list of entries");
   if (errors.length) throw new WatchError(errors.join("\n"));
   return config;
+}
+
+export const DISCOVERY_WEIGHTS = { niche_fit: 0.4, audience_overlap: 0.2, recency: 0.2, activity: 0.2 };
+
+/** Discovery settings with defaults; problems go to errors. */
+export function discoveryConfig(raw = {}, errors = []) {
+  const d = raw ?? {};
+  const num = (key, fallback, min, max) => {
+    const value = d[key] ?? fallback;
+    if (typeof value !== "number" || Number.isNaN(value) || value < min || value > max) errors.push(`competitor_watch.discovery.${key} must be a number from ${min} to ${max}`);
+    return value;
+  };
+  const weights = { ...DISCOVERY_WEIGHTS, ...(d.weights ?? {}) };
+  if (Object.values(weights).some((w) => typeof w !== "number" || w < 0) || Object.values(weights).reduce((a, b) => a + b, 0) <= 0) errors.push("competitor_watch.discovery.weights must be non-negative numbers with a positive sum");
+  const config = {
+    enabled: d.enabled ?? true,
+    description: d.description ?? null,
+    queries: Array.isArray(d.queries) ? d.queries.filter((q) => typeof q === "string" && q.trim()) : [],
+    audience_terms: Array.isArray(d.audience_terms) ? d.audience_terms.filter((q) => typeof q === "string" && q.trim()) : [],
+    ignore_domains: Array.isArray(d.ignore_domains) ? d.ignore_domains : [],
+    max_queries: num("max_queries", 10, 1, 50),
+    max_hashtags: num("max_hashtags", 5, 0, 30),
+    threshold: num("threshold", 0.6, 0, 1),
+    min_sources: num("min_sources", 2, 1, 6),
+    drop_below: num("drop_below", 0.4, 0, 1),
+    stale_days: num("stale_days", 60, 7, 365),
+    max_competitors: num("max_competitors", 15, 1, 100),
+    fetch_sites: d.fetch_sites ?? true,
+    app_stores: d.app_stores ?? true,
+    weights,
+  };
+  if (config.drop_below > config.threshold) errors.push("competitor_watch.discovery.drop_below must not exceed threshold");
+  return config;
+}
+
+/** Whether a deny or allow entry (name, domain, or @handle) matches a competitor. */
+export function listMatches(entries, competitor) {
+  const domain = competitor.domain ?? (competitor.site ? hostOf(competitor.site) : null);
+  const handles = Object.values(competitor.handles ?? {}).map((h) => norm(String(h).replace(/^@/, "")));
+  return entries.some((entry) => {
+    const e = norm(entry);
+    if (!e) return false;
+    if (e.startsWith("@")) return handles.includes(e.slice(1));
+    if (domain && (domain === e.replace(/^www\./, "") || domain.endsWith(`.${e}`))) return true;
+    return norm(competitor.name) === e || handles.includes(e);
+  });
+}
+
+/** Host of a URL without www., or null. */
+export function hostOf(url) {
+  try {
+    return new URL(/^https?:\/\//.test(url) ? url : `https://${url}`).hostname.toLowerCase().replace(/^www\./, "");
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The competitors to collect: the profile pins plus the registry's active competitors, minus the deny list.
+ * Each has origin "pinned" or "discovered" and, for discovered ones, the registry confidence.
+ */
+export function effectiveCompetitors(config, registry) {
+  const pinned = config.competitors.filter((c) => !listMatches(config.deny, c)).map((c) => ({ ...c, origin: "pinned" }));
+  const names = new Set(pinned.map((c) => norm(c.name)));
+  const domains = new Set(pinned.map((c) => (c.site ? hostOf(c.site) : null)).filter(Boolean));
+  const discovered = (registry?.competitors ?? [])
+    .filter((c) => c.status === "active" && !listMatches(config.deny, c) && !names.has(norm(c.name)) && !(c.domain && domains.has(c.domain)))
+    .map((c) => ({ name: c.name, site: c.site ?? (c.domain ? `https://${c.domain}` : null), meta_page_id: c.meta_page_id ?? null, threads_query: null, handles: c.handles ?? {}, origin: "discovered", confidence: c.confidence ?? null }));
+  return [...pinned, ...discovered];
 }
 
 // ---------- helpers ----------
@@ -149,7 +224,7 @@ function competitorByHandle(config, network, handle) {
 }
 
 /** Fetch JSON; errors carry the status and the API's message, never the URL (it may hold a token). */
-async function getJson(fetchImpl, url, label) {
+export async function getJson(fetchImpl, url, label) {
   const response = await fetchImpl(url, { headers: { accept: "application/json" } });
   let body = null;
   try {
@@ -164,7 +239,7 @@ async function getJson(fetchImpl, url, label) {
   return body ?? {};
 }
 
-const qs = (params) => Object.entries(params).filter(([, v]) => v !== undefined && v !== null && v !== "").map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`).join("&");
+export const qs = (params) => Object.entries(params).filter(([, v]) => v !== undefined && v !== null && v !== "").map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`).join("&");
 
 function makeItem(config, fields) {
   const item = {
@@ -519,7 +594,8 @@ export function collectInbox(config, { root, since }) {
 const COLLECTORS = { meta_ads: collectMetaAds, instagram: collectInstagram, youtube: collectYouTube, x: collectX, threads: collectThreads, inbox: collectInbox };
 
 /** Runs every source; a source without credentials is skipped, a failing request is reported and the rest go on. */
-export async function collect(config, { env = process.env, fetchImpl = fetch, now = new Date(), root = process.cwd(), collectors = COLLECTORS } = {}) {
+export async function collect(baseConfig, { env = process.env, fetchImpl = fetch, now = new Date(), root = process.cwd(), collectors = COLLECTORS, registry = null } = {}) {
+  const config = { ...baseConfig, competitors: effectiveCompetitors(baseConfig, registry) };
   const since = new Date(now.getTime() - config.lookback_days * DAY);
   const sources = {};
   const accounts = {};
@@ -553,7 +629,10 @@ export async function collect(config, { env = process.env, fetchImpl = fetch, no
     warnings.push(`kept the ${config.max_items} most recent of ${items.length} items (max_items)`);
     items = items.slice(0, config.max_items);
   }
-  return { schema_version: 1, generated_at: now.toISOString(), window: { since: since.toISOString(), until: now.toISOString(), lookback_days: config.lookback_days }, sources, accounts, warnings, items };
+  const last = registry?.history?.at(-1);
+  const discovery = registry ? { updated_at: registry.updated_at ?? null, added: last && new Date(last.at) >= since ? last.added : [], dropped: last && new Date(last.at) >= since ? last.dropped : [], active: config.competitors.filter((c) => c.origin === "discovered").length } : null;
+  const competitors = config.competitors.map((c) => ({ name: c.name, site: c.site ?? null, origin: c.origin, confidence: c.confidence ?? null }));
+  return { schema_version: 1, generated_at: now.toISOString(), window: { since: since.toISOString(), until: now.toISOString(), lookback_days: config.lookback_days }, sources, accounts, warnings, competitors, discovery, items };
 }
 
 // ---------- brief ----------
@@ -608,14 +687,16 @@ export function buildBrief(collection, analysis, { config, claims, now = new Dat
   };
   const items = collection.items.map(annotate);
   const weeks = Math.max(collection.window.lookback_days / 7, 1 / 7);
-  const names = [...config.competitors.map((c) => c.name)];
-  const competitors = names.map((name) => {
+  const roster = collection.competitors ?? config.competitors.map((c) => ({ name: c.name, site: c.site ?? null, origin: "pinned", confidence: null }));
+  const competitors = roster.map(({ name, site, origin, confidence }) => {
     const own = items.filter((item) => item.competitor === name);
     const organic = own.filter((item) => item.content_type !== "ads");
     const cadence = Object.fromEntries(Object.entries(countBy(organic, "network")).map(([network, count]) => [network, round(count / weeks)]));
     return {
       name,
-      site: config.competitors.find((c) => c.name === name)?.site ?? null,
+      site,
+      origin,
+      confidence,
       accounts: collection.accounts?.[name] ?? {},
       totals: { observations: own.length, ads: own.length - organic.length, active_ads: own.filter((item) => item.format === "ad" && item.meta?.active).length },
       formats: countBy(own, "format"),
@@ -659,6 +740,7 @@ export function buildBrief(collection, analysis, { config, claims, now = new Dat
     warnings,
     competitors,
     unattributed,
+    discovery: collection.discovery ?? null,
     themes: (a.themes ?? []).map((theme) => ({ theme: theme.theme, competitors: theme.competitors ?? [], evidence: (theme.evidence ?? []).filter((id) => ids.has(id)) })),
     gaps: (a.gaps ?? []).map((gap) => ({ gap: gap.gap, evidence: (gap.evidence ?? []).filter((id) => ids.has(id)) })),
     counter_angles,
@@ -671,6 +753,12 @@ const MD = {
   pt: { title: "Brief competitivo", window: "Janela", valid: "Válido até", status: "Situação", sources: "Fontes", source: "Fonte", count: "Itens", reason: "Motivo", competitor: "Concorrente", formats: "Formatos", cadence: "Cadência (por semana)", engagement: "Engajamento médio", ads: "Anúncios (ativos)", hooks: "Ganchos", offers: "Ofertas", seen: "Visto", none: "nada coletado", keywords: "Busca por termos", themes: "Temas recorrentes", gaps: "Lacunas", counters: "Contra-ângulos", angle: "Ângulo", claim: "Afirmação permitida", answers: "Responde a", format: "Formato", timing: "Momento", rejected: "Ângulos rejeitados", warnings: "Avisos", rule: "Trechos são citações curtas só para análise. Nunca reutilize frases, ganchos ou layouts dos concorrentes; os contra-ângulos usam só as afirmações permitidas do perfil." },
   en: { title: "Competitive brief", window: "Window", valid: "Valid until", status: "Status", sources: "Sources", source: "Source", count: "Items", reason: "Reason", competitor: "Competitor", formats: "Formats", cadence: "Cadence (per week)", engagement: "Average engagement", ads: "Ads (active)", hooks: "Hooks", offers: "Offers", seen: "Seen", none: "nothing collected", keywords: "Keyword search", themes: "Recurring themes", gaps: "Gaps", counters: "Counter-angles", angle: "Angle", claim: "Allowed claim", answers: "Answers", format: "Format", timing: "Timing", rejected: "Rejected angles", warnings: "Warnings", rule: "Excerpts are short quotes for analysis only. Never reuse competitors' phrases, hooks, or layouts; counter-angles use only the profile's Allowed claims." },
 };
+
+const DISCOVERY_MD = {
+  pt: { heading: "Concorrentes descobertos", added: "Novos", dropped: "Removidos", active: "Ativos descobertos", none: "nenhum", pinned: "fixado no perfil", discovered: (c) => `descoberto (confiança ${c})` },
+  en: { heading: "Discovered competitors", added: "New", dropped: "Dropped", active: "Active discovered", none: "none", pinned: "pinned in the profile", discovered: (c) => `discovered (confidence ${c})` },
+};
+const changeList = (list, none) => (list?.length ? list.map((c) => `${c.name}${c.reason ? ` (${c.reason})` : c.confidence !== undefined ? ` (${c.confidence})` : ""}`).join("; ") : none);
 
 const cell = (text) => String(text ?? "").replace(/\|/g, "\\|").replace(/\n/g, " ");
 const pairs = (object) => Object.entries(object ?? {}).map(([k, v]) => `${k} ${typeof v === "object" ? v.average : v}`).join(", ") || "-";
@@ -686,9 +774,11 @@ export function briefMarkdown(brief) {
   const l = String(brief.language).toLowerCase().startsWith("pt") ? MD.pt : MD.en;
   const lines = [`# ${l.title} (${brief.generated_at.slice(0, 10)})`, "", `<!-- competitive-brief:v1 generated_at=${brief.generated_at} valid_until=${brief.valid_until} -->`, "", `${l.window}: ${brief.window.since.slice(0, 10)}..${brief.window.until.slice(0, 10)}. ${l.valid}: ${brief.valid_until.slice(0, 10)}. ${l.status}: ${brief.status}.`, "", `> ${l.rule}`, "", `## ${l.sources}`, "", `| ${l.source} | ${l.status} | ${l.count} | ${l.reason} |`, "|---|---|---|---|"];
   for (const [name, source] of Object.entries(brief.sources)) lines.push(`| ${name} | ${source.status} | ${source.count} | ${cell(source.reason ?? (source.errors ?? []).join("; ") ?? "")} |`);
+  const d = String(brief.language).toLowerCase().startsWith("pt") ? DISCOVERY_MD.pt : DISCOVERY_MD.en;
+  if (brief.discovery) lines.push("", `## ${d.heading}`, "", `- ${d.added}: ${changeList(brief.discovery.added, d.none)}`, `- ${d.dropped}: ${changeList(brief.discovery.dropped, d.none)}`, `- ${d.active}: ${brief.discovery.active}`);
   const head = `| id | ${l.seen} | link | ${l.format} | excerpt | hook |`;
   for (const competitor of brief.competitors) {
-    lines.push("", `## ${competitor.name}`, "");
+    lines.push("", `## ${competitor.name}`, "", `_${competitor.origin === "discovered" ? d.discovered(competitor.confidence) : d.pinned}_${competitor.site ? ` · ${competitor.site}` : ""}`, "");
     if (!competitor.observations.length) {
       lines.push(l.none);
       continue;
@@ -748,7 +838,7 @@ export function isMain(metaUrl) {
   }
 }
 
-const USAGE = "usage: competitor-watch.mjs config --profile <md> | collect --profile <md> [--out <items.json>] [--now ISO] | build --profile <md> --items <items.json> [--analysis <analysis.json>] [--out-dir <dir>] [--now ISO] | overlap --brief <brief.json> (--manifest <manifest.json> | --text <file|->) [--n 5]\n";
+const USAGE = "usage: competitor-watch.mjs config --profile <md> | collect --profile <md> [--out <items.json>] [--registry <competitors.json>] [--now ISO] | build --profile <md> --items <items.json> [--analysis <analysis.json>] [--out-dir <dir>] [--now ISO] | overlap --brief <brief.json> (--manifest <manifest.json> | --text <file|->) [--n 5]\n";
 
 export async function main(argv, { out = process.stdout, err = process.stderr, env = process.env, fetchImpl = fetch, root = process.cwd(), stdin = () => readFileSync(0, "utf8") } = {}) {
   const [command] = argv;
@@ -765,7 +855,9 @@ export async function main(argv, { out = process.stdout, err = process.stderr, e
     }
     if (command === "collect" && value("profile")) {
       const config = watchConfig(readProfile(value("profile")).params);
-      const collection = await collect(config, { env, fetchImpl, now, root });
+      const registryPath = value("registry") ?? join(root, config.output_dir, "competitors.json");
+      const registry = existsSync(registryPath) ? JSON.parse(readFileSync(registryPath, "utf8")) : null;
+      const collection = await collect(config, { env, fetchImpl, now, root, registry });
       const path = value("out") ?? join(root, config.output_dir, localDate(now, config.timezone), "items.json");
       mkdirSync(dirname(path), { recursive: true });
       writeFileSync(path, `${JSON.stringify(collection, null, 2)}\n`);

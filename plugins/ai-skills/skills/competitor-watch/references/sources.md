@@ -35,6 +35,18 @@ Every source is an official API or a person forwarding what they saw. Respect ea
 - Access: `threads_basic` and `threads_keyword_search`. Until Meta approves `threads_keyword_search` for the app, results include only the token owner's own posts. 2,200 queries per user per rolling 24 hours.
 - Limits: no engagement counts for other people's posts; replies are dropped.
 
+## Discovery sources
+
+Discovery (`scripts/discover.mjs`) uses the sources below with the same credentials, plus web search and public home pages. It stores evidence links, dates, and short excerpts only.
+
+- **Web search**: the [Brave Search API](https://api-dashboard.search.brave.com/app/documentation/web-search/get-started) (`GET https://api.search.brave.com/res/v1/web/search`, header `X-Subscription-Token: <BRAVE_SEARCH_API_KEY>`, `q`, `country` from `region`, `search_lang`, `count` up to 20; results in `web.results[].url`, `title`, `description`). Without the key, the agent runs its own web search tool for the printed queries and passes the results with `--web`. In CI the tool must be allowed for the agent; when it is not and there is no key, web search is skipped.
+- **App stores**: through web search with `site:apps.apple.com` and `site:play.google.com`. The iTunes Search API is not used: its terms allow it only for promoting store content.
+- **Home pages**: `GET https://<domain>/robots.txt`, then `GET https://<domain>/` only when robots.txt does not disallow `/` for all agents. The page's title, description, `og:site_name`, and links to social profiles are kept; nothing else is crawled.
+- **Meta Ad Library**: `ads_archive` with `search_terms`, `fields=id,page_id,page_name,ad_creative_bodies,ad_creative_link_captions,ad_delivery_start_time`; the advertiser's site comes from a link caption that is a domain.
+- **YouTube**: `search.list` (`type=video`, `publishedAfter` = `stale_days` back, `regionCode`, `relevanceLanguage`; at most 5 queries, one call each from the search quota), then `channels.list` (`part=snippet,statistics`, up to 50 ids) for the `customUrl` handle and site links in the channel description.
+- **Instagram hashtags**: `GET /ig_hashtag_search?user_id=<INSTAGRAM_USER_ID>&q=<tag>`, then `GET /<hashtag id>/top_media?user_id=<INSTAGRAM_USER_ID>&fields=id,caption,comments_count,like_count,media_type,permalink,timestamp`. Needs the Instagram Public Content Access feature; at most 30 unique hashtags per 7 days; media owners and usernames are not returned, so only accounts @mentioned in captions become candidates ([reference](https://developers.facebook.com/docs/instagram-platform/instagram-graph-api/reference/ig-hashtag-search)).
+- **X** and **Threads**: the same search endpoints as collection, by keyword; X adds `user.fields=username,name,url,entities` for the author's site. A Threads username is the same account as the Instagram username, so the two merge.
+
 ## Manual inbox
 
 Links and screenshots a person forwarded, from the `inbox` folder or list. Use it for what no API covers: Facebook organic Page posts (reading other Pages needs Meta's restricted Page Public Content Access), LinkedIn company posts (LinkedIn's API only reads organizations you administer), Stories, Brazil-only commercial ads, and anything seen elsewhere. The watch never opens the links; the analysis may read a screenshot to describe the move, and the brief keeps only its path.
