@@ -170,7 +170,9 @@ async function repeatOne(entry, { manifest, manifestDir, manifestPath, client, e
   client.maxCalls = client.calls + Math.min(callBudget - client.calls, dailyCalls - spentToday - client.calls);
   const commentary = littleText(composeText(entry, "linkedin", manifest.language));
   if (open) {
-    const existing = await findExisting(client, commentary, { at: open.published_at, extra: open.extra });
+    // The item's own post and earlier repetitions have the same text: they are never this repetition.
+    const known = new Set([manifest.state[entry.id].remote_id, ...(manifest.state[entry.id].history ?? []).map((past) => past.post_id)].filter(Boolean));
+    const existing = (await client.recentPosts(20)).find((post) => !known.has(post.id) && matchesAttempt(post, { commentary, previous: { at: open.published_at, extra: open.extra } })) ?? null;
     if (existing) {
       settleRepeat(open, { status: "published", post_id: existing.id, url: postUrl(existing.id), error: null, extra: { resolved: "found by read-back", api_calls: (open.extra?.api_calls ?? 0) + client.calls - before } }, now);
       save();

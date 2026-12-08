@@ -509,3 +509,40 @@ test("review commands accept publish and republish next to adjust and approve, w
   assert.deepEqual(commands({}), { adjust: "/adjust", approve: "/aprove", publish: "/publicar", republish: "/republicar" });
   assert.deepEqual(commands({ commands: { publish: "/publish", republish: "/republish" } }), { adjust: "/adjust", approve: "/aprove", publish: "/publish", republish: "/republish" });
 });
+
+test("read-back of an open repeat never takes the item's own post or an earlier repetition for it", async () => {
+  const x = setup("x", [item({ id: "a", date: "2026-11-20", ...post })], { state: { a: done({ history: [{ trigger: "repeat", status: "published", post_id: "P1", url: null, published_at: PAST }, { trigger: "repeat", status: "unknown", post_id: null, url: null, published_at: NOW.toISOString(), extra: { sent_at: NOW.toISOString() } }] }) } });
+  const xFetch = fakeFetch([
+    [(url) => url === "https://api.x.com/2/users/me", () => ({ data: { id: "U1" } })],
+    [(url) => url.startsWith("https://api.x.com/2/users/U1/tweets"), () => ({ data: ["orig", "P1"].map((id) => ({ id, text: "Fechou o mês?", created_at: NOW.toISOString() })) })],
+    [(url) => url === "https://api.x.com/2/tweets", () => json({ data: { id: "P8" } }, 201)],
+  ]);
+  const out = sink();
+  await publishX(x.data, { manifestDir: x.dir, manifestPath: x.path, client: new XClient({ token: "x", fetchImpl: xFetch }), execute: true, now: NOW, item: "a", repeat: true, out });
+  assert.equal(out.text(), "repeat: a https://x.com/i/web/status/P8\n");
+  assert.deepEqual(history(x).map((entry) => [entry.status, entry.post_id]), [["published", "P1"], ["failed", null], ["published", "P8"]]);
+
+  const li = setup("linkedin", [item({ id: "a", date: "2026-11-20", ...post })], { state: { a: done({ remote_id: "urn:li:share:1", history: [{ trigger: "repeat", status: "unknown", post_id: null, url: null, published_at: NOW.toISOString(), extra: { sent_at: NOW.toISOString() } }] }) } });
+  const commentary = littleText(composeText(li.data.items[0], "linkedin", "pt-BR"));
+  const liFetch = fakeFetch([
+    [(url) => url.includes("/rest/posts?author="), () => ({ elements: [{ id: "urn:li:share:1", commentary, createdAt: NOW.getTime() }] })],
+    [(url, call) => url.endsWith("/rest/posts") && call.method === "POST", () => new Response("", { status: 201, headers: { "x-restli-id": "urn:li:share:7010" } })],
+  ]);
+  await publishLinkedin(li.data, { manifestDir: li.dir, manifestPath: li.path, client: new LinkedInClient({ token: "li", version: "202610", fetchImpl: liFetch, organizationId: "42" }), execute: true, now: NOW, item: "a", repeat: true, pollMs: 1, timeoutMs: 1000, out: sink() });
+  assert.deepEqual(history(li).map((entry) => [entry.status, entry.post_id]), [["failed", null], ["published", "urn:li:share:7010"]]);
+});
+
+test("X repeat: a self-reply without an answer says to check first; a refused one says to reply by hand", async () => {
+  for (const [mode, message, reply] of [["network", /got no answer, so it may be live: check the replies/, "unknown"], ["refuse", /X refused the self-reply with the link \(reply to .* by hand\)/, "failed"]]) {
+    const s = setup("x", [item({ id: "a", date: "2026-11-20", ...post, link: "https://example.com/?utm_source=x&utm_medium=social&utm_campaign=c", options: { link_in_reply: true } })], { state: { a: done() } });
+    const fetchImpl = fakeFetch([[(url) => url === "https://api.x.com/2/tweets", (url, call) => (JSON.parse(call.body).reply ? (mode === "network" ? Promise.reject(new Error("ECONNRESET")) : json({ detail: "forbidden" }, 403)) : json({ data: { id: "P5" } }, 201))]]);
+    await assert.rejects(publishX(s.data, { manifestDir: s.dir, manifestPath: s.path, client: new XClient({ token: "x", fetchImpl }), execute: true, now: NOW, item: "a", repeat: true, out: sink() }), message);
+    assert.equal(history(s)[0].status, "published");
+    assert.equal(history(s)[0].extra.reply, reply);
+  }
+});
+
+test("YouTube does not count manual hand-outs toward the API upload limit", () => {
+  const data = manifest("youtube", [short("a")], { state: { a: done({ status: "manual", at: PAST, history: [{ trigger: "repeat", status: "manual", post_id: null, url: null, published_at: NOW.toISOString(), package: "manual/a.repeat-1.json" }] }) } });
+  assert.equal(uploadsInLast24h(data, NOW), 0);
+});

@@ -43,7 +43,7 @@ export function videoResource(item, { language } = {}) {
 /** Uploads in the last 24 hours: items (at their upload, not when a scheduled video went public early) and repetitions. */
 export function uploadsInLast24h(manifest, now) {
   const items = Object.values(manifest.state ?? {}).filter((entry) => ["scheduled", "published"].includes(entry.status) && now.getTime() - Date.parse(entry.extra?.uploaded_at ?? entry.at) < 24 * 3600 * 1000).length;
-  return items + repeatsInLast24h(manifest, now).filter((entry) => entry.status !== "failed" || entry.post_id).length;
+  return items + repeatsInLast24h(manifest, now).filter((entry) => entry.status !== "manual" && (entry.status !== "failed" || entry.post_id)).length;
 }
 
 async function resumableUpload(fetchImpl, token, url, metadata, bytes, contentType) {

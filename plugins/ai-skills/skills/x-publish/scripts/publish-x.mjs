@@ -145,7 +145,9 @@ async function repeatOne(entry, { manifest, manifestDir, manifestPath, client, e
   let record = null;
   let result = null;
   if (open) {
-    const found = (await client.recentPosts(20)).find((post) => matchesPost(post, { text: composeText(entry, "x"), previous: { at: open.published_at, extra: open.extra } }));
+    // The item's own post and earlier repetitions have the same text: they are never this repetition.
+    const known = new Set([manifest.state[entry.id].remote_id, ...(manifest.state[entry.id].history ?? []).map((past) => past.post_id)].filter(Boolean));
+    const found = (await client.recentPosts(20)).find((post) => !known.has(post.id) && matchesPost(post, { text: composeText(entry, "x"), previous: { at: open.published_at, extra: open.extra } }));
     if (found) {
       record = settleRepeat(open, { status: "published", post_id: found.id, url: postUrl(found.id), error: null, extra: { resolved: "found by read-back" } }, now);
       result = { remote_id: found.id, url: postUrl(found.id) };
@@ -180,9 +182,12 @@ async function repeatOne(entry, { manifest, manifestDir, manifestPath, client, e
       save();
       out.write(`replied: ${entry.id} (${id}) with the link\n`);
     } catch (error) {
-      settleRepeat(record, { extra: { reply_error: error.message } }, now);
+      const refused = error.status >= 400 && error.status < 500;
+      settleRepeat(record, { extra: { reply: refused ? "failed" : "unknown", reply_error: error.message } }, now);
       save();
-      throw new PublishError(`${entry.id}: repeated, but the self-reply with the link failed (reply to ${result.url} by hand): ${error.message}`);
+      throw new PublishError(refused
+        ? `${entry.id}: repeated, but X refused the self-reply with the link (reply to ${result.url} by hand): ${error.message}`
+        : `${entry.id}: repeated, but the self-reply with the link got no answer, so it may be live: check the replies to ${result.url} before replying by hand: ${error.message}`);
     }
   }
   return [entry.id];
