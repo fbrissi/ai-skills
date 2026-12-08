@@ -24,17 +24,31 @@ const placeholder: ShortProps = {
     ],
 };
 
-// 9:16 only: Shorts and Reels. render.mjs passes the real props with --props.
+// "Short": 9:16 for Shorts and Reels. "Video": 16:9 for long-form YouTube (format landscape). render.mjs passes the
+// real props with --props.
 export const RemotionRoot = () => (
-    <Composition
-        id="Short"
-        component={Short}
-        schema={shortSchema}
-        durationInFrames={75}
-        fps={FPS}
-        width={1080}
-        height={1920}
-        defaultProps={placeholder}
-        calculateMetadata={calculateMetadata}
-    />
+    <>
+        <Composition
+            id="Short"
+            component={Short}
+            schema={shortSchema}
+            durationInFrames={75}
+            fps={FPS}
+            width={1080}
+            height={1920}
+            defaultProps={placeholder}
+            calculateMetadata={calculateMetadata}
+        />
+        <Composition
+            id="Video"
+            component={Short}
+            schema={shortSchema}
+            durationInFrames={75}
+            fps={FPS}
+            width={1920}
+            height={1080}
+            defaultProps={{ ...placeholder, format: "landscape" as const }}
+            calculateMetadata={calculateMetadata}
+        />
+    </>
 );

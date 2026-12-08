@@ -1,12 +1,13 @@
 ---
 name: social-content-plan
 description: >-
-  Plan the next batch of organic social posts for Facebook, Instagram, or
-  YouTube from the project's social profile: dated slots from its days, times,
-  time zone, blackout dates, and calendar hooks, then one brief per slot built
-  only from claims the profile sources support, and a skeleton batch manifest.
-  Use when an agent, a scheduled job, or the user asks to plan, prepare, or
-  start next week's social posts, Reels, or Shorts.
+  Plan the next batch of organic social posts for Facebook, Instagram, YouTube
+  (Shorts and long-form), LinkedIn, X, or Threads from the project's social
+  profile: dated slots from its days, times, time zone, blackout dates, and
+  calendar hooks, then one brief per slot built only from claims the profile
+  sources support, and a skeleton batch manifest. Use when an agent, a scheduled
+  job, or the user asks to plan, prepare, or start next week's social posts,
+  Reels, or Shorts.
 ---
 # Social content plan
 
@@ -14,23 +15,32 @@ Turn the profile into a dated, fact-checked plan and a skeleton manifest. Never 
 
 ## Inputs
 
-- **Platform**: `facebook`, `instagram`, or `youtube`.
+- **Platform**: `facebook`, `instagram`, `youtube`, `linkedin`, `x`, or `threads`.
 - **Profile**: default `docs/ai/social-content.md`. Without it, stop: in a non-interactive run say which file is missing and that [references/social-profile-template.md](references/social-profile-template.md) is the template; interactively, offer to create it from the template with the user's answers.
 - **Window**: start date (default the Monday after today in the profile time zone) and length (default 7 days).
 - **Campaign brief**: the profile's `campaign_brief` (optional): a file with the campaign's requests and an `## Assets` section of stock music, sound effects, photos, and video clips the project chose, with license evidence ([references/campaign-assets.md](references/campaign-assets.md)).
+- **Competitive brief**: the profile's `competitive_brief` (optional): the latest brief of the `competitor-watch` skill (competitor moves, gaps, and counter-angles).
 - **Batch directory**: default `<batches_dir>/<platform>/<publication date>-<platform>` (`batches_dir` from the profile, default `social/batches`).
 
 ## 1. Slots
 
 ```bash
-node <skill-dir>/scripts/plan-slots.mjs --profile docs/ai/social-content.md --platform <platform> [--start YYYY-MM-DD] [--days 7] --init <batch-dir> [--previous <previous batch>/manifest.json]
+node <skill-dir>/scripts/plan-slots.mjs --profile docs/ai/social-content.md --platform <platform> [--start YYYY-MM-DD] [--days 7] --init <batch-dir> [--previous <previous batch>/manifest.json] [--themes-from <other batch>/manifest.json]
 ```
 
 It prints JSON with `slots` (date, time, `publish_at` with offset; `null` on Instagram), `skipped` (blackout dates and holidays the profile lists), `hooks` (calendar hooks in the window, with sources), `defaults` (scheduled, visibility, formats, images, video), and `warnings`, and writes `<batch-dir>/manifest.json` with one empty item per slot. It refuses to overwrite an existing manifest: adjust that batch instead. When the profile sets `video.tts.voices`, pass the most recent earlier batch manifest of the same platform as `--previous`: video items (`reel`, `short`, `video`) get a `voice` in publish order, and with several voices and `rotation: "alternate"` the first one is not the voice that batch's last narrated item used (the first batch starts with `voices[0]`). If you change an item's type, keep the alternation by hand; the video spec takes the item's `voice`. No slots means nothing to plan; report it and stop.
 
+Platform specifics:
+
+- **YouTube long-form**: `platforms.youtube.long_form` (`days`, `times`, `per_batch`, `min_seconds`, `max_seconds`) adds `video` slots at their own cadence (for example two per week) besides the Shorts slots of `days` and `times`; `defaults.long_form` carries the length bounds. Without it, a `video` in `formats` just rotates with the other formats.
+- **X and Threads**: text-first platforms (`formats` default `post`; also `photo`, `carousel`, and on X `video`). X posts fit 280 characters as X counts them (each link 23), Threads posts 500. `platforms.x.link_in_reply: true` marks every X item `options.link_in_reply`: the publisher sends the link in a self-reply. Pass the same week's batch of another platform as `--themes-from`: the plan lists its `themes` (date, theme, link, sources), and the X and Threads briefs retell them in the platform's short form instead of inventing new themes.
+- **Manual publishing**: `defaults.publishing` is the platform's `publishing` (`api` or `manual`); planning and review are the same either way.
+
 ## 2. Briefs
 
 When the profile sets `campaign_brief`, read it first and validate its assets (`node <skill-dir>/scripts/social-assets.mjs validate --assets <campaign_brief>`; an invalid brief, such as an asset with `content_id: true`, stops the plan until the project fixes it). Follow its requests within the profile's rules: Allowed and Forbidden claims, blackout dates, and the copy guard always win over the brief, and a request they forbid is reported, not followed. Never search for or choose stock assets yourself: the brief's are the only ones.
+
+When the profile sets `competitive_brief`, read it unless it is missing or its `valid_until` (in its `competitive-brief:v1` comment) has passed; report a stale or missing brief and plan without it. Use its counter-angles, gaps, formats, and timing to choose angles and formats, always through the counter-angle's Allowed claim and within the profile's rules. Never reuse a competitor's phrase, hook, or layout. Add `Counters: <angle id> (<competitor>: <item ids>)` as a line of `notes` for each item that answers one, and after the copy is written run `competitor-watch.mjs overlap --brief <the brief's .json twin> --manifest <manifest>` from that skill (by hand against the brief's excerpts when it is not installed).
 
 Read the profile's Brand, Audience, Goal, Offer, Allowed claims, Forbidden claims, Sources, and Voice sections, and the previous four batches of the same platform when they exist (avoid repeating a theme, an opening line, or an image from them).
 
@@ -39,7 +49,8 @@ For each slot, write a brief before any copy:
 - **Theme** (kebab-case, used in the UTM campaign) and the reader's problem it speaks to.
 - **Claims** it will make, each with its source from the profile. A claim without a source is dropped, not softened. Read the source file or URL to confirm it says what the claim says.
 - **Hook** when the slot's date has a calendar hook; cite the hook's source.
-- **Format** from `defaults.formats` (rotate; at most one offer-led item per batch unless the profile says otherwise) and the **media** it needs: a card from `image-cards`, a short from `video-shorts`, or none.
+- **Format** from `defaults.formats` (rotate; at most one offer-led item per batch unless the profile says otherwise; long-form `video` slots keep their type) and the **media** it needs: a card from `image-cards`, a short or a long-form video from `video-shorts`, or none.
+- **Search intent** (YouTube long-form only): the question or task a viewer types into search that the video answers ("como emitir nota fiscal de serviço recorrente"), which the title and the chapters follow.
 - **Assets** from the campaign brief that fit the item, by id (a `music` track or `sfx` for a video, a `video` clip for a non-product scene, a `photo` for a card), following each asset's `use`. Without a fitting asset, use the profile's music library and real screens. Stock photos and clips never replace a product screen. Download them with `drive.mjs download-assets --assets <campaign_brief>` (in `video-shorts` and `social-review`).
 - **Link** to a `site_domains` page with the profile UTM (`utm_source`, `utm_medium`, `utm_campaign`), the UTM before any `#anchor`.
 - **Creative brief**: who and when, the insight in the audience's words, the single-minded message, the pillar, the angle, a concrete scene, the proof (a claim above), and the call to action, following [references/creative-method.md](references/creative-method.md) (load it now). Spread angles, pillars, and offer-led closings across the batch.

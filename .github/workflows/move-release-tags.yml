@@ -1,0 +1,55 @@
+name: Move Release Tags
+
+# Moves `vX` and `vX.Y` to a stable release `vX.Y.Z` with scripts/move-release-tags.sh. The release workflows call it
+# after each release; dispatch it by hand to check a version with a dry run (the default) or to repair the moving tags.
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: Released version, for example v0.25.2.
+        required: true
+        type: string
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Released version, for example v0.25.2. Its tag must exist.
+        required: true
+        type: string
+      dry_run:
+        description: Print what would move and push nothing.
+        required: false
+        type: boolean
+        default: true
+
+permissions: {}
+
+concurrency:
+  group: move-release-tags-${{ github.repository }}
+  cancel-in-progress: false
+
+jobs:
+  move:
+    name: Move vX and vX.Y
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 0
+
+      - name: Move the tags
+        env:
+          VERSION: ${{ inputs.version }}
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
+        run: |
+          set -euo pipefail
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git fetch --force --tags origin
+          args=("$VERSION")
+          if [ "$DRY_RUN" = 'true' ]; then
+            args+=(--dry-run)
+          fi
+          scripts/move-release-tags.sh "${args[@]}" | tee -a "$GITHUB_STEP_SUMMARY"

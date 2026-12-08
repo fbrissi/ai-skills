@@ -5,8 +5,9 @@ description: >-
   company Page with the Community Management API: text and link posts, single
   images, multi-image posts, and videos uploaded through the Images and Videos
   APIs, with a read-back duplicate check, a daily call budget, and idempotent
-  state. LinkedIn has no scheduling API, so a cron runs it. Use when a scheduled
-  job or the user publishes approved LinkedIn content.
+  state; or, in manual mode, a ready-to-paste package for a person. LinkedIn has
+  no scheduling API, so a cron runs it. Use when a scheduled job or the user
+  publishes approved LinkedIn content.
 ---
 # LinkedIn publish
 
@@ -26,7 +27,7 @@ node <skill-dir>/scripts/publish-linkedin.mjs <batch-dir>/manifest.json         
 node <skill-dir>/scripts/publish-linkedin.mjs <batch-dir>/manifest.json --execute
 ```
 
-Flags: `--max N` (items per run, default 1), `--item <id>` (that item, even if not yet due), `--call-budget N` (calls per run, default 100), `--daily-calls N`, `--poll-seconds`, `--timeout-seconds` (media processing wait, default 5 s and 900 s), `--now <ISO>`.
+Flags: `--max N` (items per run, default 1), `--item <id>` (that item, even if not yet due), `--call-budget N` (calls per run, default 100), `--daily-calls N`, `--poll-seconds`, `--timeout-seconds` (media processing wait, default 5 s and 900 s), `--now <ISO>`, `--profile <profile.md>`, `--manual`, `--package-dir <dir>`.
 
 Due items, in manifest order: not yet published, and with `date` on or before today in the batch time zone (or `publish_at` passed when it is set).
 
@@ -49,6 +50,12 @@ A `failed` item is retried by the next runs; after 3 failed attempts (`state.<id
 
 The read-back only accepts a recent post with the same commentary, created after the attempt's first post (`extra.sent_at`, which later runs never move), and carrying the attempt's media URNs, so an older post with the same text never counts.
 
+## Manual mode
+
+With `platforms.linkedin.publishing: "manual"` in the profile (read through `--profile docs/ai/social-content.md`) or `--manual`, the run calls no API and needs no credentials: for each due item (`--max`, default 1) it writes `<batch-dir>/manual/<item-id>.json` and `.md` (or `--package-dir <dir>`) with the final text, the link with its UTM and where it goes, the media paths and Drive links, and the AI label to switch on, records the item as `manual` (never handed out again), and prints `manual: <id> package <path>`. The workflow delivers the package to a person, who posts it by hand.
+
+Use it while LinkedIn reviews the app's Community Management API access: plan and review the batch normally, and switch `publishing` back to `"api"` (or remove it) once access is approved.
+
 ## AI disclosure
 
 LinkedIn has no API flag for AI content and shows its C2PA label only for media with Content Credentials. When an item has `ai_audio` or `synthetic_media`, the text gets a plain disclosure (default "Narração com voz sintética (Piper TTS)." in Portuguese, or "(Azure AI Speech)" when `ai_audio_engine` is `azure`; override with `options.ai_disclosure`).
@@ -56,11 +63,12 @@ LinkedIn has no API flag for AI content and shows its C2PA label only for media 
 ## Rules
 
 - Never publish an unapproved batch, never publish twice (state decides), never print tokens.
-- `platforms.linkedin.enabled` stays false in the profile until LinkedIn approves the Community Management API for the app.
+- Without API access, set `platforms.linkedin.publishing: "manual"` instead of keeping the platform disabled.
 
 ## Output
 
 ```text
 published: <item-id> (<urn>) https://www.linkedin.com/feed/update/<urn>/
+manual: <item-id> package <path>
 nothing due | call budget reached (run <n>/<budget>, 24 h <n>/<limit>): <item-id> waits for the next run
 ```

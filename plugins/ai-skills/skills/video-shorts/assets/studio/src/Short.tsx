@@ -1,21 +1,59 @@
 import { loadFont } from "@remotion/fonts";
 import { Audio, Video } from "@remotion/media";
+import { createContext, useContext } from "react";
 import { AbsoluteFill, Easing, Img, Sequence, Series, interpolate, staticFile, useCurrentFrame, useVideoConfig } from "remotion";
 import type { Brand, SceneProps, ShortProps } from "./schema";
 
 const clamp = { extrapolateLeft: "clamp", extrapolateRight: "clamp" } as const;
 const ease = { ...clamp, easing: Easing.bezier(0.16, 1, 0.3, 1) } as const;
 
-// 1080x1920 layout. Keep text out of the top 250 px and bottom 400 px, where Shorts and Reels draw their UI.
-const L = {
-    side: 80,
-    logo: { y: 130, height: 52 },
-    headline: { y: 260, fontSize: 72 },
-    screen: { y: 560, width: 1000, maxHeight: 720 },
-    disclaimer: { gap: 12, fontSize: 24 },
-    caption: { y: 1330, fontSize: 50 },
-    footnote: { y: 1490, fontSize: 26 },
+type Layout = {
+    width: number;
+    side: number;
+    logo: { y: number; height: number; left: number | null };
+    headline: { y: number; left: number; right: number; fontSize: number; align: "center" | "left" };
+    screen: { y: number; left: number | null; width: number; maxHeight: number };
+    disclaimer: { gap: number; fontSize: number };
+    caption: { y: number; left: number; right: number; fontSize: number; align: "center" | "left" };
+    footnote: { y: number; left: number; width: number; fontSize: number };
+    hook: { fontSize: number; paddingBottom: number };
+    statement: { y: number };
+    cta: { paddingBottom: number };
 };
+
+// 1080x1920 (Shorts, Reels). Keep text out of the top 250 px and bottom 400 px, where Shorts and Reels draw their UI.
+const PORTRAIT: Layout = {
+    width: 1080,
+    side: 80,
+    logo: { y: 130, height: 52, left: null },
+    headline: { y: 260, left: 80, right: 80, fontSize: 72, align: "center" },
+    screen: { y: 560, left: null, width: 1000, maxHeight: 720 },
+    disclaimer: { gap: 12, fontSize: 24 },
+    caption: { y: 1330, left: 80, right: 80, fontSize: 50, align: "center" },
+    footnote: { y: 1490, left: 0, width: 1080, fontSize: 26 },
+    hook: { fontSize: 108, paddingBottom: 220 },
+    statement: { y: 420 },
+    cta: { paddingBottom: 220 },
+};
+
+// 1920x1080 (long-form YouTube): the screen on the left, headline and captions in the right column. The screen window
+// keeps the 1000x720 frame of the portrait layout, so camera boxes and crops work the same in both.
+const LANDSCAPE: Layout = {
+    width: 1920,
+    side: 100,
+    logo: { y: 110, height: 52, left: 1180 },
+    headline: { y: 230, left: 1180, right: 100, fontSize: 60, align: "left" },
+    screen: { y: 180, left: 100, width: 1000, maxHeight: 720 },
+    disclaimer: { gap: 12, fontSize: 24 },
+    caption: { y: 640, left: 1180, right: 100, fontSize: 44, align: "left" },
+    footnote: { y: 1000, left: 100, width: 1000, fontSize: 22 },
+    hook: { fontSize: 120, paddingBottom: 0 },
+    statement: { y: 300 },
+    cta: { paddingBottom: 0 },
+};
+
+const LayoutContext = createContext<Layout>(PORTRAIT);
+const useLayout = () => useContext(LayoutContext);
 
 const DUCK_RAMP_FRAMES = 8;
 const MAX_WORDS = 7;
@@ -51,6 +89,7 @@ export function chunkCaption(text: string): string[] {
 
 const Captions = ({ text, from, frames, brand }: { text: string; from: number; frames: number; brand: Brand }) => {
     const frame = useCurrentFrame();
+    const L = useLayout();
     const chunks = chunkCaption(text);
     const total = chunks.reduce((sum, chunk) => sum + chunk.length, 0) || 1;
     const spans = chunks.reduce<{ chunk: string; start: number; end: number }[]>((acc, chunk) => {
@@ -62,13 +101,13 @@ const Captions = ({ text, from, frames, brand }: { text: string; from: number; f
     if (!active || frame < from - 3) return null;
     const local = frame - active.start;
     return (
-        <div style={{ position: "absolute", left: L.side, right: L.side, top: L.caption.y, display: "flex", justifyContent: "center" }}>
+        <div style={{ position: "absolute", left: L.caption.left, right: L.caption.right, top: L.caption.y, display: "flex", justifyContent: L.caption.align === "left" ? "flex-start" : "center" }}>
             <span
                 style={{
                     fontSize: L.caption.fontSize,
                     fontWeight: 700,
                     lineHeight: 1.25,
-                    textAlign: "center",
+                    textAlign: L.caption.align,
                     color: brand.colors.on_primary,
                     backgroundColor: brand.colors.ink,
                     padding: "0.18em 0.5em",
@@ -85,23 +124,28 @@ const Captions = ({ text, from, frames, brand }: { text: string; from: number; f
     );
 };
 
-const Logo = ({ brand, top = L.logo.y, height = L.logo.height }: { brand: Brand; top?: number; height?: number }) =>
-    brand.logo ? <Img src={staticFile(brand.logo)} style={{ position: "absolute", top: top - height / 2, left: "50%", translate: "-50% 0", height }} /> : null;
+const Logo = ({ brand }: { brand: Brand }) => {
+    const L = useLayout();
+    const { y: top, height, left } = L.logo;
+    if (!brand.logo) return null;
+    return <Img src={staticFile(brand.logo)} style={{ position: "absolute", top: top - height / 2, height, ...(left === null ? { left: "50%", translate: "-50% 0" } : { left }) }} />;
+};
 
 const Headline = ({ text, brand }: { text: string; brand: Brand }) => {
     const frame = useCurrentFrame();
+    const L = useLayout();
     return (
         <div
             style={{
                 position: "absolute",
-                left: L.side,
-                right: L.side,
+                left: L.headline.left,
+                right: L.headline.right,
                 top: L.headline.y,
                 fontSize: L.headline.fontSize,
                 fontWeight: 800,
                 lineHeight: 1.08,
                 letterSpacing: "-0.02em",
-                textAlign: "center",
+                textAlign: L.headline.align,
                 textWrap: "balance",
                 color: brand.colors.ink,
                 opacity: interpolate(frame, [0, 12], [0, 1], ease),
@@ -116,10 +160,12 @@ const Headline = ({ text, brand }: { text: string; brand: Brand }) => {
 /** Window around a real product screen or recording, with its source label and the profile's required disclaimer under it. */
 const ScreenFrame = ({ aspect, label, disclaimer, brand, children }: { aspect: number; label?: string; disclaimer?: string; brand: Brand; children: React.ReactNode }) => {
     const frame = useCurrentFrame();
+    const L = useLayout();
     const width = Math.min(L.screen.width, L.screen.maxHeight * aspect);
     const height = width / aspect;
+    const left = L.screen.left === null ? (L.width - width) / 2 : L.screen.left + (L.screen.width - width) / 2;
     return (
-        <div style={{ position: "absolute", left: (1080 - width) / 2, top: L.screen.y + (L.screen.maxHeight - height) / 2, width, opacity: interpolate(frame, [2, 14], [0, 1], ease), scale: interpolate(frame, [2, 18], [0.96, 1], ease) }}>
+        <div style={{ position: "absolute", left, top: L.screen.y + (L.screen.maxHeight - height) / 2, width, opacity: interpolate(frame, [2, 14], [0, 1], ease), scale: interpolate(frame, [2, 18], [0.96, 1], ease) }}>
             {label && (
                 <div style={{ position: "absolute", top: -50, left: 0, display: "flex", alignItems: "center", gap: 10, fontSize: 24, fontWeight: 700, color: brand.colors.accent }}>
                     <span style={{ width: 14, height: 14, borderRadius: 999, backgroundColor: brand.colors.accent }} />
@@ -156,13 +202,14 @@ const ScreenImage = ({ scene, frameWidth, frameHeight }: { scene: SceneProps; fr
 
 const SceneView = ({ scene, brand }: { scene: SceneProps; brand: Brand }) => {
     const frame = useCurrentFrame();
+    const L = useLayout();
     const c = brand.colors;
     if (scene.kind === "hook") {
         const title = scene.title ?? "";
         const at = scene.highlight ? title.lastIndexOf(scene.highlight) : -1;
         return (
-            <AbsoluteFill style={{ backgroundColor: c.ink, alignItems: "center", justifyContent: "center", padding: `0 ${L.side}px 220px` }}>
-                <div style={{ fontSize: 108, fontWeight: 800, lineHeight: 1.06, letterSpacing: "-0.025em", color: c.on_primary, textAlign: "center", textWrap: "balance", scale: interpolate(frame, [0, 10], [1.06, 1], ease) }}>
+            <AbsoluteFill style={{ backgroundColor: c.ink, alignItems: "center", justifyContent: "center", padding: `0 ${L.side}px ${L.hook.paddingBottom}px` }}>
+                <div style={{ fontSize: L.hook.fontSize, fontWeight: 800, lineHeight: 1.06, letterSpacing: "-0.025em", color: c.on_primary, textAlign: "center", textWrap: "balance", scale: interpolate(frame, [0, 10], [1.06, 1], ease) }}>
                     {at >= 0 ? title.slice(0, at) : title}
                     {at >= 0 && <span style={{ color: c.accent }}>{title.slice(at)}</span>}
                 </div>
@@ -194,7 +241,7 @@ const SceneView = ({ scene, brand }: { scene: SceneProps; brand: Brand }) => {
     }
     if (scene.kind === "statement") {
         return (
-            <div style={{ position: "absolute", left: L.side, right: L.side, top: 420, display: "flex", flexDirection: "column", alignItems: "center", textAlign: "center", gap: 36 }}>
+            <div style={{ position: "absolute", left: L.side, right: L.side, top: L.statement.y, display: "flex", flexDirection: "column", alignItems: "center", textAlign: "center", gap: 36 }}>
                 <div style={{ width: 120, height: 12, borderRadius: 999, backgroundColor: c.accent, scale: `${interpolate(frame, [0, 14], [0, 1], ease)} 1` }} />
                 <div style={{ fontSize: 92, fontWeight: 800, lineHeight: 1.08, letterSpacing: "-0.02em", textWrap: "balance", color: c.ink, opacity: interpolate(frame, [4, 16], [0, 1], ease) }}>{scene.title}</div>
                 {scene.body && <div style={{ fontSize: 46, lineHeight: 1.3, color: c.muted, textWrap: "balance", opacity: interpolate(frame, [10, 22], [0, 1], ease) }}>{scene.body}</div>}
@@ -204,7 +251,7 @@ const SceneView = ({ scene, brand }: { scene: SceneProps; brand: Brand }) => {
     if (scene.kind === "cta") {
         const appear = (start: number) => ({ opacity: interpolate(frame, [start, start + 12], [0, 1], ease), translate: `0 ${interpolate(frame, [start, start + 14], [26, 0], ease)}px` });
         return (
-            <AbsoluteFill style={{ alignItems: "center", justifyContent: "center", gap: 56, paddingBottom: 220, textAlign: "center" }}>
+            <AbsoluteFill style={{ alignItems: "center", justifyContent: "center", gap: 56, paddingBottom: L.cta.paddingBottom, textAlign: "center" }}>
                 {brand.logo && <Img src={staticFile(brand.logo)} style={{ height: 110, ...appear(0) }} />}
                 {scene.title && <div style={{ fontSize: 84, fontWeight: 800, lineHeight: 1.1, letterSpacing: "-0.02em", color: c.ink, padding: `0 ${L.side}px`, ...appear(6) }}>{scene.title}</div>}
                 {scene.body && <div style={{ fontSize: 42, fontWeight: 600, color: c.muted, padding: `0 ${L.side}px`, ...appear(12) }}>{scene.body}</div>}
@@ -217,12 +264,14 @@ const SceneView = ({ scene, brand }: { scene: SceneProps; brand: Brand }) => {
 
 const loadedFonts = new Set<string>();
 
-export const Short = ({ brand, music, musicVolume, sfx, footnote, scenes }: ShortProps) => {
+export const Short = ({ brand, music, musicVolume, sfx, footnote, scenes, format }: ShortProps) => {
+    const L = format === "landscape" ? LANDSCAPE : PORTRAIT;
     if (brand.fontFile && !loadedFonts.has(brand.fontFile)) {
         loadedFonts.add(brand.fontFile);
         loadFont({ family: brand.fontFamily, url: staticFile(brand.fontFile), weight: "100 900" }).catch(() => undefined);
     }
     return (
+        <LayoutContext.Provider value={L}>
         <AbsoluteFill style={{ backgroundColor: brand.colors.background, fontFamily: `"${brand.fontFamily}", system-ui, sans-serif`, color: brand.colors.ink }}>
             {music && <Music src={music} scenes={scenes} volume={musicVolume} />}
             {sfx.map((effect, index) => (
@@ -237,7 +286,7 @@ export const Short = ({ brand, music, musicVolume, sfx, footnote, scenes }: Shor
                             <SceneView scene={scene} brand={brand} />
                             {scene.kind !== "hook" && scene.kind !== "cta" && <Logo brand={brand} />}
                             {footnote && (scene.kind === "screen" || (scene.kind === "footage" && !scene.stock)) && (
-                                <div style={{ position: "absolute", top: L.footnote.y, left: 0, right: 0, textAlign: "center", fontSize: L.footnote.fontSize, color: brand.colors.muted, fontWeight: 500 }}>{footnote}</div>
+                                <div style={{ position: "absolute", top: L.footnote.y, left: L.footnote.left, width: L.footnote.width, textAlign: "center", fontSize: L.footnote.fontSize, color: brand.colors.muted, fontWeight: 500 }}>{footnote}</div>
                             )}
                             {scene.kind !== "hook" && scene.kind !== "cta" && scene.caption && <Captions text={scene.caption} from={scene.voiceFrom} frames={scene.voiceFrames} brand={brand} />}
                             {scene.voiceFile && (
@@ -250,5 +299,6 @@ export const Short = ({ brand, music, musicVolume, sfx, footnote, scenes }: Shor
                 ))}
             </Series>
         </AbsoluteFill>
+        </LayoutContext.Provider>
     );
 };

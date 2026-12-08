@@ -10,7 +10,7 @@
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, realpathSync, renameSync, statSync, writeFileSync } from "node:fs";
-import { dirname, extname, isAbsolute, relative, resolve } from "node:path";
+import { dirname, extname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -21,17 +21,58 @@ export const PLATFORM_TYPES = {
   instagram: ["photo", "carousel", "reel", "story"],
   youtube: ["short", "video"],
   linkedin: ["post", "photo", "carousel", "video"],
+  x: ["post", "photo", "carousel", "video"],
+  threads: ["post", "photo", "carousel"],
 };
 
 /** Platforms without a scheduling API: a cron runs the publisher and publish_at is null. */
-export const UNSCHEDULED_PLATFORMS = ["instagram", "linkedin"];
+export const UNSCHEDULED_PLATFORMS = ["instagram", "linkedin", "x", "threads"];
 
 export const LIMITS = {
   facebook: { minLeadSeconds: 10 * 60, maxLeadSeconds: 30 * 24 * 3600, reelMaxLeadSeconds: 29 * 24 * 3600, messageLength: 63206, reelMin: 3, reelMax: 90, reelsPerDay: 30, carouselMax: 10 },
   instagram: { captionLength: 2200, hashtags: 5, mentions: 20, carouselMin: 2, carouselMax: 20, reelMin: 3, reelMax: 900, storyVideoMax: 60, ratioMin: 4 / 5, ratioMax: 1.91 },
-  youtube: { titleLength: 100, descriptionBytes: 5000, tagsLength: 500, shortMax: 180, musicShortMax: 60, minLeadSeconds: 15 * 60 },
+  youtube: { titleLength: 100, descriptionBytes: 5000, tagsLength: 500, shortMax: 180, musicShortMax: 60, minLeadSeconds: 15 * 60, chaptersMin: 3, chapterMin: 10 },
   linkedin: { commentaryLength: 3000, carouselMin: 2, carouselMax: 20, videoMin: 3, videoMax: 30 * 60 },
+  x: { textLength: 280, carouselMin: 2, carouselMax: 4, videoMax: 20 * 60, videoBytes: 512 * 1024 * 1024 },
+  threads: { textLength: 500, carouselMin: 2, carouselMax: 20 },
 };
+
+/** Longest text a platform accepts in one post, counted the platform's way (textLength). */
+export const TEXT_LIMITS = { x: LIMITS.x.textLength, threads: LIMITS.threads.textLength };
+
+const X_LIGHT_RANGES = [[0, 4351], [8192, 8205], [8208, 8223], [8242, 8247]];
+
+/**
+ * Post length as X counts it (twitter-text weighting): every URL counts 23, code points in the Latin and general
+ * punctuation ranges count 1, everything else (CJK, emoji, variation selectors) counts 2. It may overcount an emoji
+ * sequence, never undercount.
+ */
+export function xLength(text) {
+  let length = 0;
+  const rest = String(text ?? "").replace(/https?:\/\/[^\s]+/g, () => {
+    length += 23;
+    return "";
+  });
+  for (const char of rest) {
+    const code = char.codePointAt(0);
+    length += X_LIGHT_RANGES.some(([low, high]) => code >= low && code <= high) ? 1 : 2;
+  }
+  return length;
+}
+
+/** Post length as Threads counts it: one per character, and an emoji counts its UTF-8 bytes. */
+export function threadsLength(text) {
+  let length = 0;
+  for (const char of String(text ?? "")) length += /\p{Extended_Pictographic}/u.test(char) ? Buffer.byteLength(char, "utf8") : 1;
+  return length;
+}
+
+/** Length of a text the way the platform counts it, or code points when the platform has no rule of its own. */
+export function textLength(text, platform) {
+  if (platform === "x") return xLength(text);
+  if (platform === "threads") return threadsLength(text);
+  return [...String(text ?? "")].length;
+}
 
 /** LinkedIn has no AI flag in its API: a plain-text disclosure goes in the post when AI audio or footage is used. */
 export const AI_DISCLOSURE = {
@@ -193,15 +234,34 @@ export function manifestSchema() {
 export function composeText(item, platform, language = "pt-BR") {
   const body = (platform === "youtube" ? item.description : item.caption) ?? "";
   const parts = [body.trim()];
-  const includesLink = item.link && body.includes(item.link);
-  const linkSentApart = (platform === "facebook" || platform === "linkedin") && item.type === "post";
-  if (item.link && !includesLink && !linkSentApart && platform !== "instagram") parts.push(item.link);
+  if (linkPlacement(item, platform) === "text") parts.push(item.link);
   const disclosure = platform === "linkedin" ? aiDisclosure(item, language) : null;
   if (disclosure && !body.includes(disclosure)) parts.push(disclosure);
   if (item.credits && !body.includes(item.credits.trim())) parts.push(item.credits.trim());
   const tags = (item.hashtags ?? []).filter((tag) => !new RegExp(`(^|\\s)${escapeRegExp(tag)}(?![\\p{L}\\p{N}_])`, "u").test(body));
   if (tags.length) parts.push(tags.join(" "));
   return parts.filter(Boolean).join("\n\n");
+}
+
+/**
+ * Where the publisher puts the item's link: "in_text" (already in the body), "preview" (a Facebook or LinkedIn post
+ * sends it as the link card), "reply" (X with options.link_in_reply: a self-reply after the post), "none"
+ * (Instagram, no clickable links), or "text" (appended to the text). null when the item has no link.
+ */
+export function linkPlacement(item, platform) {
+  if (!item.link) return null;
+  if (platform === "instagram") return "none";
+  const body = (platform === "youtube" ? item.description : item.caption) ?? "";
+  if (body.includes(item.link)) return "in_text";
+  if ((platform === "facebook" || platform === "linkedin") && item.type === "post") return "preview";
+  if (platform === "x" && item.options?.link_in_reply) return "reply";
+  return "text";
+}
+
+/** Text of the X self-reply that carries the link (options.reply_text, then the link), or null. */
+export function replyText(item, platform) {
+  if (linkPlacement(item, platform) !== "reply") return null;
+  return [item.options?.reply_text?.trim(), item.link].filter(Boolean).join("\n\n");
 }
 
 function escapeRegExp(text) {
@@ -353,6 +413,12 @@ function itemRuleErrors(item, platform, { manifestDir, checkFiles, now, forPubli
       if (video && ratio(video) !== null && ratio(video) > 1) add("Shorts must be vertical or square");
     }
     if (item.thumbnail && !/\.(jpe?g|png)$/i.test(item.thumbnail)) add("thumbnail must be JPEG or PNG");
+    if (item.type === "video") {
+      const video = videos[0];
+      if (video && ratio(video) !== null && Math.abs(ratio(video) - 16 / 9) > 0.01) add(`long-form videos must be 16:9 (got ${video.width}x${video.height})`);
+      if (!item.thumbnail) add("long-form videos need a custom thumbnail (yt-thumbnail card)");
+      errors.push(...chapterErrors(description, video?.duration).map((message) => `${item.id}: ${message}`));
+    }
   }
 
   if (platform === "linkedin") {
@@ -370,6 +436,80 @@ function itemRuleErrors(item, platform, { manifestDir, checkFiles, now, forPubli
       else if (videos[0].duration !== undefined && (videos[0].duration < LIMITS.linkedin.videoMin || videos[0].duration > LIMITS.linkedin.videoMax)) add(`video duration ${videos[0].duration} s is outside ${LIMITS.linkedin.videoMin} s to 30 min`);
     }
   }
+
+  if (platform === "x") {
+    const text = composeText(item, platform, language);
+    if (item.scheduled) add("X has no scheduling API; set scheduled false (the publisher's cron posts it)");
+    if (item.visibility !== "public") add("X posts are public; set visibility public");
+    if (!text.trim()) add("caption is empty");
+    if (xLength(text) > LIMITS.x.textLength) add(`text has ${xLength(text)} of ${LIMITS.x.textLength} characters as X counts them (links count 23)`);
+    const reply = replyText(item, platform);
+    if (reply && xLength(reply) > LIMITS.x.textLength) add(`self-reply has ${xLength(reply)} of ${LIMITS.x.textLength} characters`);
+    if (item.options?.link_in_reply && !item.link) add("options.link_in_reply needs a link");
+    if (item.type === "post" && item.media.length) add("type post has no media (use photo, carousel or video)");
+    if (item.type === "photo" && (images.length !== 1 || videos.length)) add("type photo needs exactly one image");
+    if (item.type === "carousel" && (images.length < LIMITS.x.carouselMin || images.length > LIMITS.x.carouselMax || videos.length)) add(`type carousel needs ${LIMITS.x.carouselMin} to ${LIMITS.x.carouselMax} images`);
+    if (item.type === "video") {
+      if (videos.length !== 1 || images.length) add("type video needs exactly one video");
+      else if (!/\.mp4$/i.test(videos[0].path)) add("X videos must be MP4");
+      else if (videos[0].duration !== undefined && videos[0].duration > LIMITS.x.videoMax) add(`video longer than ${LIMITS.x.videoMax / 60} min`);
+    }
+  }
+
+  if (platform === "threads") {
+    const text = composeText(item, platform, language);
+    if (item.scheduled) add("Threads has no scheduling API; set scheduled false (the publisher's cron posts it)");
+    if (item.visibility !== "public") add("Threads posts are public; set visibility public");
+    if (!text.trim()) add("caption is empty");
+    if (threadsLength(text) > LIMITS.threads.textLength) add(`text has ${threadsLength(text)} of ${LIMITS.threads.textLength} characters (an emoji counts its UTF-8 bytes)`);
+    for (const media of images) if (!/\.jpe?g$/i.test(media.path)) add(`Threads images must be JPEG: ${media.path}`);
+    if (videos.length) add("Threads items carry text and images only");
+    if (item.type === "post" && item.media.length) add("type post has no media (use photo or carousel)");
+    if (item.type === "photo" && images.length !== 1) add("type photo needs exactly one image");
+    if (item.type === "carousel" && (images.length < LIMITS.threads.carouselMin || images.length > LIMITS.threads.carouselMax)) add(`type carousel needs ${LIMITS.threads.carouselMin} to ${LIMITS.threads.carouselMax} images`);
+  }
+  return errors;
+}
+
+const CHAPTER_LINE = /^\s*((?:\d{1,2}:)?\d{1,2}:\d{2})\s+(?:[-–:]\s*)?(\S.*)$/;
+
+/** Chapters written in a description: [{at (seconds), title}] from lines that start with a timestamp. */
+export function parseChapters(description) {
+  return String(description ?? "")
+    .split("\n")
+    .map((line) => line.match(CHAPTER_LINE))
+    .filter(Boolean)
+    .map(([, stamp, title]) => ({ at: stamp.split(":").map(Number).reduce((sum, part) => sum * 60 + part, 0), title: title.trim() }));
+}
+
+/** "M:SS" (or "H:MM:SS") for a chapter start. */
+export function chapterStamp(seconds) {
+  const total = Math.floor(seconds);
+  const hours = Math.floor(total / 3600);
+  const minutes = Math.floor((total % 3600) / 60);
+  const rest = String(total % 60).padStart(2, "0");
+  return hours ? `${hours}:${String(minutes).padStart(2, "0")}:${rest}` : `${minutes}:${rest}`;
+}
+
+/** Chapter lines for a description, one "M:SS Title" per chapter. */
+export function chapterLines(chapters) {
+  return chapters.map((chapter) => `${chapterStamp(chapter.at)} ${chapter.title}`).join("\n");
+}
+
+/**
+ * YouTube turns description timestamps into chapters only when the first is 0:00, there are at least three, they go
+ * up, and each lasts at least 10 seconds. Long-form videos need them.
+ */
+export function chapterErrors(description, duration) {
+  const chapters = parseChapters(description);
+  if (!chapters.length) return [`long-form videos need chapters in the description ("0:00 <title>" lines; video-shorts prints them)`];
+  const errors = [];
+  if (chapters.length < LIMITS.youtube.chaptersMin) errors.push(`chapters: at least ${LIMITS.youtube.chaptersMin} timestamps (got ${chapters.length})`);
+  if (chapters[0].at !== 0) errors.push("chapters: the first timestamp must be 0:00");
+  chapters.forEach((chapter, index) => {
+    const next = chapters[index + 1]?.at ?? duration;
+    if (next !== undefined && next - chapter.at < LIMITS.youtube.chapterMin) errors.push(`chapters: "${chapterStamp(chapter.at)} ${chapter.title}" lasts less than ${LIMITS.youtube.chapterMin} s or is out of order`);
+  });
   return errors;
 }
 
@@ -408,8 +548,35 @@ export function validateManifest(manifest, { manifestDir = ".", checkFiles = tru
     for (const item of manifest.items.filter((i) => i.type === "reel" && i.publish_at)) perDay.set(localDay(item.publish_at), (perDay.get(localDay(item.publish_at)) ?? 0) + 1);
     for (const [day, count] of perDay) if (count > LIMITS.facebook.reelsPerDay) errors.push(`${day}: more than ${LIMITS.facebook.reelsPerDay} reels in one day`);
   }
-  if (forPublish && manifest.approval.status !== "approved") errors.push("batch is not approved (approval.status must be approved)");
-  else if (forPublish && (manifest.approval.revision ?? 1) !== (manifest.review?.revision ?? 1)) errors.push(`approval is for revision ${manifest.approval.revision}, but the batch is at revision ${manifest.review?.revision ?? 1}`);
+  if (forPublish) errors.push(...approvalErrors(manifest));
+  return errors;
+}
+
+/** Errors when the batch is not approved at its current revision. */
+export function approvalErrors(manifest) {
+  if (manifest.approval?.status !== "approved") return ["batch is not approved (approval.status must be approved)"];
+  if ((manifest.approval.revision ?? 1) !== (manifest.review?.revision ?? 1)) return [`approval is for revision ${manifest.approval.revision}, but the batch is at revision ${manifest.review?.revision ?? 1}`];
+  return [];
+}
+
+/**
+ * Profile rules on the batch's formats: YouTube long-form videos (type video) stay within
+ * platforms.youtube.long_form.min_seconds and max_seconds when the profile sets them.
+ */
+export function formatErrors(manifest, config) {
+  const errors = [];
+  const longForm = config?.platforms?.[manifest.platform]?.long_form;
+  if (manifest.platform !== "youtube" || !longForm) return errors;
+  for (const [key, value] of [["min_seconds", longForm.min_seconds], ["max_seconds", longForm.max_seconds]]) {
+    if (value !== undefined && (typeof value !== "number" || !(value > 0))) errors.push(`platforms.youtube.long_form.${key} must be a number of seconds greater than 0`);
+  }
+  if (errors.length) return errors;
+  for (const item of manifest.items.filter((entry) => entry.type === "video")) {
+    const duration = item.media.find((media) => media.kind === "video")?.duration;
+    if (duration === undefined) continue;
+    if (longForm.min_seconds && duration < longForm.min_seconds) errors.push(`${item.id}: long-form video of ${duration} s is shorter than platforms.youtube.long_form.min_seconds (${longForm.min_seconds} s)`);
+    if (longForm.max_seconds && duration > longForm.max_seconds) errors.push(`${item.id}: long-form video of ${duration} s is longer than platforms.youtube.long_form.max_seconds (${longForm.max_seconds} s)`);
+  }
   return errors;
 }
 
@@ -453,8 +620,9 @@ export function recordState(manifest, id, entry, now = new Date()) {
   return manifest.state[id];
 }
 
+/** Done for the publisher: on the platform, skipped, or handed to a person as a manual package. */
 export function isDone(manifest, id) {
-  return ["scheduled", "published", "skipped"].includes(manifest.state?.[id]?.status);
+  return ["scheduled", "published", "skipped", "manual"].includes(manifest.state?.[id]?.status);
 }
 
 /** The final publish call got no response: the item may be live, so it is never retried without a check. */
@@ -492,6 +660,130 @@ export async function finalCall(run) {
     if (error.network) throw new UncertainError(error.message);
     throw error;
   }
+}
+
+// ---------- manual publishing ----------
+
+export const PUBLISHING_MODES = ["api", "manual"];
+
+/**
+ * The profile's platforms.<platform>.publishing: "api" (default) calls the platform; "manual" plans and reviews the
+ * batch normally, but the publisher hands each due item to a person as a ready-to-paste package instead.
+ */
+export function publishingMode(config, platform) {
+  const mode = config?.platforms?.[platform]?.publishing ?? "api";
+  if (!PUBLISHING_MODES.includes(mode)) throw new ManifestError(`platforms.${platform}.publishing must be ${PUBLISHING_MODES.map((value) => `"${value}"`).join(" or ")} (got ${JSON.stringify(mode)})`);
+  return mode;
+}
+
+/**
+ * Whether an item is due at `now`, the rule the cron publishers use: its publish_at has passed, or, without one, its
+ * date is today or earlier in the batch time zone. Manual mode hands out only due items, so a person gets each one at
+ * its time instead of the whole batch at once.
+ */
+export function isDueNow(manifest, item, now = new Date()) {
+  if (item.publish_at) return Date.parse(item.publish_at) <= now.getTime();
+  const offset = zoneOffset(manifest.timezone, now);
+  const sign = offset.startsWith("-") ? -1 : 1;
+  const [hours, minutes] = offset.slice(1).split(":").map(Number);
+  return item.date <= new Date(now.getTime() + sign * (hours * 60 + minutes) * 60000).toISOString().slice(0, 10);
+}
+
+/** Manual mode for a publisher run: --manual, or --profile <path> whose platforms.<platform>.publishing is "manual". */
+export function manualRequested(argv, platform) {
+  if (argv.includes("--manual")) return true;
+  const index = argv.indexOf("--profile");
+  return index >= 0 && argv[index + 1] ? publishingMode(readProfileConfig(argv[index + 1]), platform) === "manual" : false;
+}
+
+const utmOf = (link) => {
+  try {
+    return Object.fromEntries([...new URL(link).searchParams].filter(([key]) => key.startsWith("utm_")));
+  } catch {
+    return {};
+  }
+};
+
+/**
+ * Everything a person needs to post an item by hand: the exact text the API would send, the link with its UTM and
+ * where it goes, the self-reply (X), the media files (batch-relative and absolute paths, Drive links), the
+ * thumbnail, and the AI label to switch on in the app.
+ */
+export function manualPackage(manifest, item, { manifestDir }) {
+  const file = (path) => (path ? { path, file: resolveMediaPath(manifestDir, path), drive_url: item.drive?.files?.[path]?.url ?? null } : null);
+  return {
+    schema: "social-manual-package/v1",
+    platform: manifest.platform,
+    batch_id: manifest.batch_id,
+    item_id: item.id,
+    type: item.type,
+    date: item.date,
+    publish_at: item.publish_at ?? null,
+    timezone: manifest.timezone,
+    title: item.title ?? null,
+    text: composeText(item, manifest.platform, manifest.language),
+    reply: replyText(item, manifest.platform),
+    link: item.link ?? null,
+    link_placement: linkPlacement(item, manifest.platform),
+    utm: item.link ? utmOf(item.link) : {},
+    media: item.media.map((media) => ({ ...file(media.path), kind: media.kind, alt: media.alt ?? null })),
+    thumbnail: file(item.thumbnail),
+    ai_label: isAiGenerated(item),
+    visibility: item.visibility,
+    review_issue: manifest.review?.issue_url ?? null,
+  };
+}
+
+const PACKAGE_LABELS = {
+  pt: { title: "Publicação manual", when: "Quando", text: "Texto (copie como está)", reply: "Responda ao próprio post com", link: "Link", placement: { text: "já no fim do texto", in_text: "já no texto", preview: "cole no post para gerar a prévia do link", reply: "na resposta ao próprio post", none: "não vai no post (sem link clicável)" }, media: "Mídia (nesta ordem)", thumbnail: "Miniatura", ai: "Ative o rótulo de conteúdo gerado por IA da plataforma.", issue: "Revisão", next: "na próxima execução" },
+  en: { title: "Manual post", when: "When", text: "Text (copy as is)", reply: "Reply to your own post with", link: "Link", placement: { text: "already at the end of the text", in_text: "already in the text", preview: "paste it in the post to get the link preview", reply: "in the reply to your own post", none: "not in the post (no clickable link)" }, media: "Media (in this order)", thumbnail: "Thumbnail", ai: "Turn on the platform's AI-generated content label.", issue: "Review", next: "at the next run" },
+};
+
+/** The package as Markdown for a chat message or a file. */
+export function renderManualPackage(pkg, language = "pt-BR") {
+  const l = String(language).toLowerCase().startsWith("pt") ? PACKAGE_LABELS.pt : PACKAGE_LABELS.en;
+  const fence = "`".repeat(Math.max(3, ...[pkg.text, pkg.reply ?? ""].map((text) => (text.match(/`+/g) ?? []).reduce((max, run) => Math.max(max, run.length + 1), 0))));
+  const lines = [`# ${l.title}: ${pkg.platform} ${pkg.item_id} (${pkg.type})`, "", `${l.when}: ${pkg.publish_at ?? `${pkg.date} (${l.next})`}`];
+  if (pkg.title) lines.push("", pkg.title);
+  lines.push("", `${l.text}:`, "", `${fence}text`, pkg.text, fence);
+  if (pkg.reply) lines.push("", `${l.reply}:`, "", `${fence}text`, pkg.reply, fence);
+  if (pkg.link) lines.push("", `${l.link} (${l.placement[pkg.link_placement] ?? pkg.link_placement}): ${pkg.link}`);
+  if (pkg.media.length) lines.push("", `${l.media}:`, ...pkg.media.map((media, index) => `${index + 1}. ${media.path}${media.drive_url ? ` (${media.drive_url})` : ""}${media.alt ? ` alt: ${media.alt}` : ""}`));
+  if (pkg.thumbnail) lines.push("", `${l.thumbnail}: ${pkg.thumbnail.path}${pkg.thumbnail.drive_url ? ` (${pkg.thumbnail.drive_url})` : ""}`);
+  if (pkg.ai_label) lines.push("", l.ai);
+  if (pkg.review_issue) lines.push("", `${l.issue}: ${pkg.review_issue}`);
+  return `${lines.join("\n")}\n`;
+}
+
+/**
+ * Manual mode of a publisher: checks approval, then for each item writes <dir>/<item-id>.json and .md (default dir
+ * <batch-dir>/manual) and records state "manual" so the next run does not hand it out again. Never calls the API.
+ */
+export function publishManual(manifest, { manifestDir, manifestPath, items, execute, now = new Date(), packageDir = null, out = process.stdout }) {
+  const errors = [...validateManifest(manifest, { manifestDir, forPublish: false, now }).filter((error) => !manifest.items.some((entry) => error.startsWith(`${entry.id}:`) && !items.includes(entry))), ...approvalErrors(manifest)];
+  if (errors.length) throw new ManifestError(`invalid batch:\n- ${errors.join("\n- ")}`);
+  if (!items.length) {
+    out.write("nothing due: every approved item is published, handed out, or waits for its date\n");
+    return [];
+  }
+  const dir = resolve(packageDir ?? join(manifestDir, "manual"));
+  const done = [];
+  for (const item of items) {
+    const path = join(dir, `${item.id}.json`);
+    if (!execute) {
+      out.write(`dry run: manual package for ${item.id} -> ${path}\n`);
+      continue;
+    }
+    const pkg = manualPackage(manifest, item, { manifestDir });
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(path, `${JSON.stringify(pkg, null, 2)}\n`);
+    writeFileSync(join(dir, `${item.id}.md`), renderManualPackage(pkg, manifest.language));
+    recordState(manifest, item.id, { status: "manual", error: null, publish_at: item.publish_at ?? null, extra: { package: relative(manifestDir, path) } }, now);
+    saveManifest(manifestPath, manifest);
+    out.write(`manual: ${item.id} package ${path}\n`);
+    done.push(item.id);
+  }
+  return done;
 }
 
 // ---------- profile ----------
@@ -683,7 +975,12 @@ export function main(argv, { out = process.stdout, err = process.stderr } = {}) 
       const errors = validateManifest(manifest, { manifestDir, checkFiles: !flags["no-files"], forPublish: Boolean(flags["for-publish"]), now });
       if (flags.profile) {
         const config = readProfileConfig(flags.profile);
-        errors.push(...utmErrors(manifest, config), ...priceErrors(config));
+        errors.push(...utmErrors(manifest, config), ...priceErrors(config), ...formatErrors(manifest, config));
+        try {
+          publishingMode(config, manifest.platform);
+        } catch (error) {
+          errors.push(error.message);
+        }
       }
       if (errors.length) { err.write(`invalid manifest ${target}:\n- ${errors.join("\n- ")}\n`); return 1; }
       out.write(`ok: ${target} (${manifest.platform}, ${manifest.items.length} items)\n`);
@@ -702,7 +999,8 @@ export function main(argv, { out = process.stdout, err = process.stderr } = {}) 
     if (command === "text") {
       for (const item of manifest.items) {
         if (flags.item && item.id !== flags.item) continue;
-        out.write(`## ${item.id}\n${item.title ? `${item.title}\n\n` : ""}${composeText(item, manifest.platform, manifest.language)}\n\n`);
+        const reply = replyText(item, manifest.platform);
+        out.write(`## ${item.id}\n${item.title ? `${item.title}\n\n` : ""}${composeText(item, manifest.platform, manifest.language)}\n\n${reply ? `### reply\n${reply}\n\n` : ""}`);
       }
       return 0;
     }

@@ -9,7 +9,7 @@
 import { readFileSync } from "node:fs";
 import { dirname, extname, resolve } from "node:path";
 import { accessToken, googleCredentials, googleJson, GoogleError } from "./google-auth.mjs";
-import { LIMITS, splitStale, composeText, isDone, isMain, loadManifest, pendingItems, recordState, reportBlocked, resolveMediaPath, saveManifest, UncertainError, validateManifest } from "./social-manifest.mjs";
+import { LIMITS, splitStale, composeText, isDone, isDueNow, isMain, loadManifest, manualRequested, publishManual, pendingItems, recordState, reportBlocked, resolveMediaPath, saveManifest, UncertainError, validateManifest } from "./social-manifest.mjs";
 
 export const API = "https://www.googleapis.com/youtube/v3";
 export const UPLOAD = "https://www.googleapis.com/upload/youtube/v3";
@@ -194,10 +194,18 @@ function flag(argv, name) {
 }
 
 export async function main(argv, { env = process.env, fetchImpl = fetch, out = process.stdout } = {}) {
-  const valued = new Set(["--now", "--only", "--retry", "--daily-limit"]);
+  const valued = new Set(["--now", "--only", "--retry", "--daily-limit", "--profile", "--package-dir"]);
   const manifestPath = argv.find((arg, index) => !arg.startsWith("--") && !valued.has(argv[index - 1]));
-  if (!manifestPath) throw new PublishError("usage: publish-youtube.mjs <manifest.json> [--execute] [--now ISO] [--only <id>] [--daily-limit N]");
+  if (!manifestPath) throw new PublishError("usage: publish-youtube.mjs <manifest.json> [--execute] [--now ISO] [--only <id>] [--daily-limit N] [--profile <profile.md>] [--manual] [--package-dir <dir>]");
   const execute = argv.includes("--execute");
+  if (manualRequested(argv, "youtube")) {
+    const manifest = loadManifest(manifestPath);
+    const now = flag(argv, "now") ? new Date(flag(argv, "now")) : new Date();
+    const only = flag(argv, "only") ?? null;
+    // Manual items go to a person at their time: only due ones (--only forces one).
+    const items = pendingItems(manifest, { only }).filter((entry) => only || isDueNow(manifest, entry, now));
+    return publishManual(manifest, { manifestDir: dirname(resolve(manifestPath)), manifestPath, items, execute, now, packageDir: flag(argv, "package-dir") ?? null, out });
+  }
   const api = execute ? { fetchImpl, token: await accessToken(googleCredentials("YOUTUBE_", env), fetchImpl) } : null;
   return publish(loadManifest(manifestPath), {
     manifestDir: dirname(resolve(manifestPath)),

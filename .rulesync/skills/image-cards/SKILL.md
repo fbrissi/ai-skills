@@ -33,6 +33,8 @@ Write `<batch-dir>/specs/<item-id>.cards.json` (format in [references/cards-spec
 | `yt-thumbnail` | 1280x720 | JPEG | YouTube custom thumbnail |
 | `li-landscape` | 1200x627 | PNG | LinkedIn single image and link posts |
 | `li-square` | 1200x1200 | PNG | LinkedIn square and multi-image posts |
+| `x-landscape` | 1600x900 | PNG | X single image and multi-image posts (16:9) |
+| `threads-portrait` | 1080x1350 | JPEG | Threads image and carousel posts (4:5; Threads takes JPEG) |
 
 Instagram accepts only JPEG, so keep the default types. Text on the card follows the `copy-guard` rules too: run its checker on the headlines and leads (`--text -`).
 
