@@ -32,7 +32,7 @@ jobs:
       instructions: ${{ inputs.instructions }}
       # The environment of the Code Review job (the default of the shared Code Review workflow).
       environment: code-review
-      ai-skills-ref: v0.25.0
+      ai-skills-ref: v1
       node-version: "24"
       node-cache: npm
       install-command: npm ci

@@ -21,7 +21,7 @@ jobs:
     permissions: {}
     with:
       environment: code-review
-      ai-skills-ref: v0.25.0
+      ai-skills-ref: v1
       node-version: "24"
       install-command: npm ci
     secrets: inherit

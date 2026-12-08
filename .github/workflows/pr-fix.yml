@@ -36,7 +36,7 @@ jobs:
       # Also fixes the QA report of the newest failing AI QA check run on the head commit (qa.yml).
       qa-check-name: AI QA
       environment: code-review
-      ai-skills-ref: v0.25.0
+      ai-skills-ref: v1
       node-version: "24"
       node-cache: npm
       install-command: npm ci
