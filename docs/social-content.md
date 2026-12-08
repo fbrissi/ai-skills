@@ -114,3 +114,7 @@ steps:
 ```
 
 Items in `unknown` state (the final publish call got no response) need a person: the publisher prints `needs a manual check`; rerun with `--retry <id>` only after confirming the item is not live. Items whose `publish_at` passed before approval are skipped as `stale` and belong in a new batch.
+
+## Competitor watch
+
+The `social-competitor-watch` agent (skill [`competitor-watch`](skills/competitor-watch.md)) writes a competitive brief from the Meta Ad Library API, Instagram business discovery, the YouTube Data API, X and Threads search, and a manual inbox, configured by `competitor_watch` in the profile Parameters. Point the profile's `competitive_brief` at its `latest.md`: `social-content-plan` then uses the brief's counter-angles, gaps, formats, and timing, only through the profile's Allowed claims, and records `Counters: <angle id> (<competitor>: <item ids>)` in the notes of each item that answers a competitor move. The review issue shows those lines under each item ("Responde à concorrência" / "Answers a competitor move"). After the copy is written, `competitor-watch.mjs overlap` fails a batch that reuses a competitor's phrase, next to the copy guard. A stale brief (past its `valid_until`) or a missing one is reported and ignored.

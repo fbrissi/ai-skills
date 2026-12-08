@@ -35,6 +35,7 @@
 | Operations | [`merge-risk`](skills/merge-risk.md) | Rates a PR's production risk 1-5 and decides MERGE or HOLD; merges only when allowed | PR comment, merge when allowed |
 | Brazil | [`inpi-trademark-watch`](skills/inpi-trademark-watch.md) | Analyzes an INPI RPI issue for a watched trademark: actions and deadlines | Writes an issue body file |
 | Brazil | [`nfse-technical-note-analysis`](skills/nfse-technical-note-analysis.md) | Maps an NFS-e Nacional technical note to code changes and a rollout plan | Writes an issue body file |
+| Social | [`competitor-watch`](skills/competitor-watch.md) | Collects competitors' posts and ads from official APIs and a manual inbox and writes the competitive brief (formats, hooks, offers, cadence, gaps, counter-angles tied to allowed claims) the planner reads | Writes the brief files |
 | Social | [`social-content-plan`](skills/social-content-plan.md) | Dated slots and sourced briefs for the next Facebook, Instagram, or YouTube batch; skeleton manifest | Writes the batch directory |
 | Social | [`copy-guard`](skills/copy-guard.md) | Mandatory check for AI writing tells, engagement bait, unsupported claims (pt-BR and English) | None |
 | Social | [`image-cards`](skills/image-cards.md) | Social cards and thumbnails rendered offline with Playwright in Docker | Writes images |

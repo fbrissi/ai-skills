@@ -3,6 +3,16 @@
 All notable changes to this project are documented here. Release versions follow
 [Semantic Versioning](https://semver.org/).
 
+## v0.26.0
+
+### Added
+
+- `competitor-watch` skill and `social-competitor-watch` agent: collect what competitors publish from compliant sources only (Meta Ad Library API `ads_archive`, Instagram business discovery, YouTube Data API v3, X recent search, Threads keyword search, and a manual inbox of forwarded links and screenshots), skipping a source without credentials, and write a competitive brief in Markdown and JSON per run (`<output_dir>/<date>/brief.{md,json}` and `latest.{md,json}`): per-competitor formats, hooks, offers, cadence, engagement signals, ads, themes, gaps, and counter-angles that must cite an Allowed claim of the profile. Configured by `competitor_watch` in the social profile Parameters. Stores links, metadata, and short excerpts only (never media, full copy, or the Ad Library snapshot URL, which carries the token). `competitor-watch.mjs overlap` fails a batch whose copy reuses five or more words of a competitor's text.
+
+### Changed
+
+- `social-content-plan` reads the profile's optional `competitive_brief` (ignored when stale), uses its counter-angles through the Allowed claims, and records `Counters: <angle id> (<competitor>: <item ids>)` in the notes of each item that answers a competitor move; `social-review` shows those lines under each item of the review issue.
+
 ## v0.25.2
 
 ### Changed
