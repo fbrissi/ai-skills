@@ -470,5 +470,6 @@ test("with a profile screens list, the hook shows a hero screen and every screen
   assert.deepEqual(specErrors(spec("docs/form.png", "docs/dialog.png"), root, profile), []);
   assert.deepEqual(specErrors(spec("docs/dialog.png", "docs/form.png"), root, profile), ["scene hook: docs/dialog.png is screen dialog (role step, dialog); the main image of a card, cover, or hook must be a hero screen that shows the mechanism's data"]);
   assert.deepEqual(specErrors(spec("docs/form.png", "shot.png"), tempDir({ "docs/form.png": png(1000, 720), "shot.png": png(1000, 720) }), profile), ["scene passo: shot.png is not in the profile's screens list; use a listed screen that shows the mechanism's data"]);
-  assert.deepEqual(specErrors(spec("docs/dialog.png", "docs/form.png"), root, null), []);
+  assert.deepEqual(specErrors(spec("docs/form.png", "docs/dialog.png"), root, null), [], "without a list a step may show a dialog");
+  assert.deepEqual(specErrors(spec("docs/dialog.png", "docs/form.png"), root, null), ["scene hook: docs/dialog.png is named like a transient capture (dialog, toast, menu, lone button) and the profile lists no screens with roles; use a screen that shows the mechanism's data, or list this one in screens as role step"]);
 });

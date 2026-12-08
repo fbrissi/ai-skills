@@ -10,7 +10,7 @@
 // copy_guard.allowed_numbers lists extra numeric claims ("50 números", or a bare "30" for any context).
 // X (280) and Threads (500) texts longer than the platform allows, counted the platform's way, are errors.
 // reused-headline (manifests): a title, card headline, or hook title equal or near-equal (copy_guard.headline_overlap,
-// default 0.8 of the longer one's words) to example text of the profile or its campaign_brief, to a headline of the
+// default 0.8 of the longer one's words) to copy_guard.banned_headlines, to example text of the profile or its campaign_brief, to a headline of the
 // last copy_guard.headline_history (default 4) batches of every platform under batches_dir (or --batches), or to
 // another headline of the batch is an error.
 import { existsSync, readdirSync, readFileSync } from "node:fs";
@@ -496,7 +496,7 @@ export function main(argv, { out = process.stdout, readStdin = () => readFileSyn
     const manifestDir = dirname(value("manifest"));
     const guard = config?.copy_guard ?? {};
     const sources = [value("profile") ? readFileSync(value("profile"), "utf8") : "", config?.campaign_brief && existsSync(config.campaign_brief) ? readFileSync(config.campaign_brief, "utf8") : ""];
-    const examples = sources.flatMap(exampleSegments);
+    const examples = [...(guard.banned_headlines ?? []).map(String), ...sources.flatMap(exampleSegments)];
     const history = historyHeadlines(value("batches") ?? config?.batches_dir ?? (config ? "social/batches" : null), { exclude: manifestDir, perPlatform: guard.headline_history ?? HEADLINE_HISTORY });
     findings = checkManifest(JSON.parse(readFileSync(value("manifest"), "utf8")), { ...options, manifestDir, examples, history, headlineOverlap: guard.headline_overlap ?? HEADLINE_OVERLAP });
   }

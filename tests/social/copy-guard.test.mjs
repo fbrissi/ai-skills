@@ -285,9 +285,10 @@ test("reused-headline blocks headlines copied from profile or brief examples, ea
   assert.match(found[2].reason, /repete o título de f2 neste lote/);
   assert.deepEqual(checkManifest(data, { manifestDir: current, examples, history, disabled: new Set(["reused-headline"]) }).filter((f) => f.rule === "reused-headline"), []);
   writeFileSync(join(root, "brief.md"), brief);
-  writeFileSync(join(root, "profile.md"), `# P\n\n## Parameters\n\n\`\`\`json\n${JSON.stringify({ language: "pt-BR", campaign_brief: join(root, "brief.md"), batches_dir: join(root, "batches") })}\n\`\`\`\n`);
+  writeFileSync(join(root, "profile.md"), `# P\n\n## Parameters\n\n\`\`\`json\n${JSON.stringify({ language: "pt-BR", campaign_brief: join(root, "brief.md"), batches_dir: join(root, "batches"), copy_guard: { banned_headlines: ["O tomador vem do CNPJ cadastrado"] } })}\n\`\`\`\n`);
   const path = writeManifest(current, data);
   const out = sink();
   assert.equal(main(["--manifest", path, "--profile", join(root, "profile.md")], { out }), 1);
   assert.match(out.text(), /ERROR f1\.spec:cards\[0\]\.headline: reused-headline "Emita o lote do mês em uma tela"/);
+  assert.match(out.text(), /ERROR f2\.spec:cards\[0\]\.headline: reused-headline "O tomador vem do CNPJ cadastrado" \(copia um exemplo do perfil ou do brief \("O tomador vem do CNPJ cadastrado"\)/);
 });

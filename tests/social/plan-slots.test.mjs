@@ -93,9 +93,15 @@ test("the plan lists the profile's hero and step screens for the briefs to pick 
   const config = { screens: [{ id: "form", path: "./docs/form.png", role: "hero", kind: "form", shows: "filled form", strengths: ["recorrencia"] }, { id: "dialog", path: "docs/dialog.png", role: "step", kind: "dialog", shows: "confirmation" }, { id: "bad", path: "x.png", role: "hero", kind: "toast", shows: "toast" }] };
   const warnings = [];
   assert.deepEqual(screenChoices(config, warnings).screens, {
+    declared: true,
     hero: [{ id: "form", path: "docs/form.png", kind: "form", shows: "filled form", strengths: ["recorrencia"] }, { id: "bad", path: "x.png", kind: "toast", shows: "toast", strengths: [] }],
     step: [{ id: "dialog", path: "docs/dialog.png", kind: "dialog", shows: "confirmation", strengths: [] }],
   });
   assert.deepEqual(warnings, ["profile screens[2] (bad): a toast cannot be a hero screen; it shows no mechanism alone (use role step)"]);
-  assert.deepEqual(screenChoices({}), {});
+  const none = [];
+  assert.deepEqual(screenChoices({}, none), { screens: { declared: false, hero: [], step: [] } });
+  assert.match(none[0], /profile lists no screens with roles: pick each main image by hand/);
+  const named = [];
+  screenChoices({ screens: [{ id: "x", path: "docs/confirmar-emissao.png", role: "hero", kind: "form", shows: "form" }] }, named);
+  assert.deepEqual(named, ["profile screens[0] (x): hero screen docs/confirmar-emissao.png is named like a transient capture (dialog, toast, menu, button); check that it shows the mechanism's data"]);
 });

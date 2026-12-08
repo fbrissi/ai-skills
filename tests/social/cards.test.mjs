@@ -173,7 +173,7 @@ test("the disclaimer sits under the screenshot in regular weight, smaller than t
 
 test("text-only cards render only when the profile allows them for educational topics", () => {
   const spec = (extra) => ({ cards: [{ id: "t", template: "statement", headline: "Em 07/12 o layout muda", formats: ["story"], ...extra }] });
-  assert.deepEqual(cardRules(null), { textOnly: "never", disclaimer: null, screens: { declared: false, screens: [], errors: [] } });
+  assert.deepEqual(cardRules(null), { textOnly: "never", disclaimer: null, screens: { declared: false, screens: [], errors: [], warnings: [] } });
   assert.throws(() => jobsFor(spec({ educational: true }), { rules: cardRules(null) }), /t: text-only card \(no screenshot or photo\): show the mechanism on a real screenshot with image \(and callout\), or the profile allows text-only cards only with cards\.text_only "educational"/);
   assert.throws(() => jobsFor(spec({}), { rules: cardRules({ cards: { text_only: "educational" } }) }), /mark it "educational": true only for an educational topic/);
   assert.equal(jobsFor(spec({ educational: true }), { rules: cardRules({ cards: { text_only: "educational" } }) }).length, 1);
@@ -218,6 +218,8 @@ test("with a profile screens list, card images must be listed and the main image
   assert.throws(() => jobsFor({ cards: [card({ image: "docs/other.png" })] }, { root, rules }), /c: docs\/other\.png is not in the profile's screens list/);
   assert.equal(jobsFor({ cards: [card({ template: "slide", index: 2, total: 3, image: "docs/dialog.png" })] }, { root, rules }).length, 1);
   assert.throws(() => jobsFor({ cards: [card({ template: "slide", index: 1, total: 3, image: "docs/dialog.png" })] }, { root, rules }), /must be a hero screen/);
-  assert.equal(jobsFor({ cards: [card({ image: "docs/other.png" })] }, { root, rules: cardRules({}) }).length, 1, "nothing is enforced without a screens list");
+  assert.equal(jobsFor({ cards: [card({ image: "docs/other.png" })] }, { root, rules: cardRules({}) }).length, 1, "without a screens list only names of transient captures are refused");
+  assert.throws(() => jobsFor({ cards: [card({ image: "docs/dialog.png" })] }, { root, rules: cardRules({}) }), /c: docs\/dialog\.png is named like a transient capture \(dialog, toast, menu, lone button\) and the profile lists no screens with roles/);
+  assert.equal(jobsFor({ cards: [card({ template: "slide", index: 2, image: "docs/dialog.png" })] }, { root, rules: cardRules({}) }).length, 1, "a later slide may show a step");
   assert.throws(() => jobsFor({ cards: [card({})] }, { root, rules: cardRules({ screens: [{ id: "m", path: "docs/form.png", role: "hero", kind: "modal", shows: "x" }] }) }), /profile screens\[0\] \(m\): a modal cannot be a hero screen/);
 });
