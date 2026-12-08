@@ -3,6 +3,12 @@
 All notable changes to this project are documented here. Release versions follow
 [Semantic Versioning](https://semver.org/).
 
+## v1.0.1
+
+### Changed
+
+- This repository's workflow callers pin `ai-skills-ref` to the moving major tag `v1` (was `v0.25.0`), created by v1.0.0, so compatible releases apply without a pin bump.
+
 ## v1.0.0
 
 ### Added
