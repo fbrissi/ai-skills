@@ -28,7 +28,7 @@ node <skill-dir>/scripts/publish-linkedin.mjs <batch-dir>/manifest.json         
 node <skill-dir>/scripts/publish-linkedin.mjs <batch-dir>/manifest.json --execute
 ```
 
-Flags: `--max N` (items per run, default 1), `--item <id>` (that item, even if not yet due), `--call-budget N` (calls per run, default 100), `--daily-calls N`, `--poll-seconds`, `--timeout-seconds` (media processing wait, default 5 s and 900 s), `--now <ISO>`, `--profile <profile.md>`, `--manual`, `--package-dir <dir>`.
+Flags: `--max N` (items per run, default 1), `--item <id>` (that item now, even if not yet due), `--repeat` (with `--item`: post it again), `--call-budget N` (calls per run, default 100), `--daily-calls N`, `--poll-seconds`, `--timeout-seconds` (media processing wait, default 5 s and 900 s), `--now <ISO>`, `--profile <profile.md>`, `--manual`, `--package-dir <dir>`.
 
 Due items, in manifest order: not yet published, and with `date` on or before today in the batch time zone (or `publish_at` passed when it is set).
 
@@ -51,6 +51,12 @@ A `failed` item is retried by the next runs; after 3 failed attempts (`state.<id
 
 The read-back only accepts a recent post with the same commentary, created after the attempt's first post (`extra.sent_at`, which later runs never move), and carrying the attempt's media URNs, so an older post with the same text never counts.
 
+## Publish now and repeat
+
+- `--item <id>` publishes that approved item now, whatever its `date` or `publish_at`. An item that is already out (`published`, or handed out as `manual`) is a no-op that prints `already published: <id>` and exits 0. A `skipped` or `failed` item is published.
+- `--item <id> --repeat` posts an item that is already out again, as a new post. The item's own result stays; the repetition is appended to `state.<id>.history` (`{trigger: "repeat", post_id, url, published_at}`) and printed as `repeat: <id> <url>`. Without `--item`, `--repeat` is an error. A failed repetition changes no state; one without a response may be live, so check the account before repeating again. The platform may refuse a post identical to a recent one.
+- An unapproved batch (or an approval of another revision) is still refused. In manual mode `--item` hands the item out now and `--repeat` hands it out again as `manual/<id>.repeat-<n>.json` and `.md`, recorded in the history with `package` and printed as `repeat: <id> <package path>`.
+
 ## Manual mode
 
 With `platforms.linkedin.publishing: "manual"` in the profile (read through `--profile docs/ai/social-content.md`) or `--manual`, the run calls no API and needs no credentials: for each due item (`--max`, default 1) it writes `<batch-dir>/manual/<item-id>.json` and `.md` (or `--package-dir <dir>`) with the final text, the link with its UTM and where it goes, the media paths and Drive links, and the AI label to switch on, records the item as `manual` (never handed out again), and prints `manual: <id> package <path>`. The workflow delivers the package to a person, who posts it by hand.
@@ -70,6 +76,8 @@ LinkedIn has no API flag for AI content and shows its C2PA label only for media 
 
 ```text
 published: <item-id> (<urn>) https://www.linkedin.com/feed/update/<urn>/
+repeat: <item-id> <url>
+already published: <item-id>
 manual: <item-id> package <path>
 nothing due | call budget reached (run <n>/<budget>, 24 h <n>/<limit>): <item-id> waits for the next run
 ```
