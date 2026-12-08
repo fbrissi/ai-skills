@@ -703,6 +703,54 @@
         },
         "extra": {
           "type": "object"
+        },
+        "history": {
+          "type": "array",
+          "description": "Later publications of the item, appended by publishers run with --item <id> --repeat; the item's own result above never changes.",
+          "items": {
+            "$ref": "#/$defs/publication"
+          }
+        }
+      }
+    },
+    "publication": {
+      "type": "object",
+      "required": [
+        "trigger",
+        "published_at"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "trigger": {
+          "enum": [
+            "repeat"
+          ]
+        },
+        "post_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "url": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "published_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "package": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Manual mode: the package handed out again, relative to the batch directory."
+        },
+        "extra": {
+          "type": "object"
         }
       }
     }

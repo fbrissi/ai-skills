@@ -643,6 +643,77 @@ export function reportBlocked(manifest, out, retry = []) {
   }
 }
 
+// ---------- --item and --repeat ----------
+
+/**
+ * The --item and --repeat flags of a publisher. --item <id> publishes that approved item now, whatever its date;
+ * aliases (Facebook and YouTube keep --only) name the same flag. --repeat is valid only with --item.
+ */
+export function itemFlags(argv, aliases = []) {
+  const names = ["--item", ...aliases];
+  let item = null;
+  for (const name of names) {
+    const index = argv.indexOf(name);
+    if (index < 0) continue;
+    const value = argv[index + 1];
+    if (!value || value.startsWith("--")) throw new ManifestError(`${name} needs an item id`);
+    if (item && item !== value) throw new ManifestError(`${names.join(" and ")} name different items (${item}, ${value})`);
+    item = value;
+  }
+  const repeat = argv.includes("--repeat");
+  if (repeat && !item) throw new ManifestError("--repeat needs --item <id>");
+  return { item, repeat };
+}
+
+/** The item named by --item, or an error when the batch has no such item. */
+export function findItem(manifest, id) {
+  const item = manifest.items.find((entry) => entry.id === id);
+  if (!item) throw new ManifestError(`unknown item: ${id} is not in batch ${manifest.batch_id}`);
+  return item;
+}
+
+/**
+ * Already out for --item: published, handed out as a manual package, or natively scheduled with a publish_at that has
+ * passed. A natively scheduled item whose time has not come is not out yet: --item publishes it now instead.
+ */
+export function isPublished(manifest, id, now = new Date()) {
+  const state = manifest.state?.[id];
+  if (["published", "manual"].includes(state?.status)) return true;
+  return state?.status === "scheduled" && Boolean(state.publish_at) && Date.parse(state.publish_at) <= now.getTime();
+}
+
+/** Natively scheduled (Facebook, YouTube) and not live yet: --item publishes the scheduled post instead of a new one. */
+export function isScheduledAhead(manifest, id, now = new Date()) {
+  const state = manifest.state?.[id];
+  return state?.status === "scheduled" && !isPublished(manifest, id, now);
+}
+
+/** The line --item prints for an item that is already out and was not asked to --repeat. */
+export function alreadyPublished(id) {
+  return `already published: ${id}\n`;
+}
+
+/** The line a repetition prints: the new post's URL (its id when the platform returned no URL). */
+export function repeatLine(id, url) {
+  return `repeat: ${id} ${url ?? "-"}\n`;
+}
+
+/**
+ * Appends a repetition to the item's state history; the item's own result (status, remote_id, url, at) stays.
+ */
+export function recordRepeat(manifest, id, { post_id = null, url = null, package: pkg, extra } = {}, now = new Date()) {
+  const state = manifest.state[id];
+  if (!state) throw new ManifestError(`${id}: no state to repeat`);
+  const entry = { trigger: "repeat", post_id, url, published_at: now.toISOString(), ...(pkg !== undefined ? { package: pkg } : {}), ...(extra && Object.keys(extra).length ? { extra } : {}) };
+  state.history = [...(state.history ?? []), entry];
+  return entry;
+}
+
+/** Repetitions recorded in the last 24 hours, for publishers that count their own uploads or calls against a limit. */
+export function repeatsInLast24h(manifest, now = new Date()) {
+  return Object.values(manifest.state ?? {}).flatMap((entry) => entry.history ?? []).filter((entry) => now.getTime() - Date.parse(entry.published_at) < 24 * 3600 * 1000);
+}
+
 /**
  * Splits pending items into those still schedulable and stale ones whose publish_at is now too close or past, so a
  * late approval skips only the stale items (reported) instead of rejecting the whole batch.
@@ -758,30 +829,47 @@ export function renderManualPackage(pkg, language = "pt-BR") {
 /**
  * Manual mode of a publisher: checks approval, then for each item writes <dir>/<item-id>.json and .md (default dir
  * <batch-dir>/manual) and records state "manual" so the next run does not hand it out again. Never calls the API.
+ * With `item` (--item) only that item is handed out, now, whatever its date; an item already out is a no-op that
+ * prints `already published: <id>`, unless `repeat` (--repeat) hands it out again as <id>.repeat-<n>.json and .md,
+ * appended to the item's state history.
  */
-export function publishManual(manifest, { manifestDir, manifestPath, items, execute, now = new Date(), packageDir = null, out = process.stdout }) {
-  const errors = [...validateManifest(manifest, { manifestDir, forPublish: false, now }).filter((error) => !manifest.items.some((entry) => error.startsWith(`${entry.id}:`) && !items.includes(entry))), ...approvalErrors(manifest)];
+export function publishManual(manifest, { manifestDir, manifestPath, items, item = null, repeat = false, execute, now = new Date(), packageDir = null, out = process.stdout }) {
+  const target = item ? findItem(manifest, item) : null;
+  const selected = target ? [target] : items;
+  const errors = [...validateManifest(manifest, { manifestDir, forPublish: false, now }).filter((error) => !manifest.items.some((entry) => error.startsWith(`${entry.id}:`) && !selected.includes(entry))), ...approvalErrors(manifest)];
   if (errors.length) throw new ManifestError(`invalid batch:\n- ${errors.join("\n- ")}`);
-  if (!items.length) {
+  const again = Boolean(target && isPublished(manifest, target.id, now));
+  if (again && !repeat) {
+    out.write(alreadyPublished(target.id));
+    return [];
+  }
+  if (!selected.length) {
     out.write("nothing due: every approved item is published, handed out, or waits for its date\n");
     return [];
   }
   const dir = resolve(packageDir ?? join(manifestDir, "manual"));
   const done = [];
-  for (const item of items) {
-    const path = join(dir, `${item.id}.json`);
+  for (const entry of selected) {
+    const name = again ? `${entry.id}.repeat-${(manifest.state[entry.id].history?.length ?? 0) + 1}` : entry.id;
+    const path = join(dir, `${name}.json`);
     if (!execute) {
-      out.write(`dry run: manual package for ${item.id} -> ${path}\n`);
+      out.write(`dry run: ${again ? "repeat " : ""}manual package for ${entry.id} -> ${path}\n`);
       continue;
     }
-    const pkg = manualPackage(manifest, item, { manifestDir });
+    const pkg = manualPackage(manifest, entry, { manifestDir });
     mkdirSync(dir, { recursive: true });
     writeFileSync(path, `${JSON.stringify(pkg, null, 2)}\n`);
-    writeFileSync(join(dir, `${item.id}.md`), renderManualPackage(pkg, manifest.language));
-    recordState(manifest, item.id, { status: "manual", error: null, publish_at: item.publish_at ?? null, extra: { package: relative(manifestDir, path) } }, now);
-    saveManifest(manifestPath, manifest);
-    out.write(`manual: ${item.id} package ${path}\n`);
-    done.push(item.id);
+    writeFileSync(join(dir, `${name}.md`), renderManualPackage(pkg, manifest.language));
+    if (again) {
+      recordRepeat(manifest, entry.id, { package: relative(manifestDir, path) }, now);
+      saveManifest(manifestPath, manifest);
+      out.write(repeatLine(entry.id, path));
+    } else {
+      recordState(manifest, entry.id, { status: "manual", error: null, publish_at: entry.publish_at ?? null, extra: { package: relative(manifestDir, path) } }, now);
+      saveManifest(manifestPath, manifest);
+      out.write(`manual: ${entry.id} package ${path}\n`);
+    }
+    done.push(entry.id);
   }
   return done;
 }
