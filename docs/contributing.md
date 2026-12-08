@@ -85,7 +85,7 @@ Why the copies: the `skills` CLI and `rulesync install` fetch one skill director
 | `release.yml` | run manually | Runs the same shared release workflow for a given version, then `move-release-tags.yml` (not for a prerelease) |
 | `move-release-tags.yml` | called after each release, or run manually | Force-moves `vX` and `vX.Y` to the released `vX.Y.Z` with `scripts/move-release-tags.sh`, only when it is the newest stable release of that line (a patch of an older minor moves only its `vX.Y`); prereleases move nothing. Run by hand it defaults to `dry_run`, which prints what would move |
 
-**Release notes**: every PR into `main` must add exactly one new heading `## vMAJOR.MINOR.PATCH` at the top of `CHANGELOG.md`, with notes, for a version that has no tag yet. `package.json`'s `version` must match. Merging the PR tags and releases that version. Users then get it with `npx skills update`, or pin it with `npx skills add fbrissi/ai-skills@vX.Y.Z`. The release also moves `vX` and `vX.Y`; never move tags by hand. While the major version is 0, a minor bump is the breaking one: `v0.Y` is the safe moving tag, and `v0` takes breaking changes too.
+**Release notes**: every PR into `main` must add exactly one new heading `## vMAJOR.MINOR.PATCH` at the top of `CHANGELOG.md`, with notes, for a version that has no tag yet. `package.json`'s `version` must match. Merging the PR tags and releases that version. Users then get it with `npx skills update`, or pin it with `npx skills add fbrissi/ai-skills@vX.Y.Z`. The release also moves `vX` and `vX.Y`; never move tags by hand. Since `v1.0.0`, a breaking change bumps the major, so `v1` is the moving tag callers pin.
 
 **Code Review setup** (repository settings):
 

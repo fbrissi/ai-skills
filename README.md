@@ -72,7 +72,7 @@ npx skills check
 npx skills remove
 ```
 
-Pin a release with `npx skills add fbrissi/ai-skills@v0.1.0` (see [CHANGELOG.md](CHANGELOG.md) and [Releases](https://github.com/fbrissi/ai-skills/releases)). Releases also move the tags `vX` and `vX.Y` to the newest `vX.Y.Z` of their line. While the major version is 0, a minor release may break: pin `v0.Y` (for example `v0.26`) to get that minor line's fixes, and use `v0` only if you accept breaking changes. From `v1`, pin `vX` for every compatible release. Pin `vX.Y.Z` for a fixed version.
+Pin a release with `npx skills add fbrissi/ai-skills@v0.1.0` (see [CHANGELOG.md](CHANGELOG.md) and [Releases](https://github.com/fbrissi/ai-skills/releases)). Releases also move the tags `vX` and `vX.Y` to the newest `vX.Y.Z` of their line. Pin `v1` to get every compatible release (a breaking change bumps the major), or `v1.Y` for one minor line's fixes. Pin `vX.Y.Z` for a fixed version.
 
 Agent ids for `-a`: `claude-code`, `codex`, `opencode`, `cursor`, `github-copilot` ([full list](https://github.com/vercel-labs/skills/blob/main/docs/agents.md)). Codex, OpenCode, Cursor and Copilot share `.agents/skills/` in a project. Start a new session afterwards so the harness picks up the skills.
 
