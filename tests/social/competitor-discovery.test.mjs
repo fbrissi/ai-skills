@@ -12,8 +12,10 @@ import {
   discoverX,
   discoverYouTube,
   discoveryQueries,
+  assertPublicHost,
   enrichSite,
   handleFromUrl,
+  isPrivateAddress,
   main,
   mergeCandidates,
   nicheTerms,
@@ -29,6 +31,8 @@ const raw = (name) => readFileSync(new URL(`./fixtures/competitor-watch/discover
 const fixture = (name) => JSON.parse(raw(`${name}.json`));
 const html = (body, status = 200) => new Response(body, { status, headers: { "content-type": "text/html" } });
 const text = (body, status = 200) => new Response(body, { status, headers: { "content-type": "text/plain" } });
+
+const publicDns = async () => [{ address: "93.184.215.14", family: 4 }];
 
 const CLAIMS = ["Emite notas recorrentes automaticamente", "Exporta o lote para o contador em um arquivo"];
 const params = (watch = {}) => ({
@@ -167,15 +171,60 @@ test("merge joins candidates sharing a domain, handle, or Page id, and Threads w
 test("site enrichment reads the home page only when robots.txt allows it", async () => {
   const entry = { keys: ["domain:acme.com.br"], name: "Acme", domain: "acme.com.br", handles: {}, evidence: [] };
   const fetchImpl = fakeFetch([[(url) => url.endsWith("/robots.txt"), () => text("User-agent: *\nDisallow: /admin\n")], [(url) => url === "https://acme.com.br/", () => html(raw("acme-home.html"))]]);
-  await enrichSite(entry, { fetchImpl, now: NOW });
+  await enrichSite(entry, { fetchImpl, now: NOW, lookupImpl: publicDns });
   assert.equal(entry.name, "Acme Notas");
   assert.equal(entry.handles.instagram, "acmenotas");
   assert.ok(entry.keys.includes("x:acmenotas"));
   assert.match(fetchImpl.calls[1].headers["user-agent"], /public pages only/);
   const blocked = { keys: [], domain: "blocked.example", handles: {}, evidence: [] };
   const blockedFetch = fakeFetch([[(url) => url.endsWith("/robots.txt"), () => text("User-agent: *\nDisallow: /")]]);
-  assert.match((await enrichSite(blocked, { fetchImpl: blockedFetch, now: NOW })).skipped, /robots/);
+  assert.match((await enrichSite(blocked, { fetchImpl: blockedFetch, now: NOW, lookupImpl: publicDns })).skipped, /robots/);
   assert.equal(blockedFetch.calls.length, 1);
+});
+
+test("site enrichment refuses non-public hosts and checks every redirect hop", async () => {
+  for (const address of ["10.0.0.5", "127.0.0.1", "169.254.169.254", "172.16.1.1", "192.168.0.1", "100.64.0.1", "0.0.0.0", "::1", "fd00::1", "fe80::1", "::ffff:10.0.0.5"]) assert.ok(isPrivateAddress(address), address);
+  for (const address of ["93.184.215.14", "2606:4700::1111"]) assert.ok(!isPrivateAddress(address), address);
+  for (const host of ["10.0.0.5", "localhost", "intranet", "printer.local", "api.internal", "[::1]"]) await assert.rejects(assertPublicHost(host, { lookupImpl: publicDns }), /refused host/, host);
+  await assert.rejects(assertPublicHost("evil.example", { lookupImpl: async () => [{ address: "93.184.215.14", family: 4 }, { address: "10.0.0.5", family: 4 }] }), /non-public address/);
+  await assertPublicHost("acme.com.br", { lookupImpl: publicDns });
+
+  const entry = (domain) => ({ keys: [], domain, handles: {}, evidence: [] });
+  const none = fakeFetch([]);
+  assert.match((await enrichSite(entry("10.0.0.5"), { fetchImpl: none, now: NOW, lookupImpl: publicDns })).skipped, /IP literal/);
+  assert.match((await enrichSite(entry("localhost"), { fetchImpl: none, now: NOW, lookupImpl: publicDns })).skipped, /not a public name/);
+  assert.equal(none.calls.length, 0);
+
+  const dns = async (name) => [{ address: name === "metadata.example" ? "169.254.169.254" : "93.184.215.14", family: 4 }];
+  const redirect = (location) => new Response(null, { status: 302, headers: { location } });
+  const toMetadata = fakeFetch([[(url) => url === "https://bad.example/robots.txt", () => text("", 404)], [(url) => url === "https://bad.example/", () => redirect("https://metadata.example/latest/")]]);
+  await assert.rejects(enrichSite(entry("bad.example"), { fetchImpl: toMetadata, now: NOW, lookupImpl: dns }), /non-public address/);
+  assert.ok(toMetadata.calls.every((call) => !call.url.includes("metadata.example")));
+  assert.ok(toMetadata.calls.every((call) => new URL(call.url).hostname === "bad.example"));
+
+  const toHttp = fakeFetch([[(url) => url.endsWith("/robots.txt"), () => text("", 404)], [() => true, () => redirect("http://bad.example/")]]);
+  await assert.rejects(enrichSite(entry("bad.example"), { fetchImpl: toHttp, now: NOW, lookupImpl: dns }), /refused http:/);
+
+  const loop = fakeFetch([[(url) => url.endsWith("/robots.txt"), () => text("", 404)], [() => true, (url) => redirect(`${url}x`)]]);
+  await assert.rejects(enrichSite(entry("loop.example"), { fetchImpl: loop, now: NOW, lookupImpl: dns }), /more than 3 redirects/);
+
+  const crossBlocked = fakeFetch([
+    [(url) => url === "https://a.example/robots.txt", () => text("", 404)],
+    [(url) => url === "https://a.example/", () => redirect("https://b.example/")],
+    [(url) => url === "https://b.example/robots.txt", () => text("User-agent: *\nDisallow: /")],
+  ]);
+  await assert.rejects(enrichSite(entry("a.example"), { fetchImpl: crossBlocked, now: NOW, lookupImpl: dns }), /robots.txt of https:\/\/b.example disallows/);
+  assert.ok(!crossBlocked.calls.some((call) => call.url === "https://b.example/"));
+
+  const crossOk = fakeFetch([
+    [(url) => url.endsWith("/robots.txt"), () => text("", 404)],
+    [(url) => url === "https://acme.com.br/", () => redirect("https://www.acme.com.br/")],
+    [(url) => url === "https://www.acme.com.br/", () => html(raw("acme-home.html"))],
+  ]);
+  const followed = entry("acme.com.br");
+  await enrichSite(followed, { fetchImpl: crossOk, now: NOW, lookupImpl: dns });
+  assert.equal(followed.handles.instagram, "acmenotas");
+  assert.ok(crossOk.calls.every((call) => call.headers["user-agent"]));
 });
 
 test("scoring: niche fit, audience overlap, recency, activity, and the weighted score", () => {
@@ -291,7 +340,7 @@ test("discover end to end and the cli: registry and run report written, dry run 
     [(url) => url.startsWith("https://api.x.com/"), () => fixture("x-search")],
   ]);
   const env = { BRAVE_SEARCH_API_KEY: "K", YOUTUBE_API_KEY: "K", X_BEARER_TOKEN: "B" };
-  const result = await discover(cfg, { claims: CLAIMS, env, fetchImpl, now: NOW });
+  const result = await discover(cfg, { claims: CLAIMS, env, fetchImpl, lookupImpl: publicDns, now: NOW });
   assert.equal(result.sources.meta_ads.status, "skipped");
   assert.equal(result.sources.site.count, 1);
   const acme = result.registry.competitors.find((c) => c.domain === "acme.com.br");
@@ -306,14 +355,14 @@ test("discover end to end and the cli: registry and run report written, dry run 
   assert.equal(await main(["--profile", profile, "--queries"], { out: listed, env, fetchImpl: fakeFetch([]), root }), 0);
   assert.deepEqual(JSON.parse(listed.text()).queries, ["emissão de nfs-e", CLAIMS[0], "emissão de nfs-e site:apps.apple.com", "emissão de nfs-e site:play.google.com"]);
   const dry = sink();
-  assert.equal(await main(["--profile", profile, "--now", NOW.toISOString(), "--dry-run"], { out: dry, env, fetchImpl, root }), 0);
+  assert.equal(await main(["--profile", profile, "--now", NOW.toISOString(), "--dry-run"], { out: dry, env, fetchImpl, lookupImpl: publicDns, root }), 0);
   assert.ok(!existsSync(join(root, "docs/ai/competitive/competitors.json")));
-  assert.equal(await main(["--profile", profile, "--now", NOW.toISOString()], { out: sink(), env, fetchImpl, root }), 0);
+  assert.equal(await main(["--profile", profile, "--now", NOW.toISOString()], { out: sink(), env, fetchImpl, lookupImpl: publicDns, root }), 0);
   const saved = JSON.parse(readFileSync(join(root, "docs/ai/competitive/competitors.json"), "utf8"));
   assert.ok(saved.competitors.some((c) => c.status === "active" && c.domain === "acme.com.br"));
   assert.ok(existsSync(join(root, "docs/ai/competitive/2026-11-27/discovery.json")));
   const webFile = join(tempDir({ "web.json": JSON.stringify([{ query: "q", url: "https://acme.com.br", title: "Acme" }]) }), "web.json");
-  assert.equal(await main(["--profile", profile, "--web", webFile, "--dry-run"], { out: sink(), env: {}, fetchImpl, root }), 0);
+  assert.equal(await main(["--profile", profile, "--web", webFile, "--dry-run"], { out: sink(), env: {}, fetchImpl, lookupImpl: publicDns, root }), 0);
   assert.equal(await main(["--profile", profile, "--dry-run"], { out: sink(), err: sink(), env: {}, fetchImpl: fakeFetch([]), root }), 1, "no source ran");
   assert.equal(await main([], { err: sink() }), 2);
 });

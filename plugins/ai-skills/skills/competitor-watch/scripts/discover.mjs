@@ -8,7 +8,9 @@
 // Usage: discover.mjs --profile <md> [--queries] [--web <results.json>] [--registry <competitors.json>] [--now ISO] [--dry-run]
 // --queries prints the search queries (for the agent's own web search) and exits without searching.
 // Exit codes: 0 ok, 1 error or no source ran, 2 usage.
+import { lookup } from "node:dns/promises";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { BlockList, isIP } from "node:net";
 import { dirname, join } from "node:path";
 import { excerpt, getJson, hostOf, isMain, listMatches, localDate, norm, qs, readProfile, watchConfig, DEFAULT_GRAPH_VERSION } from "./competitor-watch.mjs";
 
@@ -317,13 +319,76 @@ export async function discoverThreads(config, { env, fetchImpl, queries, now }) 
   return { candidates, errors };
 }
 
-/** Reads a candidate's public home page (only when robots.txt allows "/") for its name and social handles. */
-export async function enrichSite(entry, { fetchImpl, now }) {
+const MAX_REDIRECTS = 3;
+const REDIRECTS = new Set([301, 302, 303, 307, 308]);
+const PRIVATE = new BlockList();
+for (const [net, prefix] of [["0.0.0.0", 8], ["10.0.0.0", 8], ["100.64.0.0", 10], ["127.0.0.0", 8], ["169.254.0.0", 16], ["172.16.0.0", 12], ["192.0.0.0", 24], ["192.0.2.0", 24], ["192.168.0.0", 16], ["198.18.0.0", 15], ["198.51.100.0", 24], ["203.0.113.0", 24], ["224.0.0.0", 3]]) PRIVATE.addSubnet(net, prefix, "ipv4");
+for (const [net, prefix] of [["::", 127], ["64:ff9b::", 96], ["100::", 64], ["2001:db8::", 32], ["fc00::", 7], ["fe80::", 10], ["ff00::", 8]]) PRIVATE.addSubnet(net, prefix, "ipv6");
+
+class RefusedRequest extends Error {}
+
+/** Whether an IP address is private, loopback, link-local, reserved, or multicast (IPv4-mapped IPv6 included). */
+export function isPrivateAddress(address) {
+  const mapped = String(address).toLowerCase().match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/)?.[1];
+  if (mapped) return isPrivateAddress(mapped);
+  const family = isIP(address);
+  return !family || PRIVATE.check(address, family === 4 ? "ipv4" : "ipv6");
+}
+
+/** Throws unless the host is a public multi-label name that resolves only to public addresses. */
+export async function assertPublicHost(host, { lookupImpl = lookup } = {}) {
+  const name = String(host ?? "").toLowerCase().replace(/^\[|\]$/g, "").replace(/\.$/, "");
+  if (!name || isIP(name)) throw new RefusedRequest(`refused host ${host}: IP literal or empty`);
+  if (!name.includes(".") || /(^|\.)(localhost|local|internal|localdomain|home|lan|intranet|corp)$/.test(name)) throw new RefusedRequest(`refused host ${host}: not a public name`);
+  const addresses = await lookupImpl(name, { all: true, verbatim: true });
+  if (!addresses.length || addresses.some((a) => isPrivateAddress(a.address))) throw new RefusedRequest(`refused host ${host}: resolves to a non-public address`);
+}
+
+/** GET over https only, following at most MAX_REDIRECTS hops by hand; each hop's host must be public, and onOrigin may veto a new origin. */
+async function safeGet(url, accept, { fetchImpl, lookupImpl, onOrigin }) {
+  let current = new URL(url);
+  for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
+    if (current.protocol !== "https:") throw new RefusedRequest(`refused ${current.protocol} redirect`);
+    await assertPublicHost(current.hostname, { lookupImpl });
+    if (hop > 0 && onOrigin) await onOrigin(current.origin);
+    const response = await fetchImpl(current.href, { headers: { accept, "user-agent": USER_AGENT }, redirect: "manual", signal: AbortSignal.timeout(10000) });
+    const location = REDIRECTS.has(response.status) ? response.headers.get("location") : null;
+    if (!location) return response;
+    current = new URL(location, current);
+  }
+  throw new RefusedRequest(`refused: more than ${MAX_REDIRECTS} redirects`);
+}
+
+/**
+ * Reads a candidate's public home page (only when robots.txt allows "/") for its name and social handles. The domain
+ * comes from third-party content, so every request and redirect hop goes only to a public host over https, and a
+ * redirect to another origin needs that origin's robots.txt to allow "/" too.
+ */
+export async function enrichSite(entry, { fetchImpl, now, lookupImpl = lookup }) {
   const origin = `https://${entry.domain}`;
-  const get = (url, accept) => fetchImpl(url, { headers: { accept, "user-agent": USER_AGENT }, redirect: "follow", signal: AbortSignal.timeout(10000) });
-  const robots = await get(`${origin}/robots.txt`, "text/plain").catch(() => null);
-  if (robots?.ok && !robotsAllowsRoot(await robots.text())) return { skipped: "robots.txt disallows /" };
-  const page = await get(`${origin}/`, "text/html");
+  const allowed = new Set();
+  const robotsAllow = async (base) => {
+    if (allowed.has(base)) return true;
+    const robots = await safeGet(`${base}/robots.txt`, "text/plain", { fetchImpl, lookupImpl }).catch((error) => {
+      if (error instanceof RefusedRequest) throw error;
+      return null;
+    });
+    const ok = !robots?.ok || robotsAllowsRoot(await robots.text());
+    if (ok) allowed.add(base);
+    return ok;
+  };
+  try {
+    if (!(await robotsAllow(origin))) return { skipped: "robots.txt disallows /" };
+  } catch (error) {
+    return { skipped: error.message };
+  }
+  const page = await safeGet(`${origin}/`, "text/html", {
+    fetchImpl,
+    lookupImpl,
+    onOrigin: async (next) => {
+      if (!(await robotsAllow(next))) throw new Error(`robots.txt of ${next} disallows /`);
+    },
+  });
   if (!page.ok) return { skipped: `home page HTTP ${page.status}` };
   const home = parseHomePage((await page.text()).slice(0, 500000), origin);
   entry.name = home.site_name ?? (entry.name && entry.name !== tidyName(null, entry.domain) ? entry.name : tidyName(home.title, entry.domain));
@@ -468,7 +533,7 @@ export function updateRegistry(previous, found, { config, claims, now }) {
 const SOURCES = { web: discoverWeb, meta_ads: discoverMetaAds, youtube: discoverYouTube, instagram: discoverInstagram, x: discoverX, threads: discoverThreads };
 
 /** Runs every discovery source, reads the strongest candidates' home pages, and updates the registry. */
-export async function discover(config, { claims, env = process.env, fetchImpl = fetch, now = new Date(), registry = null, webResults = [], sources = SOURCES } = {}) {
+export async function discover(config, { claims, env = process.env, fetchImpl = fetch, lookupImpl = lookup, now = new Date(), registry = null, webResults = [], sources = SOURCES } = {}) {
   const queries = discoveryQueries(config, claims);
   const status = {};
   let found = [];
@@ -491,7 +556,7 @@ export async function discover(config, { claims, env = process.env, fetchImpl = 
     const ranked = found.filter((c) => c.domain).map((c) => [c, scoreCandidate(c, { config, terms, now }).score]).sort((a, b) => b[1] - a[1]).slice(0, config.discovery.max_competitors * 2);
     for (const [entry] of ranked) {
       try {
-        const result = await enrichSite(entry, { fetchImpl, now });
+        const result = await enrichSite(entry, { fetchImpl, now, lookupImpl });
         if (result.skipped) site.errors.push(`${entry.domain}: ${result.skipped}`);
         else site.count += 1;
       } catch (error) {
@@ -511,7 +576,7 @@ export async function discover(config, { claims, env = process.env, fetchImpl = 
 
 const USAGE = "usage: discover.mjs --profile <md> [--queries] [--web <results.json>] [--registry <competitors.json>] [--now ISO] [--dry-run]\n";
 
-export async function main(argv, { out = process.stdout, err = process.stderr, env = process.env, fetchImpl = fetch, root = process.cwd() } = {}) {
+export async function main(argv, { out = process.stdout, err = process.stderr, env = process.env, fetchImpl = fetch, lookupImpl = lookup, root = process.cwd() } = {}) {
   const value = (name) => {
     const index = argv.indexOf(`--${name}`);
     return index >= 0 ? argv[index + 1] : undefined;
@@ -538,7 +603,7 @@ export async function main(argv, { out = process.stdout, err = process.stderr, e
     const registry = existsSync(registryPath) ? JSON.parse(readFileSync(registryPath, "utf8")) : null;
     const webResults = value("web") ? JSON.parse(readFileSync(value("web"), "utf8")) : [];
     if (!Array.isArray(webResults)) throw new Error("--web must be a JSON array of {query, url, title, description}");
-    const result = await discover(config, { claims, env, fetchImpl, now, registry, webResults });
+    const result = await discover(config, { claims, env, fetchImpl, lookupImpl, now, registry, webResults });
     const report = { registry: registryPath, queries: result.queries.map((q) => q.q), sources: result.sources, added: result.added, dropped: result.dropped, active: result.registry.competitors.filter((c) => c.status === "active").map((c) => ({ name: c.name, domain: c.domain, confidence: c.confidence, handles: c.handles })), candidates: result.registry.competitors.filter((c) => c.status === "candidate").slice(0, 10).map((c) => ({ name: c.name, domain: c.domain, confidence: c.confidence, signals: c.signals })) };
     if (!argv.includes("--dry-run")) {
       mkdirSync(dirname(registryPath), { recursive: true });
