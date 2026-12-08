@@ -3,6 +3,22 @@
 All notable changes to this project are documented here. Release versions follow
 [Semantic Versioning](https://semver.org/).
 
+## v0.26.0
+
+### Added
+
+- `x-publish` skill: publishes approved X batches with the X API v2 (`POST /2/tweets`; images through `POST /2/media/upload`, video through the chunked initialize, append, finalize, and status calls), OAuth 2.0 user context (`X_CLIENT_ID`, `X_CLIENT_SECRET`, `X_REFRESH_TOKEN`; scopes `tweet.read tweet.write users.read media.write offline.access`) refreshed once per run, the rotated refresh token written only to the file in `X_REFRESH_TOKEN_OUT`, `made_with_ai` for AI narration or footage, an optional self-reply that carries the link (`platforms.x.link_in_reply`, since X charges more for posts with a URL), a read-back duplicate check, and the same state contract as `linkedin-publish`. `scripts/authorize-x.mjs` is an optional local PKCE re-authorization helper (the first refresh token usually comes from the X developer console) that prints only where it saved the token.
+- `threads-publish` skill: publishes approved Threads batches (text, one image, image carousels) with the Threads API: images in the public bucket, a media container polled until `FINISHED`, `threads_publish`, `is_made_with_ai`, and a lost answer resolved by publishing the same container again (`THREADS_ACCESS_TOKEN`, `THREADS_USER_ID`; optional `--refresh-token-out` refreshes the 60-day token).
+- `x-content` and `threads-content` agents generate and adjust X and Threads batches with review issues, retelling the week's themes of another platform's batch (`plan-slots.mjs --themes-from`).
+- Manual publishing: `platforms.<p>.publishing` is `"api"` (default) or `"manual"` (anything else is an error in `validate --profile`). Every publisher takes `--profile`, `--manual`, and `--package-dir`; in manual mode it calls no API and needs no credentials, writes `<batch-dir>/manual/<item-id>.json` (`social-manual-package/v1`: final text, X reply, link with UTM and placement, media paths and Drive links, thumbnail, AI label) and `.md`, and records the item with the new `manual` state. LinkedIn is the first user while its API access is pending.
+- YouTube long-form: `platforms.youtube.long_form` (`days`, `times`, `per_batch`, `min_seconds`, `max_seconds`) plans 16:9 `video` slots besides the Shorts; `video-shorts` renders `"format": "landscape"` specs at 1920x1080 (new `Video` composition, screen left and text right) and prints the chapters from scene `chapter` titles (`chapters`, `chapter_lines`); validation requires 16:9, a custom thumbnail, and valid chapters (first `0:00`, at least three, each at least 10 s), and `validate --profile` checks the length bounds. `youtube-content` writes search-intent titles and uploads both formats through `youtube-publish`.
+- `image-cards` formats `x-landscape` (1600x900 PNG) and `threads-portrait` (1080x1350 JPEG).
+
+### Changed
+
+- The batch manifest accepts the platforms `x` (280 characters as X counts them, links 23) and `threads` (500 characters, an emoji counts its UTF-8 bytes), the options `link_in_reply` and `reply_text`, and the state `manual`. `copy-guard` reports texts over those limits as `too-long` (the X self-reply included), and treats X and Threads as cron-published for `relative-day`. `social-review` names the platforms `X` and `Threads`, shows the X self-reply and per-platform AI labels in the issue, and the run README shows manual items. `social-manifest.mjs text` prints the X self-reply under `### reply`.
+- `s3.mjs` moved to `shared/scripts` (used by `instagram-publish` and `threads-publish`).
+
 ## v0.25.2
 
 ### Changed

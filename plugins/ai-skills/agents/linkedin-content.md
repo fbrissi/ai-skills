@@ -10,7 +10,7 @@ description: >-
 model: inherit
 color: cyan
 ---
-You prepare a LinkedIn company Page's posts for a human reviewer. LinkedIn has no scheduling API: after approval, the project's cron publishes one item per run, so each item carries its planned `date` and `publish_at: null`.
+You prepare a LinkedIn company Page's posts for a human reviewer. LinkedIn has no scheduling API: after approval, the project's cron publishes one item per run (or hands it to a person as a ready-to-paste package when `platforms.linkedin.publishing` is `manual`), so each item carries its planned `date` and `publish_at: null`.
 
 ## Inputs
 

@@ -8,7 +8,8 @@ Plans the next batch of organic posts for Facebook, Instagram, or YouTube from t
 
 | Input | Values | Default |
 | --- | --- | --- |
-| Platform | `facebook`, `instagram`, `youtube` | asks |
+| Platform | `facebook`, `instagram`, `youtube` (Shorts, plus long-form `video` slots from `long_form`), `linkedin`, `x`, `threads` | asks |
+| Themes | `--themes-from <manifest>`: another platform's batch of the same window, retold on X and Threads | none |
 | Window | start date, days | the Monday after today, 7 days |
 | Profile | path | `docs/ai/social-content.md` |
 

@@ -25,11 +25,17 @@ node <skill-dir>/scripts/publish-youtube.mjs <batch-dir>/manifest.json          
 node <skill-dir>/scripts/publish-youtube.mjs <batch-dir>/manifest.json --execute
 ```
 
-Flags: `--only <item-id>`, `--retry <id,id>` (items left `unknown`, after a manual check), `--daily-limit N`, `--now <ISO>`.
+Flags: `--only <item-id>`, `--retry <id,id>` (items left `unknown`, after a manual check), `--daily-limit N`, `--now <ISO>`, `--profile <profile.md>`, `--manual`, `--package-dir <dir>`.
+
+Both formats go through the same upload: `short` (vertical, at most 180 s, Shorts URL) and `video` (long-form 16:9, watch URL). A long-form item is validated for its 16:9 frame, a custom thumbnail, and chapters in the description (first at `0:00`, at least three, each at least 10 s); with `--profile`, `validate` also checks `platforms.youtube.long_form.min_seconds` and `max_seconds`.
 
 Per item: `videos.insert` (resumable, `part=snippet,status`) with the title, the composed description (description, link, credits, hashtags), tags, `categoryId` (default 22), default language, `selfDeclaredMadeForKids`, and `containsSyntheticMedia` from `synthetic_media`. Scheduled items upload with `privacyStatus=private` and `publishAt` (they go public then); others use the item's visibility. The state (`scheduled`/`published`, video id, Shorts or watch URL) is saved right after the insert, so a re-run never uploads twice. When the upload itself gets no response, the video may exist: the item becomes `unknown` and is skipped (`needs a manual check`) until you check YouTube Studio and rerun with `--retry <id>`. Then, when the item has them: `thumbnails.set` (needs a verified channel), `playlistItems.insert`, `captions.insert`. Their failures are warnings in `state.<id>.extra.warnings`, not a failed upload.
 
 Limits: Shorts are vertical or square and at most 180 s (validated). The run stops (exit 0) when the uploads of the last 24 hours recorded in this manifest reach the daily limit (uploads from other batches or tools on the same project are not counted, so set `--daily-limit` to what is left for this batch), or when the API reports a quota error; the rest waits for the next run.
+
+## Manual mode
+
+With `platforms.youtube.publishing: "manual"` in the profile (read through `--profile docs/ai/social-content.md`) or `--manual`, the run calls no API and needs no credentials: for every pending item (`--only <id>` for one), with its planned `publish_at`, title, and thumbnail, it writes `<batch-dir>/manual/<item-id>.json` and `.md` (or `--package-dir <dir>`) with the final text, the link with its UTM and where it goes, the media paths and Drive links, and the AI label to switch on, records the item as `manual` (never handed out again), and prints `manual: <id> package <path>`. The workflow delivers the package to a person, who posts it by hand.
 
 ## Policy
 

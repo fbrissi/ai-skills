@@ -32,6 +32,9 @@ A JSON file per video. Paths are relative to the repository root (the directory 
 | `label` | screen, footage | source chip ("Tela real · dados fictícios", "Clipe gerado com IA"); a stock clip defaults to `Vídeo: <source>` |
 | `synthetic` | footage | `true` for realistic AI-generated footage (sets `synthetic_media`) |
 | `min_seconds` | all | longer hold for a scene |
+| `chapter` | all | YouTube chapter title starting at this scene (long-form); the first scene needs one when any scene has it |
+
+`format` (top level): `portrait` (default, 1080x1920 for Shorts and Reels) or `landscape` (1920x1080 for long-form YouTube: the screen window on the left, headline and captions in the right column, no Shorts safe area). The screen window stays 1000x720 in both, so camera boxes and crops are the same.
 
 `music_volume` is optional: `bed` (between lines) and `ducked` (under the voice) override the profile's `video.music.bed_volume` and `ducked_volume` for this video (defaults 0.18 and 0.07; each in (0, 1], `ducked` at most `bed`).
 
@@ -85,4 +88,4 @@ Music plays at about 18% between lines and ducks to about 7% under the voice wit
 
 ## Safe area
 
-The 1080x1920 layout keeps text out of the top 250 px and bottom 400 px, where Shorts and Reels draw their buttons and captions.
+The 1080x1920 layout keeps text out of the top 250 px and bottom 400 px, where Shorts and Reels draw their buttons and captions. The 1920x1080 layout has no overlay to avoid; YouTube's progress bar covers only the bottom edge, below the footnote.
