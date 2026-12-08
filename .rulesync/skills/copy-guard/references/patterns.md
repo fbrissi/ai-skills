@@ -24,9 +24,23 @@ Load this in step 2 of the copy guard. These are the patterns a regex misses. Fo
 
 ## Batch and brand (manifests)
 
-- Shared skeleton: the items follow one template ("<fact>. <Product> <verb>… <offer>. <CTA>.") with the blanks swapped. Rewrite each from its own creative brief: its angle, scene, and closing (`social-content-plan`'s creative method).
-- Product-description sentences ("O <produto> permite que você…", "<Product> lets you…") and feature lists in a caption. Show one mechanism through a scene from the reader's month.
+- Shared skeleton: the items follow one template ("<fact>. <Product> <verb>… <offer>. <CTA>.") with the blanks swapped, or the same sentence start comes back in many items ("Com o <produto> você pode…"). Rewrite each from its own creative brief: its angle, scene, and closing (`social-content-plan`'s creative method).
+- Product-description sentences ("O <produto> permite que você…", "<Product> lets you…") and feature lists in a caption. Name one mechanism inside a scene from the reader's month.
+- Reused headline: a headline or sentence copied verbatim from the profile's or the brief's examples, or used by another platform's item in the same week.
 - Off-brand: copy that contradicts the profile's Brand section (personality, pillars) or reads like its bad examples.
+
+## Specificity (both languages, every item)
+
+Report each as `<item>: <pattern> "<quote>" -> <rewrite>`, with the rewritten sentence in full.
+
+| Pattern | What it looks like | Rewrite |
+|---|---|---|
+| Redundancy | two sentences with the same idea; the lead repeating the headline; "rápido e ágil" | Keep one, spend the words on the mechanism or the scene |
+| Vague word | "solução", "facilidade", "praticidade", "mais agilidade", "otimize", "simplifique"; "solution", "ease", "save time" | The concrete object and action: which field, list, document, or step |
+| Adjective doing the selling | "rápido", "fácil", "completo", "inteligente", "intuitivo"; "fast", "smart", "intuitive" as the claim | The fact behind it (what happens, at which step), or cut |
+| Quantity promise | "um clique", "um ou dois campos", "em segundos", "poucos passos", "2 cliques"; "one click", "a few steps" | The real steps, or the profile's sourced phrase; cut when there is no source |
+| One source per claim | a claim with no source in `sources`, or one source stretched over several claims it does not state | One claim, one source that says it |
+| Mechanism missing | the item never says what the product does about the reader's moment | Add the creative brief's mechanism: subject + verb + result ("a recorrência emite a nota do mês com o valor do contrato") |
 
 ## pt-BR specifics
 

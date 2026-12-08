@@ -1,6 +1,8 @@
 import { z } from "zod";
 
 const box = z.object({ x: z.number(), y: z.number(), w: z.number(), h: z.number() });
+const callout = box.extend({ label: z.string().optional() });
+const cursor = z.object({ x: z.number(), y: z.number(), click: z.boolean().optional() });
 
 export const sceneSchema = z.object({
     id: z.string(),
@@ -14,7 +16,9 @@ export const sceneSchema = z.object({
     highlight: z.string().optional(),
     headline: z.string().optional(),
     body: z.string().optional(),
+    button: z.string().optional(),
     url: z.string().optional(),
+    qr: z.string().optional(),
     label: z.string().optional(),
     disclaimer: z.string().optional(),
     synthetic: z.boolean().optional(),
@@ -24,6 +28,8 @@ export const sceneSchema = z.object({
     imageHeight: z.number().optional(),
     focus: box.optional(),
     panTo: box.optional(),
+    callout: callout.optional(),
+    cursor: cursor.optional(),
     video: z.string().optional(),
     playbackRate: z.number().optional(),
 });

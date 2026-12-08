@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { brandFrom, buildPage, contrast, escapeHtml, FORMATS, layoutCheck, MIN_PHOTO_CONTRAST, photoOverlay, validateCard } from "../../.rulesync/skills/image-cards/scripts/cards.mjs";
+import { brandFrom, buildPage, cardRules, contrast, escapeHtml, FORMATS, layoutCheck, MIN_PHOTO_CONTRAST, photoOverlay, validateCard } from "../../.rulesync/skills/image-cards/scripts/cards.mjs";
 import { jobsFor, loadInputs } from "../../.rulesync/skills/image-cards/scripts/render-cards.mjs";
 import { asset, brief, png, sha, tempDir } from "./helpers.mjs";
 
@@ -139,4 +139,45 @@ test("render-cards loads the profile's campaign_brief when --assets is absent; -
   assert.deepEqual([jobs[0].card.photo.asset, jobs[0].card.photo.credit], ["cafe", "Foto: Ana Lima / Pixabay"]);
   assert.throws(() => loadInputs(["--spec", "spec.json", "--out", "out", "--profile", "docs/profile.md", "--assets", "docs/other.json", "--root", root]), /does not match the sha256 of asset cafe/);
   assert.throws(() => loadInputs(["--spec", "spec.json", "--out", "out", "--root", root]), /c: photo needs a campaign brief/);
+});
+
+test("chip, callout, result badge, and CTA button draw the mechanism over the real screenshot", () => {
+  const root = tempDir({ "shot.png": png(1200, 800) });
+  const card = { id: "r", headline: "A nota sai com o valor do contrato", formats: ["ig-portrait"], chip: "Para escritórios", image: "shot.png", image_focus: { x: 200, y: 0, w: 700, h: 504 }, callout: { x: 270, y: 252, w: 350, h: 126, label: "Valor <do> contrato" }, result_badge: "Nota emitida", cta_button: "Teste grátis", image_label: "Tela real · dados fictícios" };
+  assert.deepEqual(validateCard(card), []);
+  const html = buildPage(card, "ig-portrait", brandFrom({ brand: { footer: "example.com" } }), root);
+  assert.match(html, /<div class="safe"><p class="chip">Para escritórios<\/p><h1>/);
+  assert.match(html, /<div class="stage framed"><div class="shot-box" style="width:min\(100cqw, calc\(100cqh \* 700 \/ 504\), 700px\);aspect-ratio:700 \/ 504"><img class="shot" src="data:image\/svg\+xml;base64,[^"]+" alt="">/);
+  assert.match(html, /<span class="callout" style="left:10%;top:50%;width:50%;height:25%"><span class="callout-label above">Valor &lt;do&gt; contrato<\/span><\/span>/);
+  assert.match(html, /<span class="result-badge"><svg [^>]+>.*?<\/svg>Nota emitida<\/span><\/div><span class="shot-label">Tela real · dados fictícios<\/span><\/div>/);
+  assert.match(html, /<div class="foot"><span class="foot-left"><span class="cta">Teste grátis<svg [^>]+>.*?<\/svg><\/span><span>example\.com<\/span><\/span><\/div>/);
+  const plain = buildPage({ id: "p", headline: "h", formats: ["ig-portrait"], image: "shot.png" }, "ig-portrait", brandFrom({}), root);
+  assert.match(plain, /<div class="stage"><img class="shot" src="data:image\/png;base64,/);
+  assert.deepEqual(validateCard({ id: "x", headline: "h", formats: ["story"], callout: { x: 0, y: 0, w: 0, h: 1 }, result_badge: "", chip: 3, educational: "yes" }), ["x: chip must be a non-empty string", "x: result_badge must be a non-empty string", "x: result_badge sits over the screenshot and needs an image", "x: callout highlights a field of the screenshot and needs an image", "x: callout must be {x, y, w, h, label} in image pixels", "x: educational must be true or false"]);
+  assert.deepEqual(validateCard({ ...card, callout: { x: 100, y: 0, w: 200, h: 50 } }), ["r: callout must lie inside image_focus, or the highlighted field is cut"]);
+});
+
+test("the disclaimer sits under the screenshot in regular weight, smaller than the headline", () => {
+  const root = tempDir({ "shot.png": png(1000, 720) });
+  const html = buildPage({ id: "d", headline: "h", formats: ["fb-landscape"], image: "shot.png", image_label: "Tela real", disclaimer: "Alíquotas: informadas por você." }, "fb-landscape", brandFrom({}), root);
+  assert.match(html, /<div class="media"><div class="stage"><img class="shot" [^>]+><\/div><p class="shot-notes"><b>Tela real<\/b> · Alíquotas: informadas por você\.<\/p><\/div>/);
+  assert.doesNotMatch(html, /class="shot-label"/);
+  const size = (selector) => Number(new RegExp(`${selector}\\{font-size:(\\d+)px`).exec(html)[1]);
+  assert.ok(size("\\.shot-notes") < size("h1"));
+  assert.match(html, /\.shot-notes\{font-size:\d+px;font-weight:400/);
+  const [{ card }] = jobsFor({ cards: [{ id: "d", headline: "h", formats: ["story"], image: "shot.png" }] }, { root, rules: cardRules({ cards: { disclaimer: "Do perfil." } }) });
+  assert.equal(card.disclaimer, "Do perfil.");
+  const [{ card: own }] = jobsFor({ cards: [{ id: "d", headline: "h", formats: ["story"], image: "shot.png", disclaimer: "Do card." }] }, { root, rules: cardRules({ cards: { disclaimer: "Do perfil." } }) });
+  assert.equal(own.disclaimer, "Do card.");
+});
+
+test("text-only cards render only when the profile allows them for educational topics", () => {
+  const spec = (extra) => ({ cards: [{ id: "t", template: "statement", headline: "Em 07/12 o layout muda", formats: ["story"], ...extra }] });
+  assert.deepEqual(cardRules(null), { textOnly: "never", disclaimer: null });
+  assert.throws(() => jobsFor(spec({ educational: true }), { rules: cardRules(null) }), /t: text-only card \(no screenshot or photo\): show the mechanism on a real screenshot with image \(and callout\), or the profile allows text-only cards only with cards\.text_only "educational"/);
+  assert.throws(() => jobsFor(spec({}), { rules: cardRules({ cards: { text_only: "educational" } }) }), /mark it "educational": true only for an educational topic/);
+  assert.equal(jobsFor(spec({ educational: true }), { rules: cardRules({ cards: { text_only: "educational" } }) }).length, 1);
+  assert.throws(() => jobsFor(spec({ educational: true }), { rules: cardRules({ cards: { text_only: "always" } }) }), /cards\.text_only must be never or educational \(got "always"\)/);
+  const root = tempDir({ "spec.json": JSON.stringify(spec({})), "p.md": `# P\n\n## Parameters\n\n\`\`\`json\n{}\n\`\`\`\n` });
+  assert.throws(() => loadInputs(["--spec", "spec.json", "--out", "out", "--profile", "p.md", "--root", root]), /text-only card/);
 });

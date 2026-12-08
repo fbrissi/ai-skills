@@ -11,10 +11,10 @@ A JSON file per video. Paths are relative to the repository root (the directory 
   "music_volume": { "bed": 0.18, "ducked": 0.07 },
   "footnote": "Telas reais com dados fictícios",
   "scenes": [
-    { "id": "hook", "kind": "hook", "title": "Todo mês, a mesma nota?", "highlight": "a mesma nota?", "voice": "Todo mês, a mesma nota para o mesmo cliente?" },
-    { "id": "config", "kind": "screen", "headline": "Configure uma vez", "image": "docs/screens/recorrencia.png", "focus": { "x": 320, "y": 180, "w": 640, "h": 400 }, "pan_to": { "x": 320, "y": 480, "w": 640, "h": 300 }, "label": "Tela real · dados fictícios", "voice": "Configure a recorrência uma vez." },
+    { "id": "hook", "kind": "hook", "title": "A nota do mês já saiu", "highlight": "já saiu", "image": "docs/screens/notas-emitidas.png", "label": "Tela real · dados fictícios", "voice": "A nota do mês já saiu, com o valor do contrato." },
+    { "id": "config", "kind": "screen", "headline": "Configure uma vez", "image": "docs/screens/recorrencia.png", "focus": { "x": 320, "y": 180, "w": 700, "h": 504 }, "callout": { "x": 360, "y": 330, "w": 420, "h": 80, "label": "Valor do contrato" }, "cursor": { "x": 700, "y": 370, "click": true }, "label": "Tela real · dados fictícios", "voice": "Configure o valor do contrato uma vez." },
     { "id": "lote", "kind": "footage", "headline": "Emita o lote", "video": "docs/recordings/lote.mp4", "from": 3.2, "to": 9.5, "crop": "1024:538:256:112", "label": "Tela real · dados fictícios", "voice": "No fechamento, emita todas de uma vez." },
-    { "id": "cta", "kind": "cta", "title": "Teste grátis", "body": "Sem cartão de crédito.", "url": "example.com", "voice": "Acesse example ponto com.", "say": "Acesse exêmpou ponto com." }
+    { "id": "cta", "kind": "cta", "title": "Teste grátis", "body": "Sem cartão de crédito.", "button": "Criar conta", "url": "example.com", "qr": "social/qr/example-teste.png", "voice": "Acesse example ponto com.", "say": "Acesse exêmpou ponto com." }
   ]
 }
 ```
@@ -22,23 +22,26 @@ A JSON file per video. Paths are relative to the repository root (the directory 
 | Scene field | Kinds | Meaning |
 |---|---|---|
 | `id`, `kind` | all | unique id; `hook`, `screen`, `footage`, `statement`, `cta` |
-| `voice` | all | the spoken line and its captions (hook and CTA show no captions) |
+| `voice` | all | the spoken line, burned in as captions on every scene (hook and CTA included) |
 | `say` | all | pronunciation spelling read by the TTS engine instead of `voice` |
-| `title`, `highlight` | hook, statement, cta | large text; `highlight` colors its last occurrence (hook) |
+| `title`, `highlight` | hook, statement, cta | large text; `highlight` colors its last occurrence (hook); over a hook screen it is the headline above the screen |
 | `body` | statement, cta | second line |
 | `headline` | screen, footage | line above the screen |
-| `image`, `focus`, `pan_to` | screen | real screenshot; camera boxes in image pixels (start, end) |
-| `video`, `from`, `to`, `crop` | footage | real recording or supplied clip, cut in seconds, optional ffmpeg crop `w:h:x:y` that removes account names or navigation |
-| `label` | screen, footage | source chip ("Tela real · dados fictícios", "Clipe gerado com IA"); a stock clip defaults to `Vídeo: <source>` |
+| `image`, `focus`, `pan_to` | screen, hook | real screenshot; camera boxes in image pixels (start, end). A hook with `image` (or `video`) shows the real screen or result from its first frames |
+| `video`, `from`, `to`, `crop` | footage, hook | real recording or supplied clip, cut in seconds, optional ffmpeg crop `w:h:x:y` that removes account names or navigation |
+| `callout` | screen, hook with `image` | `{x, y, w, h, label}` in image pixels: a box over the field the scene talks about, the rest of the screen dimmed, from 30% of the scene; it follows the camera and must lie inside the view the camera settles on (`pan_to`, else `focus`) |
+| `cursor` | screen, hook with `image` | `{x, y, click}` in image pixels: a pointer that moves to that point from 20% to 50% of the scene and clicks it when `click` is true; inside the settled view too |
+| `button`, `url`, `qr` | cta | required button label (primary button with an arrow), required domain of the item's link shown under it (its host must be on the profile's `site_domains`), and an optional QR image of the link the project generates |
+| `label` | screen, footage, hook | source chip ("Tela real · dados fictícios", "Clipe gerado com IA"); a stock clip defaults to `Vídeo: <source>` |
 | `synthetic` | footage | `true` for realistic AI-generated footage (sets `synthetic_media`) |
 | `min_seconds` | all | longer hold for a scene |
 | `chapter` | all | YouTube chapter title starting at this scene (long-form); the first scene needs one when any scene has it |
 
-`format` (top level): `portrait` (default, 1080x1920 for Shorts and Reels) or `landscape` (1920x1080 for long-form YouTube: the screen window on the left, headline and captions in the right column, no Shorts safe area). The screen window stays 1000x720 in both, so camera boxes and crops are the same.
+`format` (top level): `portrait` (default, 1080x1920 for Shorts and Reels) or `landscape` (1920x1080 for long-form tutorials on YouTube: the screen window on the left, headline and captions in the right column, the text-only hook and the CTA in the left area, no Shorts safe area). The screen window stays 1000x720 in both, so camera boxes and crops are the same.
 
 `music_volume` is optional: `bed` (between lines) and `ducked` (under the voice) override the profile's `video.music.bed_volume` and `ducked_volume` for this video (defaults 0.18 and 0.07; each in (0, 1], `ducked` at most `bed`).
 
-`render.mjs` refuses a `screen` without `image`, a `footage` without `video`, missing files, and any scene with `generated_ui`.
+`render.mjs` refuses a `screen` without `image`, a `footage` without `video`, `image` or `video` on another kind, a hook with both, a `callout` or `cursor` outside the settled view or without an image, a `cta` without `button` or `url`, missing files (`qr` included), and any scene with `generated_ui`. It warns when the hook shows only text.
 
 ## Campaign assets
 
@@ -65,7 +68,7 @@ The render output lists the ids of the assets used in `assets`; record them in t
 
 ## Screen disclaimer
 
-The profile's `video.screen_disclaimer` (for example "Alíquotas e tributação: informadas por você ou pelo seu contador.") is drawn under the screen frame of every `screen` scene and every `footage` scene that is neither `"synthetic": true` nor a stock clip asset. It comes only from the profile: the spec has no field for it, and `render.mjs` stops when a product screen would render without it or when it is longer than 80 characters. The key is opt-in: a profile without it renders product screens bare, and `render.mjs` prints a warning naming those scenes. `footnote` falls back to the profile's `video.footnote`.
+The profile's `video.screen_disclaimer` (for example "Alíquotas e tributação: informadas por você ou pelo seu contador.") is drawn in regular weight under the screen frame of every `screen` scene, every hook with an `image`, and every `footage` scene or hook `video` that is neither `"synthetic": true` nor a stock clip asset. It comes only from the profile: the spec has no field for it, and `render.mjs` stops when a product screen would render without it or when it is longer than 80 characters. The key is opt-in: a profile without it renders product screens bare, and `render.mjs` prints a warning naming those scenes. `footnote` falls back to the profile's `video.footnote`.
 
 ## Zoom and crop
 
@@ -88,4 +91,4 @@ Music plays at about 18% between lines and ducks to about 7% under the voice wit
 
 ## Safe area
 
-The 1080x1920 layout keeps text out of the top 250 px and bottom 400 px, where Shorts and Reels draw their buttons and captions. The 1920x1080 layout has no overlay to avoid; YouTube's progress bar covers only the bottom edge, below the footnote.
+The 1080x1920 layout keeps text out of the top 250 px and bottom 400 px, where Shorts and Reels draw their buttons and captions. Captions sit at y 1330, so a text-only hook and the CTA fill y 250 to 1300 above them. The 1920x1080 layout has no overlay to avoid; YouTube's progress bar covers only the bottom edge, below the footnote.

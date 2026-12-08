@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { checkManifest, checkText, main, profileRules } from "../../.rulesync/skills/copy-guard/scripts/copy-guard.mjs";
+import { checkManifest, checkText, main, profileClaims, profileRules, specFields } from "../../.rulesync/skills/copy-guard/scripts/copy-guard.mjs";
 import { item, manifest, sink, tempDir, writeManifest } from "./helpers.mjs";
 
 const rules = (text, lang = "pt-BR", options = {}) => checkText(text, { lang, ...options }).map((finding) => `${finding.level}:${finding.rule}`);
@@ -208,4 +208,49 @@ test("the same sentence or opening across three items of a batch is a template w
   const openers = manifest("instagram", ["No fechamento do mês, emita o lote.", "No fechamento do mês, revise os valores.", "No fechamento do mês, confira a numeração."].map((caption, index) => item({ id: `o${index}`, caption, hashtags: [] })));
   assert.deepEqual(checkManifest(openers, {}).filter((f) => f.where === "batch").map((f) => f.excerpt), ["No fechamento do"]);
   assert.deepEqual(checkManifest(data, { disabled: new Set(["repeated-template"]) }).filter((f) => f.where === "batch"), []);
+});
+
+test("the same sentence start anywhere in three items is a template warning, not only the opening", () => {
+  const captions = [
+    "Fechou o mês com pressa. Com o Acme Notas você pode emitir o lote de recorrências.",
+    "O contrato mudou de valor. Com o Acme Notas você pode ajustar a recorrência antes da emissão.",
+    "Cliente novo no escritório. Com o Acme Notas você pode cadastrar o tomador pelo CNPJ.",
+    "A nota voltou com erro de cadastro. Revise o tomador e emita de novo.",
+  ];
+  const data = manifest("instagram", captions.map((caption, index) => item({ id: `s${index}`, caption, hashtags: [] })));
+  const batch = checkManifest(data, {}).filter((f) => f.where === "batch");
+  assert.deepEqual(batch.map((f) => [f.rule, f.excerpt]), [["repeated-template", "Com o Acme Notas…"]]);
+  assert.match(batch[0].reason, /3 itens têm frases que começam igual \(s0, s1, s2\)/);
+  const two = manifest("instagram", captions.slice(1).map((caption, index) => item({ id: `t${index}`, caption: index === 2 ? "Revise o tomador e emita de novo pelo painel." : caption, hashtags: [] })));
+  assert.deepEqual(checkManifest(two, {}).filter((f) => f.where === "batch"), []);
+});
+
+test("vague benefit words warn and quantity promises are errors unless the profile sources the same phrase", () => {
+  const rules = (text, options = {}) => checkText(text, { lang: "pt-BR", ...options }).filter((f) => ["vague-benefit", "quantity-promise"].includes(f.rule)).map((f) => [f.level, f.rule]);
+  assert.deepEqual(rules("Uma solução com mais agilidade e praticidade."), [["warn", "vague-benefit"], ["warn", "vague-benefit"], ["warn", "vague-benefit"]]);
+  assert.deepEqual(rules("Emita em um clique."), [["error", "quantity-promise"]]);
+  assert.deepEqual(rules("Preencha um ou dois campos e pronto."), [["error", "quantity-promise"]]);
+  assert.deepEqual(rules("Bastam 2 passos, em segundos."), [["error", "quantity-promise"], ["error", "quantity-promise"]]);
+  assert.deepEqual(rules("Abra uma tela, preencha um campo e confira o tomador."), []);
+  const sourced = profileClaims("## Allowed claims\n- A recorrência emite em um clique (source: docs/recorrencia.md)\n", null);
+  assert.deepEqual(rules("Emita em um clique.", { allowedClaims: sourced }), []);
+  assert.deepEqual(rules("Emita em dois cliques.", { allowedClaims: sourced }), [["error", "quantity-promise"]]);
+  const english = checkText("A hassle-free solution: done in one click, in seconds.", { lang: "en" }).filter((f) => ["vague-benefit", "quantity-promise"].includes(f.rule)).map((f) => f.rule);
+  assert.deepEqual(english, ["vague-benefit", "vague-benefit", "quantity-promise", "quantity-promise"]);
+  assert.deepEqual(checkText("Emita em um clique.", { lang: "pt-BR", disabled: new Set(["quantity-promise"]) }).filter((f) => f.rule === "quantity-promise"), []);
+});
+
+test("the copy drawn by the new card and scene fields is checked too", () => {
+  const fields = specFields({ cards: [{ chip: "Para escritórios", result_badge: "Nota emitida", cta_button: "Teste grátis", callout: { x: 0, y: 0, w: 1, h: 1, label: "Valor" } }], scenes: [{ button: "Criar conta", callout: { x: 0, y: 0, w: 1, h: 1, label: "Tomador" } }] });
+  assert.deepEqual(fields.map(([where]) => where), ["spec:cards[0].chip", "spec:cards[0].result_badge", "spec:cards[0].cta_button", "spec:cards[0].callout.label", "spec:scenes[0].button", "spec:scenes[0].callout.label"]);
+});
+
+test("the Strengths table lifts quantity phrases from its Mechanism column but never allows its rank or share numbers", () => {
+  const profile = "# P\n\n## Strengths to feature\n\n| Rank | Id | Strength | Mechanism | Source | Min share per batch |\n|---|---|---|---|---|---|\n| 1 | recorrencia | Notas recorrentes | A recorrência emite em um clique a nota do mês | docs/r.md | 2 itens |\n| 2 | lote | Lote | O lote emite as notas pendentes | docs/l.md | 30% |\n\n## Forbidden claims\n- x\n";
+  const allowed = profileClaims(profile, null);
+  assert.deepEqual([...allowed], []);
+  const found = (text) => checkText(text, { lang: "pt-BR", allowedClaims: allowed }).filter((f) => ["unsourced-number", "quantity-promise"].includes(f.rule)).map((f) => f.rule);
+  assert.deepEqual(found("Reduza 30% do tempo."), ["unsourced-number"]);
+  assert.deepEqual(found("Agende 2 itens por semana."), ["unsourced-number"]);
+  assert.deepEqual(found("Emita em um clique."), []);
 });

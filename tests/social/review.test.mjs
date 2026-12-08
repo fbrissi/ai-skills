@@ -550,3 +550,20 @@ test("re-merging the original ledger after a marker restore adds nothing and re-
   const again = decodeMarker(encodeMarker(restored));
   assert.equal(mergeUsage(again, readUsage(ledger)), 0, "a second round trip still skips the folded ids");
 });
+
+test("visual QA checks: the built-in list, then the profile's own Visual QA bullets as P1..Pn", async () => {
+  const { main, profileVisualQa, visualQaChecklist, VISUAL_QA } = await import("../../.rulesync/skills/social-review/scripts/review-batch.mjs");
+  const profile = "# P\n\n## Brand\n\n### Visual direction\nx\n\n### Visual QA\n- No real data and no AI-generated product UI\n- Headline not copied from the profile or brief\n- <placeholder>\n\n## Parameters\n\n```json\n{\"language\": \"en\"}\n```\n";
+  assert.deepEqual(profileVisualQa(profile), ["No real data and no AI-generated product UI", "Headline not copied from the profile or brief"]);
+  assert.deepEqual(profileVisualQa("# P\n\n## Brand\n"), []);
+  const checks = visualQaChecklist(profile, "en");
+  assert.equal(checks.length, VISUAL_QA.en.length + 2);
+  assert.deepEqual(checks.slice(-2).map((check) => [check.id, check.source]), [["P1", "profile"], ["P2", "profile"]]);
+  assert.ok(checks.some((check) => check.name === "Headline" && /at most 8 words/.test(check.passes)));
+  assert.deepEqual(VISUAL_QA.pt.map(([name]) => name), ["Mecanismo", "Destaque", "Título", "Bordas", "Vazio", "Gancho 2 s", "Passos", "Legendas", "CTA", "Rótulos"]);
+  const dir = tempDir({ "profile.md": profile });
+  let text = "";
+  await main(["visual-qa-checks", "--profile", join(dir, "profile.md")], { out: { write: (chunk) => { text += chunk; } } });
+  assert.match(text, /\| P1 \| No real data and no AI-generated product UI \| profile \|/);
+  assert.match(text, /\| Item \| Mechanism \| Highlight \| Headline \| Edges \| Empty area \| Hook 2 s \| Steps \| Subtitles \| CTA \| Labels \| P1 \| P2 \|/);
+});

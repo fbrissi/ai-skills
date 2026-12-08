@@ -22,8 +22,8 @@ Mandatory gate for marketing copy: a deterministic checker for AI writing tells,
 
 ## What it does
 
-1. Runs `scripts/copy-guard.mjs`: em dashes, emoji bullets, broetry, "não é X, é Y" and "not X but Y", dramatic hooks, engagement bait, social proof, fiscal and savings promises, vague attribution, chatbot traces, AI vocabulary, numbers (counts, percentages, amounts, durations) that are not in the profile's Offer, Allowed claims, or Calendar hooks, and relative days ("hoje", "amanhã", "today") in Stories and other items a cron publishes. In a manifest it also checks the text drawn in each item's cards or video spec, and warns when a sentence or opening repeats in three or more items (`repeated-template`). Exit 1 on any error.
-2. Reviews what a regex cannot see (rule of three, puffery, portability test, unsourced claims) and reports each finding with a quote and a fix.
+1. Runs `scripts/copy-guard.mjs`: em dashes, emoji bullets, broetry, "não é X, é Y" and "not X but Y", dramatic hooks, engagement bait, social proof, fiscal and savings promises, vague attribution, chatbot traces, AI vocabulary, numbers (counts, percentages, amounts, durations) that are not in the profile's Offer, Allowed claims, or Calendar hooks, quantity promises ("em um clique", "um ou dois campos", "in seconds") the profile does not source, vague benefit words ("solução", "mais agilidade", "save time"), and relative days ("hoje", "amanhã", "today") in Stories and other items a cron publishes. In a manifest it also checks the text drawn in each item's cards or video spec, and warns when a sentence, an opening, or a sentence start ("Com o <produto> você pode…") repeats in three or more items (`repeated-template`). Exit 1 on any error.
+2. Reviews what a regex cannot see (rule of three, puffery, portability test, unsourced claims) and runs a specificity pass (redundancy, vague words, adjectives doing the selling, quantity promises, one source per claim, the mechanism present), reporting each finding as `<item>: <pattern> "<quote>" -> <rewrite>`.
 3. Repeats until both pass.
 
 ## Side effects

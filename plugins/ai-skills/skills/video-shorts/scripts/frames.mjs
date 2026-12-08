@@ -20,7 +20,7 @@ export function sceneFrames(props, fps = FPS) {
   const frames = [];
   let start = 0;
   for (const scene of props.scenes) {
-    if (scene.kind === "screen" || scene.kind === "footage") {
+    if (scene.kind === "screen" || scene.kind === "footage" || (scene.kind === "hook" && (scene.image || scene.video))) {
       const first = start + Math.min(SETTLE_FRAMES, scene.durationInFrames - 1);
       const last = start + scene.durationInFrames - 2;
       frames.push({ id: scene.id, kind: scene.kind, first: Math.round((first / fps) * 1000) / 1000, last: Math.round((Math.max(first, last) / fps) * 1000) / 1000 });

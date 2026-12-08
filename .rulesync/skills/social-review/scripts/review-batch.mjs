@@ -15,6 +15,7 @@
 //   review-batch.mjs adjust-requests --issue <n> [--repo owner/name]
 //   review-batch.mjs approve --issue <n> --comment-id <id> --out <manifest.json> [--repo owner/name] [--profile <md>]
 //   review-batch.mjs fetch <manifest.json>
+//   review-batch.mjs visual-qa-checks --profile <md> [--lang pt-BR|en]
 // Env: GOOGLE_DRIVE_CLIENT_ID, GOOGLE_DRIVE_CLIENT_SECRET, GOOGLE_DRIVE_REFRESH_TOKEN (upload, fetch);
 //      GH_TOKEN or GITHUB_TOKEN and GH_REPO or GITHUB_REPOSITORY (adjust-requests).
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -34,6 +35,60 @@ const LABELS = {
   pt: { music: "Música", license: "licença", evidence: "evidência", ai: (item, platform) => `IA: ${[item.ai_audio ? "narração sintética" : null, item.synthetic_media ? "imagens geradas por IA" : null].filter(Boolean).join(" e ")} (${platform === "x" ? "made_with_ai no post do X" : platform === "threads" ? "rótulo de IA do Threads (is_made_with_ai)" : `rótulo de IA na Meta${item.synthetic_media ? ", containsSyntheticMedia no YouTube" : ""}, aviso no texto do LinkedIn`})`, title: (p, d, n) => `${p}: lote de ${d} (${n} ${n === 1 ? "item" : "itens"})`, date: "Data", type: "Tipo", text: "Texto", drive: "Drive", folder: "pasta", how: "Como revisar", howText: (adjust, approve) => `Comente \`${adjust} <id>: <o que mudar>\` (um ou mais itens) para refazer só o que pedir, ou \`${approve}\` para aprovar e publicar o lote. Só comentários de quem tem permissão de escrita contam.`, full: "Textos completos", sources: "Fontes", credits: "Créditos", next: "próxima execução", revision: (n) => `Revisão ${n}`, changed: "Itens refeitos", synthetic: "contém mídia sintética (IA)", link: "Link", sent: { preview: "prévia do link", text: "no fim do texto", inText: "no texto", reply: "numa resposta ao próprio post (o X cobra mais por post com link)", none: "não enviado: o Instagram não tem link clicável; use o link na bio" }, reply: "Resposta ao próprio post", noUtm: "nenhuma", inMedia: "Texto na mídia (do spec; revise como a legenda)", fields: { kicker: "Chamada", headline: "Título", title: "Título", lead: "Texto", body: "Texto", badge: "Selo", voice: "Narração" }, readme: { batch: "Lote", platform: "Plataforma", created: "Criado em", issue: "Issue de revisão", noIssue: "ainda não aberta", revision: "Revisão", approval: "Aprovação", schedule: "Agenda", time: "Horário", files: "Arquivos", status: "Situação", notes: "Créditos e avisos de IA", none: "Nenhum item com créditos, música ou IA.", generated: "Gerado a partir do manifest.json do lote a cada envio ou revisão. Não edite: a próxima atualização substitui este arquivo.", cost: "Custo de geração (campanha)", approvalStatus: { pending: "pendente", approved: "aprovado", rejected: "rejeitado" }, itemStatus: { review: "em revisão", approved: "aprovado", scheduled: "agendado", published: "publicado", failed: "falhou", unknown: "a verificar", skipped: "ignorado", manual: "publicação manual" } }, costs: { heading: "Custos de geração", thisRun: (n) => `Revisão ${n} (esta execução)`, tool: "Ferramenta", detail: "Detalhe", quantity: "Quantidade", cost: "Custo estimado (USD)", total: "Total", noPrice: "preço não configurado", unpriced: "sem os itens sem preço", none: "Nenhuma ferramenta paga usada nesta execução.", campaign: (n) => `Campanha até agora (revisões 1 a ${n})`, campaignNone: "nenhuma ferramenta paga", note: "Estimativas com os preços do perfil (`costs.prices`). Só ferramentas pagas usadas para gerar o conteúdo; sem tokens de IA, assinaturas ou infraestrutura.", units: { characters: "caracteres" } } },
   en: { music: "Music", license: "license", evidence: "evidence", ai: (item, platform) => `AI: ${[item.ai_audio ? "synthetic narration" : null, item.synthetic_media ? "AI-generated footage" : null].filter(Boolean).join(" and ")} (${platform === "x" ? "made_with_ai on the X post" : platform === "threads" ? "Threads AI label (is_made_with_ai)" : `Meta AI label${item.synthetic_media ? ", YouTube containsSyntheticMedia" : ""}, LinkedIn text disclosure`})`, title: (p, d, n) => `${p}: batch of ${d} (${n} ${n === 1 ? "item" : "items"})`, date: "Date", type: "Type", text: "Text", drive: "Drive", folder: "folder", how: "How to review", howText: (adjust, approve) => `Comment \`${adjust} <id>: <what to change>\` (one or more items) to redo only what you ask for, or \`${approve}\` to approve and publish the batch. Only comments from people with write access count.`, full: "Full copy", sources: "Sources", credits: "Credits", next: "next run", revision: (n) => `Revision ${n}`, changed: "Items redone", synthetic: "contains synthetic (AI) media", link: "Link", sent: { preview: "link preview", text: "at the end of the text", inText: "in the text", reply: "in a self-reply (X charges more for posts with a link)", none: "not sent: Instagram links are not clickable; use the link in bio" }, reply: "Self-reply", noUtm: "none", inMedia: "Text in the media (from the spec; review it like the caption)", fields: { kicker: "Kicker", headline: "Headline", title: "Title", lead: "Lead", body: "Body", badge: "Badge", voice: "Narration" }, readme: { batch: "Batch", platform: "Platform", created: "Created at", issue: "Review issue", noIssue: "not open yet", revision: "Revision", approval: "Approval", schedule: "Schedule", time: "Time", files: "Files", status: "Status", notes: "Credits and AI notices", none: "No item has credits, music, or AI.", generated: "Generated from the batch's manifest.json on every upload or revision. Do not edit: the next update replaces this file.", cost: "Generation cost (campaign)", approvalStatus: { pending: "pending", approved: "approved", rejected: "rejected" }, itemStatus: { review: "in review", approved: "approved", scheduled: "scheduled", published: "published", failed: "failed", unknown: "to check", skipped: "skipped", manual: "manual post" } }, costs: { heading: "Generation costs", thisRun: (n) => `Revision ${n} (this run)`, tool: "Tool", detail: "Detail", quantity: "Quantity", cost: "Estimated cost (USD)", total: "Total", noPrice: "price not configured", unpriced: "excluding unpriced rows", none: "No paid tool used in this run.", campaign: (n) => `Campaign so far (revisions 1 to ${n})`, campaignNone: "no paid tool", note: "Estimates from the profile prices (`costs.prices`). Only paid tools used to generate the content; no AI tokens, subscriptions, or infrastructure.", units: { characters: "characters" } } },
 };
+
+/** The built-in visual QA checks every item's media gets, in review order: [name, passes when]. */
+export const VISUAL_QA = {
+  pt: [
+    ["Mecanismo", "a mídia mostra exatamente o mecanismo que o item afirma, na tela real dessa ação"],
+    ["Destaque", "o campo, botão ou resultado do item está destacado (callout, cursor, zoom) e legível no celular"],
+    ["Título", "no máximo 8 palavras, sem repetir outro item deste lote nem de outra plataforma na mesma semana"],
+    ["Bordas", "nenhuma palavra, campo ou botão cortado nas bordas da imagem ou do quadro"],
+    ["Vazio", "área vazia de no máximo cerca de 25% da imagem"],
+    ["Gancho 2 s", "vídeo: tela real ou resultado visível nos primeiros 2 s"],
+    ["Passos", "vídeo: 2 a 4 passos do mecanismo, cada um com zoom, callout ou cursor na área que cita"],
+    ["Legendas", "vídeo: legenda gravada em toda cena falada, gancho e CTA incluídos"],
+    ["CTA", "o texto do botão corresponde ao que o link faz e o domínio visível é o do link"],
+    ["Rótulos", "os rótulos exigidos pelo perfil (por exemplo \"Tela real · dados fictícios\", o aviso da tela) presentes e mais discretos que o título"],
+  ],
+  en: [
+    ["Mechanism", "the media shows exactly the mechanism the item states, on the real screen of that action"],
+    ["Highlight", "the field, button, or result the item talks about is highlighted (callout, cursor, zoom) and legible on a phone"],
+    ["Headline", "at most 8 words, not used by another item of this batch or another platform's batch of the same week"],
+    ["Edges", "no word, field, or button cut at the image or frame edges"],
+    ["Empty area", "blank space at most about 25% of the image"],
+    ["Hook 2 s", "video: a real screen or result visible within the first 2 s"],
+    ["Steps", "video: 2 to 4 steps of the mechanism, each with a zoom, callout, or cursor on the area it names"],
+    ["Subtitles", "video: burned-in subtitles on every spoken scene, hook and CTA included"],
+    ["CTA", "the button text matches what the link does, and the visible domain is the link's domain"],
+    ["Labels", "the profile's required labels (for example \"Tela real · dados fictícios\", the screen disclaimer) present and quieter than the headline"],
+  ],
+};
+
+/** The bullet items of the profile's `### Visual QA` section (under Brand), in order; [] without one. */
+export function profileVisualQa(profileText) {
+  const match = /^###\s+Visual QA\b[^\n]*\n([\s\S]*?)(?=^#{1,3}\s|(?![\s\S]))/im.exec(String(profileText ?? ""));
+  if (!match) return [];
+  return match[1].split("\n").map((line) => /^\s*[-*]\s+(.+?)\s*$/.exec(line)?.[1]).filter((item) => item && !/^<.*>$/.test(item));
+}
+
+/**
+ * The visual QA checklist: the built-in checks, then the profile's own `### Visual QA` items as P1..Pn, each as
+ * {id, name, passes, source}. The markdown output is what the agent fills per item for the review comment.
+ */
+export function visualQaChecklist(profileText, lang = "pt-BR") {
+  const group = String(lang).toLowerCase().startsWith("pt") ? "pt" : "en";
+  const builtIn = VISUAL_QA[group].map(([name, passes]) => ({ id: name, name, passes, source: "skill" }));
+  const extra = profileVisualQa(profileText).map((passes, index) => ({ id: `P${index + 1}`, name: `P${index + 1}`, passes, source: "profile" }));
+  return [...builtIn, ...extra];
+}
+
+export function visualQaMarkdown(checks, lang = "pt-BR") {
+  const pt = String(lang).toLowerCase().startsWith("pt");
+  const lines = [`| ${pt ? "Checagem" : "Check"} | ${pt ? "Passa quando" : "Passes when"} | ${pt ? "Origem" : "Source"} |`, "|---|---|---|"];
+  for (const check of checks) lines.push(`| ${check.name} | ${check.passes.replace(/\|/g, "\\|")} | ${check.source === "profile" ? (pt ? "perfil" : "profile") : "skill"} |`);
+  const columns = `| Item | ${checks.map((check) => check.name).join(" | ")} |`;
+  return `${lines.join("\n")}\n\n${pt ? "Colunas do comentário" : "Comment columns"}:\n\n${columns}\n|${checks.map(() => "---|").join("")}---|\n`;
+}
 
 const COUNTERS = { pt: "Responde à concorrência", en: "Answers a competitor move" };
 /** The item's `Counters: <angle> (<competitor>: <ids>)` notes lines (from a competitive brief), as one review line. */
@@ -589,7 +644,13 @@ export async function main(argv, { env = process.env, fetchImpl = fetch, out = p
     out.write(`${JSON.stringify(await adjustRequests({ repo, issue: flags.issue, token, fetchImpl, command: commands(review).adjust }), null, 2)}\n`);
     return;
   }
-  if (!target) throw new ReviewError("usage: review-batch.mjs <upload|issue-body|revision-comment|bump|set-issue|readme|costs|marker|adjust-requests|approve|fetch> ...");
+  if (command === "visual-qa-checks") {
+    const lang = flags.lang ?? config?.language ?? "pt-BR";
+    const profileText = flags.profile ? readFileSync(flags.profile, "utf8") : "";
+    out.write(flags.json ? `${JSON.stringify(visualQaChecklist(profileText, lang), null, 2)}\n` : visualQaMarkdown(visualQaChecklist(profileText, lang), lang));
+    return;
+  }
+  if (!target) throw new ReviewError("usage: review-batch.mjs <upload|issue-body|revision-comment|bump|set-issue|readme|costs|marker|adjust-requests|approve|fetch|visual-qa-checks> ...");
   const manifest = loadManifest(target);
   const manifestDir = dirname(resolve(target));
   const changed = String(flags.changed ?? "").split(",").map((id) => id.trim()).filter(Boolean);

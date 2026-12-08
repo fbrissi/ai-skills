@@ -42,7 +42,7 @@ When the profile sets `campaign_brief`, read it first and validate its assets (`
 
 When the profile sets `competitive_brief`, read it unless it is missing or its `valid_until` (in its `competitive-brief:v1` comment) has passed; report a stale or missing brief and plan without it. Use its counter-angles, gaps, formats, and timing to choose angles and formats, always through the counter-angle's Allowed claim and within the profile's rules. Never reuse a competitor's phrase, hook, or layout. Add `Counters: <angle id> (<competitor>: <item ids>)` as a line of `notes` for each item that answers one, and after the copy is written run `competitor-watch.mjs overlap --brief <the brief's .json twin> --manifest <manifest>` from that skill (by hand against the brief's excerpts when it is not installed).
 
-Read the profile's Brand, Audience, Goal, Offer, Allowed claims, Forbidden claims, Sources, and Voice sections, and the previous four batches of the same platform when they exist (avoid repeating a theme, an opening line, or an image from them).
+Read the profile's Brand, Strengths to feature, Audience, Goal, Offer, Allowed claims, Forbidden claims, Sources, and Voice sections, the previous four batches of the same platform when they exist (avoid repeating a theme, an opening line, or an image from them), and the same week's batches of the other platforms when they exist (pass one as `--themes-from` to list its themes): the same topic (strength and mechanism) is not repeated across platforms in one week except as an X or Threads retelling in its own words, and no headline is reused across platforms.
 
 For each slot, write a brief before any copy:
 
@@ -53,21 +53,22 @@ For each slot, write a brief before any copy:
 - **Search intent** (YouTube long-form only): the question or task a viewer types into search that the video answers ("como emitir nota fiscal de serviço recorrente"), which the title and the chapters follow.
 - **Assets** from the campaign brief that fit the item, by id (a `music` track or `sfx` for a video, a `video` clip for a non-product scene, a `photo` for a card), following each asset's `use`. Without a fitting asset, use the profile's music library and real screens. Stock photos and clips never replace a product screen. Download them with `drive.mjs download-assets --assets <campaign_brief>` (in `video-shorts` and `social-review`).
 - **Link** to a `site_domains` page with the profile UTM (`utm_source`, `utm_medium`, `utm_campaign`), the UTM before any `#anchor`.
-- **Creative brief**: who and when, the insight in the audience's words, the single-minded message, the pillar, the angle, a concrete scene, the proof (a claim above), and the call to action, following [references/creative-method.md](references/creative-method.md) (load it now). Spread angles, pillars, and offer-led closings across the batch.
+- **Creative brief**: who and when, the insight in the audience's words, the `strength` (the id from the profile's Strengths to feature, when it has that section) and the `mechanism` (one concrete sentence, subject + verb + result, with its source), the single-minded message, the pillar, the angle, a concrete scene, the proof (a claim above), and the call to action, following [references/creative-method.md](references/creative-method.md) (load it now). Spread angles, pillars, and offer-led closings across the batch, and give each strength at least its minimum share per batch, in rank order.
 
 Never use: numbers, testimonials, customers, savings, results, or "the only" unless the profile lists them as allowed claims with a source; a fake product screen; personal or customer data.
 
 ## 3. Hand off
 
-Record each brief in the item: `id` (`<date>-<theme>`), `type`, `sources`, `link`, and `notes` with the brief, its creative brief, and the ids of the campaign assets it uses (their credit lines go in `credits` with the media). The caller (an agent or the user) then writes the copy and the text of the media from the creative brief with steps 2 and 3 of [references/creative-method.md](references/creative-method.md) (the `copywriting` and `social` skills help when installed), creates the media, and runs the `copy-guard` skill. If `copy-guard` is not installed, run its rules by hand: no em dashes, no broetry, no emoji bullets, no engagement bait, no "it's not X, it's Y", no unsupported social proof, no result or savings promises.
+Record each brief in the item: `id` (`<date>-<theme>`), `type`, `sources`, `link`, and `notes` with the brief, its creative brief (with `Strength: <id>` and `Mechanism: <sentence> (source: <path or URL>)` lines), and the ids of the campaign assets it uses (their credit lines go in `credits` with the media). The caller (an agent or the user) then writes the copy and the text of the media from the creative brief with steps 2 to 4 of [references/creative-method.md](references/creative-method.md) (the `copywriting` and `social` skills help when installed), creates the media, and runs the `copy-guard` skill. If `copy-guard` is not installed, run its rules by hand: no em dashes, no broetry, no emoji bullets, no engagement bait, no "it's not X, it's Y", no unsupported social proof, no result or savings promises, no vague benefit words, no quantity promises without a source.
 
 ## Output
 
 ```text
 Plan: <platform> <window start>..<end> (<time zone>)
-| Date | Time | Type | Theme | Message | Angle | Claims (sources) | Media |
-|---|---|---|---|---|---|---|---|
+| Date | Time | Type | Theme | Strength | Mechanism | Message | Angle | Claims (sources) | Media |
+|---|---|---|---|---|---|---|---|---|---|
 Skipped: <date: reason>
 Hooks used: <date: hook (source)>
+Strengths: <id: n items (minimum m)>
 Manifest: <batch-dir>/manifest.json
 ```
