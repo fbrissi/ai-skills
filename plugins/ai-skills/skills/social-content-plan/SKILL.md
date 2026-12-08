@@ -19,6 +19,7 @@ Turn the profile into a dated, fact-checked plan and a skeleton manifest. Never 
 - **Profile**: default `docs/ai/social-content.md`. Without it, stop: in a non-interactive run say which file is missing and that [references/social-profile-template.md](references/social-profile-template.md) is the template; interactively, offer to create it from the template with the user's answers.
 - **Window**: start date (default the Monday after today in the profile time zone) and length (default 7 days).
 - **Campaign brief**: the profile's `campaign_brief` (optional): a file with the campaign's requests and an `## Assets` section of stock music, sound effects, photos, and video clips the project chose, with license evidence ([references/campaign-assets.md](references/campaign-assets.md)).
+- **Competitive brief**: the profile's `competitive_brief` (optional): the latest brief of the `competitor-watch` skill (competitor moves, gaps, and counter-angles).
 - **Batch directory**: default `<batches_dir>/<platform>/<publication date>-<platform>` (`batches_dir` from the profile, default `social/batches`).
 
 ## 1. Slots
@@ -38,6 +39,8 @@ Platform specifics:
 ## 2. Briefs
 
 When the profile sets `campaign_brief`, read it first and validate its assets (`node <skill-dir>/scripts/social-assets.mjs validate --assets <campaign_brief>`; an invalid brief, such as an asset with `content_id: true`, stops the plan until the project fixes it). Follow its requests within the profile's rules: Allowed and Forbidden claims, blackout dates, and the copy guard always win over the brief, and a request they forbid is reported, not followed. Never search for or choose stock assets yourself: the brief's are the only ones.
+
+When the profile sets `competitive_brief`, read it unless it is missing or its `valid_until` (in its `competitive-brief:v1` comment) has passed; report a stale or missing brief and plan without it. Use its counter-angles, gaps, formats, and timing to choose angles and formats, always through the counter-angle's Allowed claim and within the profile's rules. Never reuse a competitor's phrase, hook, or layout. Add `Counters: <angle id> (<competitor>: <item ids>)` as a line of `notes` for each item that answers one, and after the copy is written run `competitor-watch.mjs overlap --brief <the brief's .json twin> --manifest <manifest>` from that skill (by hand against the brief's excerpts when it is not installed).
 
 Read the profile's Brand, Audience, Goal, Offer, Allowed claims, Forbidden claims, Sources, and Voice sections, and the previous four batches of the same platform when they exist (avoid repeating a theme, an opening line, or an image from them).
 

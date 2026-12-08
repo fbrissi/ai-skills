@@ -1,0 +1,4 @@
+{ "items": [
+  { "id": "vid1", "snippet": { "publishedAt": "2026-11-26T18:00:00Z", "title": "Nota em 30 segundos", "description": "Mostramos a emissão de ponta a ponta.", "channelTitle": "Acme" }, "contentDetails": { "duration": "PT45S" }, "statistics": { "viewCount": "900", "likeCount": "40", "commentCount": "3" } },
+  { "id": "vid2", "snippet": { "publishedAt": "2026-11-24T18:00:00Z", "title": "Como emitir NFS-e passo a passo", "description": "Tutorial longo.", "channelTitle": "Canal Contábil" }, "contentDetails": { "duration": "PT12M3S" }, "statistics": { "viewCount": "5000" } }
+] }

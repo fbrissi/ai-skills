@@ -1,0 +1,4 @@
+{ "data": [
+  { "id": "5001", "page_id": "900", "page_name": "Acme Notas", "ad_creative_bodies": ["Emissão de NFS-e recorrente sem planilha"], "ad_creative_link_captions": ["ACME.COM.BR"], "ad_delivery_start_time": "2026-11-20T00:00:00+0000" },
+  { "id": "5002", "page_id": "901", "page_name": "Delta Contábil", "ad_creative_bodies": ["Abra sua empresa"], "ad_creative_link_captions": ["Saiba mais"], "ad_delivery_start_time": "2026-08-01T00:00:00+0000" }
+] }

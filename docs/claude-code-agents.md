@@ -68,7 +68,7 @@ flowchart LR
   PS & NC --> DEV & CR & QA & CI
 ```
 
-`inpi-watch`, the delivery agents `business-analyst`, `tech-lead`, and `readiness-reviewer`, and the social agents `facebook-content`, `instagram-content`, `youtube-content`, `linkedin-content`, `x-content`, and `threads-content` work alone.
+`inpi-watch`, the delivery agents `business-analyst`, `tech-lead`, and `readiness-reviewer`, and the social agents `facebook-content`, `instagram-content`, `youtube-content`, `linkedin-content`, `x-content`, `threads-content`, and `social-competitor-watch` work alone.
 
 Which skills each agent follows (an agent that delegates uses the skills through its workers):
 
@@ -87,6 +87,7 @@ flowchart LR
     NC["nfse-compliance"]
     IW["inpi-watch"]
     SC["facebook-content<br/>instagram-content<br/>youtube-content<br/>linkedin-content<br/>x-content<br/>threads-content"]
+    CW["social-competitor-watch"]
     DEV["developer"]
     CR["code-reviewer"]
     QA["qa-tester"]
@@ -118,6 +119,7 @@ flowchart LR
     sIC["image-cards"]
     sVS["video-shorts"]
     sSR["social-review"]
+    sCW["competitor-watch"]
   end
   BA --> sBR
   TL --> sTR & sTP
@@ -131,6 +133,7 @@ flowchart LR
   NC --> sNT & sTC & sQC & sPC & sPF & sMR
   IW --> sIN & sTC
   SC --> sSP & sCG & sIC & sVS & sSR
+  CW --> sCW
   DEV --> sDEV
   CR --> sRC
   QA --> sQE & sBDD
@@ -238,6 +241,12 @@ In `scan` mode it finds notes with no issue yet. For each note: `nfse-technical-
 claude -p --agent ai-skills:youtube-content "generate"
 ```
 
+`social-competitor-watch` follows `competitor-watch` to refresh the competitive brief that `social-content-plan` reads through the profile's `competitive_brief`. It uses official APIs and the manual inbox only, skips a source without credentials, keeps counter-angles within the profile's Allowed claims, and leaves the brief files for the caller to commit or upload.
+
+```bash
+claude -p --agent ai-skills:social-competitor-watch "run"
+```
+
 ### Delivery flow
 
 `business-analyst`, `tech-lead`, `readiness-reviewer`, `delivery-orchestrator`, and `task-implementer` run one step each of the [delivery flow](delivery-flow.md): business refinement, technical refinement, readiness review, orchestration, and implementation. Each step is its own non-interactive run, usually started by a workflow, and moves issues through the `status:*` labels. Every run ends with one status label per issue in scope and, for each blocked item, a comment starting with `<!-- ai-delivery blocker stage=<stage> -->` and `Blocked: <line>`, plus a `Blocked:` list in its report, so a workflow can chain the next step or hand off to `requested-by`. The first three only change issues; they follow their skill and stop if it is not installed. With a GitHub milestone as the source, `business-analyst` reorganizes the milestone's existing issues in place instead of creating new ones.
@@ -275,3 +284,4 @@ The agents read the profiles of the skills they use:
 | `business-analyst`, `tech-lead`, `readiness-reviewer`, `delivery-orchestrator` | `delivery` (`docs/ai/delivery.md`) |
 | `task-implementer` | `delivery`, plus the cycle profiles |
 | `facebook-content`, `instagram-content`, `youtube-content`, `linkedin-content`, `x-content`, `threads-content` | `social-content` (`docs/ai/social-content.md`) |
+| `social-competitor-watch` | `social-content` (`docs/ai/social-content.md`, its `competitor_watch` parameters) |
