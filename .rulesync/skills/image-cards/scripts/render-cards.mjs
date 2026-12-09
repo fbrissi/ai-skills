@@ -5,12 +5,14 @@
 // A card's photo must be a photo asset of the campaign brief (--assets, else the profile's campaign_brief) matching
 // its sha256; its credit chip defaults to "Foto: <author> / <source>". Without a brief, photos are refused.
 // The profile's cards.text_only ("never" by default, or "educational") decides whether a card with no screenshot or
-// photo may render, and cards.disclaimer is drawn under every card screenshot unless the card sets its own.
+// photo may render, and cards.disclaimer is drawn under every card screenshot unless the card sets its own. When the
+// profile lists screens, every card image must be one of them, and the main image (all but carousel slides after the
+// first) must be a hero screen: a dialog, modal, toast, loading or empty state, or menu never carries a card.
 // Writes <out>/<card-id>-<format>.<ext> and prints a JSON report ({cards: [{id, format, path, width, height, warnings}]}).
 import { existsSync, globSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { brandFrom, buildPage, cardRules, FORMATS, layoutCheck, MAX_EMPTY_SHARE, MIN_SHOT_SCALE, textOnlyErrors, validateCard } from "./cards.mjs";
+import { brandFrom, buildPage, cardRules, cardScreenErrors, FORMATS, layoutCheck, MAX_EMPTY_SHARE, MIN_SHOT_SCALE, textOnlyErrors, validateCard } from "./cards.mjs";
 import { isMain, readProfileConfig } from "./social-manifest.mjs";
 import { findAsset, photoChip, resolveAssets, sha256File } from "./social-assets.mjs";
 
@@ -46,6 +48,7 @@ export function resolvePhoto(card, { assets = null, root = process.cwd() } = {})
 export function jobsFor(spec, { only = null, assets = null, root = process.cwd(), rules = null } = {}) {
   const errors = spec.cards.flatMap(validateCard);
   if (rules) errors.push(...new Set(spec.cards.flatMap((card) => textOnlyErrors(card, rules))));
+  if (rules?.screens) errors.push(...rules.screens.errors.map((error) => `profile ${error}`), ...spec.cards.flatMap((card) => cardScreenErrors(card, rules)));
   const cards = [];
   if (!errors.length) {
     for (const original of spec.cards) {

@@ -42,7 +42,7 @@ A JSON file with a `cards` array. Paths are relative to the repository root (the
 | `chip` | no | audience or moment pill above the kicker ("Para escritórios · fechamento do mês") |
 | `callout` | no | `{x, y, w, h, label}` in image pixels: a box over the field or button the card talks about, the rest of the screenshot dimmed, with an optional label pill; needs `image` and must lie inside `image_focus` |
 | `result_badge` | no | pill with a check over the screenshot's top right: the result the mechanism produces ("Nota emitida no dia 5"); needs `image` |
-| `cta_button` | no | primary pill with an arrow at the start of the footer, before the footer text (the domain): the call to action |
+| `cta_button` | no | primary pill with an arrow at the start of the footer, before the footer text (the domain): the call to action. It and `badge` stay on one line at their own width; the footer text shrinks instead, and the render warns when the footer text is cut |
 | `disclaimer` | no | line under the screenshot, in regular weight and smaller than the headline, after `image_label`; defaults to the profile's `cards.disclaimer` for every card with `image` |
 | `educational` | no | `true` marks a text-only card (no `image` or `photo`) as an educational topic; it renders only when the profile sets `cards.text_only: "educational"` |
 | `badge`, `footer` | no | pill on the right of the footer; footer text (default `brand.footer`) |
@@ -54,6 +54,8 @@ A JSON file with a `cards` array. Paths are relative to the repository root (the
 | `photo` | no | a stock photo of the campaign brief: `{file, mode, position, credit}` (see below) |
 
 Without `--profile`, a `brand` object in the spec itself sets colors, font, logo, and footer (same shape as the profile's `brand`).
+
+Screens: when the profile's Parameters list `screens` (`[{id, path, role, kind, shows, strengths}]`), every `image` must be one of their paths, and the main image (every card except a `slide` with `index` above 1) must be a `role: "hero"` screen. Dialogs, modals, toasts, loading and empty states, and menus can only be `step` screens.
 
 Text-only cards: a card with neither `image` nor `photo` is refused unless the profile sets `cards.text_only` to `"educational"` (default `"never"`) and the card has `"educational": true`.
 

@@ -11,7 +11,7 @@
 // "alternate" the first one differs from the voice of the previous batch's last narrated item (--previous).
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { assignVoices, isMain, lastVoice, loadManifest, localIso, PLATFORM_TYPES, publishingMode, readProfileConfig, ttsConfig, UNSCHEDULED_PLATFORMS, zoneOffset } from "./social-manifest.mjs";
+import { assignVoices, isMain, lastVoice, loadManifest, localIso, PLATFORM_TYPES, profileScreens, publishingMode, readProfileConfig, ttsConfig, UNSCHEDULED_PLATFORMS, zoneOffset } from "./social-manifest.mjs";
 
 const WEEKDAYS = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
 
@@ -121,7 +121,24 @@ export function planSlots(config, platform, { now = new Date(), start = null, da
     skipped,
     hooks,
     warnings,
+    ...screenChoices(config, warnings),
   };
+}
+
+/**
+ * The profile's screens the briefs pick from: hero screens (main image of a card, cover, or hook) and step screens
+ * (inside a sequence only), with what each shows and the strengths it proves. Without a list, a warning says the
+ * main images are picked by hand and the renders refuse ones named like transient captures.
+ */
+export function screenChoices(config, warnings = []) {
+  const { declared, screens, errors, warnings: notes } = profileScreens(config);
+  if (!declared) {
+    warnings.push("profile lists no screens with roles: pick each main image by hand from screens that show the mechanism's data (a filled form, a list with values, a result), never a dialog, toast, menu, or lone button; renders refuse main images named like those");
+    return { screens: { declared: false, hero: [], step: [] } };
+  }
+  warnings.push(...errors.map((error) => `profile ${error}`), ...notes.map((note) => `profile ${note}`));
+  const pick = (role) => screens.filter((screen) => screen.role === role).map(({ id, path, kind, shows, strengths }) => ({ id, path, kind, shows, strengths: strengths ?? [] }));
+  return { screens: { declared: true, hero: pick("hero"), step: pick("step") } };
 }
 
 /** Narration voices for the video items, in publish order, or the items unchanged when the profile lists none. */

@@ -1152,6 +1152,71 @@ export function main(argv, { out = process.stdout, err = process.stderr } = {}) 
   }
 }
 
+/** Roles of a profile screen: hero (may be the main image of a card, cover, or hook) or step (only inside a sequence). */
+export const SCREEN_ROLES = ["hero", "step"];
+/** What a profile screen shows. The data kinds show a mechanism; the transient kinds never carry a card or hook alone. */
+export const SCREEN_DATA_KINDS = ["form", "list", "catalog", "result", "dashboard", "detail"];
+export const SCREEN_TRANSIENT_KINDS = ["dialog", "modal", "toast", "loading", "empty", "menu"];
+
+/** File-name words of transient UI captures (dialogs, toasts, menus, lone buttons, loading and empty states). */
+export const TRANSIENT_NAME_WORDS = ["dialog", "dialogo", "modal", "toast", "snackbar", "alert", "alerta", "popup", "confirm", "confirmacao", "confirmar", "confirmation", "menu", "dropdown", "loading", "carregando", "spinner", "empty", "vazio", "vazia", "success", "sucesso", "button", "botao", "btn"];
+
+/** True when a screenshot's file name says it is a transient capture (by its words, accents folded). */
+export function looksTransient(path) {
+  const name = String(path ?? "").split(/[\\/]/).pop().replace(/\.[a-z0-9]+$/i, "");
+  const words = name.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+  return words.some((word) => TRANSIENT_NAME_WORDS.includes(word));
+}
+
+const screenPath = (path) => String(path ?? "").trim().replace(/^\.\//, "").replace(/\\/g, "/");
+
+/**
+ * The profile's screen allow-list (Parameters `screens`): [{id, path, role, kind, shows, strengths}] and its errors.
+ * declared is false when the profile has no `screens` key (nothing is enforced then).
+ */
+export function profileScreens(config) {
+  const list = config?.screens;
+  if (list === undefined || list === null) return { declared: false, screens: [], errors: [], warnings: [] };
+  if (!Array.isArray(list)) return { declared: true, screens: [], errors: ["screens must be a list of {id, path, role, kind, shows}"], warnings: [] };
+  const errors = [];
+  const warnings = [];
+  const ids = new Set();
+  const screens = list.map((entry, index) => {
+    const where = `screens[${index}]${entry?.id ? ` (${entry.id})` : ""}`;
+    if (!entry || typeof entry !== "object") {
+      errors.push(`${where}: must be {id, path, role, kind, shows}`);
+      return null;
+    }
+    if (!/^[a-z0-9][a-z0-9-]*$/.test(entry.id ?? "")) errors.push(`${where}: id must be kebab-case`);
+    else if (ids.has(entry.id)) errors.push(`${where}: duplicate id`);
+    ids.add(entry.id);
+    if (typeof entry.path !== "string" || !entry.path.trim()) errors.push(`${where}: path is required`);
+    if (!SCREEN_ROLES.includes(entry.role)) errors.push(`${where}: role must be ${SCREEN_ROLES.join(" or ")}`);
+    const kinds = [...SCREEN_DATA_KINDS, ...SCREEN_TRANSIENT_KINDS];
+    if (!kinds.includes(entry.kind)) errors.push(`${where}: kind must be one of ${kinds.join(", ")}`);
+    if (typeof entry.shows !== "string" || !entry.shows.trim()) errors.push(`${where}: shows is required (the data the screen shows, for example "recurrence form with the contract value filled")`);
+    if (entry.role === "hero" && SCREEN_TRANSIENT_KINDS.includes(entry.kind)) errors.push(`${where}: a ${entry.kind} cannot be a hero screen; it shows no mechanism alone (use role step)`);
+    if (entry.role === "hero" && SCREEN_DATA_KINDS.includes(entry.kind) && looksTransient(entry.path)) warnings.push(`${where}: hero screen ${entry.path} is named like a transient capture (dialog, toast, menu, button); check that it shows the mechanism's data`);
+    if (entry.strengths !== undefined && (!Array.isArray(entry.strengths) || entry.strengths.some((id) => typeof id !== "string"))) errors.push(`${where}: strengths must be a list of strength ids`);
+    return { ...entry, path: screenPath(entry.path) };
+  }).filter(Boolean);
+  return { declared: true, screens, errors, warnings };
+}
+
+/**
+ * Errors for a screenshot or recording used in media: with a declared allow-list it must be listed, and the main image
+ * of a card, cover, or hook (main: true) must be a hero screen. Without a declared list, a main image whose file name
+ * marks a transient capture (looksTransient) is refused; other images pass.
+ */
+export function screenUseErrors(where, path, allowList, { main = false } = {}) {
+  if (!path) return [];
+  if (!allowList?.declared) return main && looksTransient(path) ? [`${where}: ${path} is named like a transient capture (dialog, toast, menu, lone button) and the profile lists no screens with roles; use a screen that shows the mechanism's data, or list this one in screens as role step`] : [];
+  const entry = allowList.screens.find((screen) => screen.path === screenPath(path));
+  if (!entry) return [`${where}: ${path} is not in the profile's screens list; use a listed screen that shows the mechanism's data`];
+  if (main && entry.role !== "hero") return [`${where}: ${path} is screen ${entry.id} (role ${entry.role}, ${entry.kind}); the main image of a card, cover, or hook must be a hero screen that shows the mechanism's data`];
+  return [];
+}
+
 export function isMain(metaUrl) {
   if (!process.argv[1]) return false;
   try {

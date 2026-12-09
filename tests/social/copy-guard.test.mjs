@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { checkManifest, checkText, main, profileClaims, profileRules, specFields } from "../../.rulesync/skills/copy-guard/scripts/copy-guard.mjs";
+import { checkManifest, checkText, exampleSegments, headlineFindings, headlineOverlap, historyHeadlines, main, profileClaims, profileRules, specFields } from "../../.rulesync/skills/copy-guard/scripts/copy-guard.mjs";
 import { item, manifest, sink, tempDir, writeManifest } from "./helpers.mjs";
 
 const rules = (text, lang = "pt-BR", options = {}) => checkText(text, { lang, ...options }).map((finding) => `${finding.level}:${finding.rule}`);
@@ -253,4 +253,44 @@ test("the Strengths table lifts quantity phrases from its Mechanism column but n
   assert.deepEqual(found("Reduza 30% do tempo."), ["unsourced-number"]);
   assert.deepEqual(found("Agende 2 itens por semana."), ["unsourced-number"]);
   assert.deepEqual(found("Emita em um clique."), []);
+});
+
+test("reused-headline blocks headlines copied from profile or brief examples, earlier batches, or this batch", () => {
+  assert.equal(headlineOverlap("Emita o lote do mês em uma tela", "Emita o lote do mês em uma tela."), 1);
+  assert.ok(headlineOverlap("Emita o lote do mês numa tela", "Emita o lote do mês em uma tela") < 0.8);
+  assert.ok(headlineOverlap("Emita o lote do mês em uma só tela", "Emita o lote do mês em uma tela") >= 0.8);
+  assert.equal(headlineOverlap("Lote mensal", "Lote mensal!"), 1, "an identical short headline is caught");
+  assert.equal(headlineOverlap("Lote mensal", "Lote anual"), 0, "short headlines are compared only for equality");
+  const brief = "# Brief\n\nCurto: \"Lote mensal\". Headline de exemplo: \"Emita o lote do mês em uma tela\".\n\n| Ideia | Título |\n|---|---|\n| lote | A nota sai sozinha no dia 5 |\n\n```json\n{\"x\": \"Texto dentro do bloco de código\"}\n```\n";
+  const examples = exampleSegments(brief);
+  assert.ok(examples.includes("Emita o lote do mês em uma tela"));
+  assert.ok(examples.includes("A nota sai sozinha no dia 5"));
+  assert.ok(examples.includes("Lote mensal"));
+  assert.ok(!examples.some((text) => /bloco de código/.test(text)));
+  const root = tempDir({
+    "batches/instagram/2026-11-30-instagram/manifest.json": JSON.stringify(manifest("instagram", [item({ id: "old", hashtags: [], spec: "specs/old.cards.json" })])),
+    "batches/instagram/2026-11-30-instagram/specs/old.cards.json": JSON.stringify({ cards: [{ id: "old", headline: "A recorrência emite a nota do mês", formats: ["ig-portrait"] }] }),
+    "batches/youtube/2026-11-23-youtube/manifest.json": JSON.stringify(manifest("youtube", [item({ id: "yt", type: "short", title: "Cadastre o tomador pelo CNPJ em segundos", hashtags: [] })])),
+    "batches/facebook/2026-12-07-facebook/manifest.json": JSON.stringify(manifest("facebook", [])),
+    "batches/facebook/2026-12-07-facebook/specs/new.cards.json": JSON.stringify({ cards: [{ id: "a", headline: "Emita o lote do mês em uma tela", formats: ["fb-portrait"] }, { id: "b", headline: "A recorrência emite a nota do mês", formats: ["fb-portrait"] }] }),
+    "batches/facebook/2026-12-07-facebook/specs/twin.cards.json": JSON.stringify({ cards: [{ id: "c", headline: "O tomador vem do CNPJ cadastrado", formats: ["fb-portrait"] }] }),
+    "batches/facebook/2026-12-07-facebook/specs/twin2.cards.json": JSON.stringify({ cards: [{ id: "d", headline: "O tomador vem do CNPJ já cadastrado", formats: ["fb-portrait"] }] }),
+  });
+  const current = join(root, "batches/facebook/2026-12-07-facebook");
+  const history = historyHeadlines(join(root, "batches"), { exclude: current });
+  assert.deepEqual(history.map((entry) => entry.source).sort(), ["instagram/2026-11-30-instagram:old", "youtube/2026-11-23-youtube:yt"]);
+  const data = manifest("facebook", [item({ id: "f1", spec: "specs/new.cards.json", hashtags: [] }), item({ id: "f2", spec: "specs/twin.cards.json", hashtags: [] }), item({ id: "f3", spec: "specs/twin2.cards.json", hashtags: [] })]);
+  const found = headlineFindings(data, { manifestDir: current, examples, history });
+  assert.deepEqual(found.map((f) => [f.where, f.level]), [["f1.spec:cards[0].headline", "error"], ["f1.spec:cards[1].headline", "error"], ["f3.spec:cards[0].headline", "error"]]);
+  assert.match(found[0].reason, /copia um exemplo do perfil ou do brief \("Emita o lote do mês em uma tela"\)/);
+  assert.match(found[1].reason, /repete o título de instagram\/2026-11-30-instagram:old/);
+  assert.match(found[2].reason, /repete o título de f2 neste lote/);
+  assert.deepEqual(checkManifest(data, { manifestDir: current, examples, history, disabled: new Set(["reused-headline"]) }).filter((f) => f.rule === "reused-headline"), []);
+  writeFileSync(join(root, "brief.md"), brief);
+  writeFileSync(join(root, "profile.md"), `# P\n\n## Parameters\n\n\`\`\`json\n${JSON.stringify({ language: "pt-BR", campaign_brief: join(root, "brief.md"), batches_dir: join(root, "batches"), copy_guard: { banned_headlines: ["O tomador vem do CNPJ cadastrado"] } })}\n\`\`\`\n`);
+  const path = writeManifest(current, data);
+  const out = sink();
+  assert.equal(main(["--manifest", path, "--profile", join(root, "profile.md")], { out }), 1);
+  assert.match(out.text(), /ERROR f1\.spec:cards\[0\]\.headline: reused-headline "Emita o lote do mês em uma tela"/);
+  assert.match(out.text(), /ERROR f2\.spec:cards\[0\]\.headline: reused-headline "O tomador vem do CNPJ cadastrado" \(copia um exemplo do perfil ou do brief \("O tomador vem do CNPJ cadastrado"\)/);
 });

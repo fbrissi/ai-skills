@@ -231,3 +231,9 @@ test("usage ledger entries validate in the manifest and in usage.jsonl", async (
   writeFileSync(ledger, "{nope\n");
   assert.throws(() => readUsage(ledger), /usage.jsonl:1: invalid JSON/);
 });
+
+test("looksTransient reads the screenshot's file name words, accents folded", async () => {
+  const { looksTransient } = await import("../../shared/scripts/social-manifest.mjs");
+  for (const path of ["docs/screens/confirmação-emissão.png", "a/emitir-dialog.png", "toast_saved.jpg", "menu.png", "btn-salvar.png", "lista-vazia.png", "Modal Emitir.PNG"]) assert.equal(looksTransient(path), true, path);
+  for (const path of ["docs/menu/recorrencia-form.png", "lista-de-notas.png", "catalogo-servicos.png", "dashboard.png", "resultado-lote.png"]) assert.equal(looksTransient(path), false, path);
+});

@@ -9,8 +9,12 @@
 // copy_guard.max_hashtags in the profile is a number or a per-platform map ({"instagram": 5, "default": 5}).
 // copy_guard.allowed_numbers lists extra numeric claims ("50 números", or a bare "30" for any context).
 // X (280) and Threads (500) texts longer than the platform allows, counted the platform's way, are errors.
-import { existsSync, readFileSync } from "node:fs";
-import { dirname } from "node:path";
+// reused-headline (manifests): a title, card headline, or hook title equal or near-equal (copy_guard.headline_overlap,
+// default 0.8 of the longer one's words) to copy_guard.banned_headlines, to example text of the profile or its campaign_brief, to a headline of the
+// last copy_guard.headline_history (default 4) batches of every platform under batches_dir (or --batches), or to
+// another headline of the batch is an error.
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 import { TEXT_LIMITS, UNSCHEDULED_PLATFORMS, composeText, isMain, readProfileConfig, replyText, resolveMediaPath, textLength } from "./social-manifest.mjs";
 
 const EMOJI = "\\p{Extended_Pictographic}";
@@ -341,6 +345,118 @@ export function repeatedTemplates(manifest, { lang = manifest.language, minItems
   return findings;
 }
 
+// ---------- headline originality ----------
+
+/** Near-equal when the shared words are at least this share of the longer headline's words. */
+export const HEADLINE_OVERLAP = 0.8;
+/** Earlier batches per platform whose headlines a new one may not repeat. */
+export const HEADLINE_HISTORY = 4;
+
+const headlineWords = (text) => new Set(fold4(text).split(" ").filter(Boolean));
+
+/**
+ * Shared words over the longer text's word count (0..1). The same word set is 1 at any length; otherwise texts under
+ * three words are not compared (0), so a short headline is caught only when it is identical.
+ */
+export function headlineOverlap(a, b) {
+  const [x, y] = [headlineWords(a), headlineWords(b)];
+  if (x.size && x.size === y.size && [...x].every((word) => y.has(word))) return 1;
+  if (x.size < 3 || y.size < 3) return 0;
+  let shared = 0;
+  for (const word of x) if (y.has(word)) shared += 1;
+  return shared / Math.max(x.size, y.size);
+}
+
+/**
+ * Example text in a profile or campaign brief a headline must not copy: quoted strings of two words or more, and list
+ * items, table cells, and sentences of three words or more, with "(source: ...)" notes and markdown stripped.
+ */
+export function exampleSegments(text) {
+  const segments = new Set();
+  const add = (value, min = 3) => {
+    const clean = String(value).replace(/\((?:source|fonte)[^)]*\)/gi, "").replace(/[*_`>#]+/g, " ").replace(/^\s*(?:[-+]|\d+\.)\s+/, "").replace(/\s+/g, " ").trim();
+    if (headlineWords(clean).size >= min) segments.add(clean);
+  };
+  const body = String(text ?? "").replace(/```[\s\S]*?```/g, "");
+  for (const match of body.matchAll(/["“]([^"”\n]{3,200})["”]/g)) add(match[1], 2);
+  for (const line of body.split("\n")) {
+    if (!line.trim()) continue;
+    const cells = /^\s*\|/.test(line) ? line.split("|") : [line];
+    for (const cell of cells) {
+      add(cell);
+      for (const part of cell.split(/(?<=[.!?:;])\s+|\s[-–]\s/)) add(part);
+    }
+  }
+  return [...segments];
+}
+
+/** Headlines an item shows: its title, each card's headline, and the hook's title of its video. */
+export function itemHeadlines(item, spec) {
+  const list = [];
+  if (item.title) list.push([`${item.id}.title`, item.title]);
+  (spec?.cards ?? []).forEach((card, index) => card.headline && list.push([`${item.id}.spec:cards[${index}].headline`, card.headline]));
+  (spec?.scenes ?? []).forEach((scene, index) => scene.kind === "hook" && scene.title && list.push([`${item.id}.spec:scenes[${index}].title`, scene.title]));
+  return list;
+}
+
+function readSpec(item, manifestDir) {
+  if (!item.spec || !manifestDir) return null;
+  const path = resolveMediaPath(manifestDir, item.spec);
+  if (!path || !existsSync(path)) return null;
+  try {
+    return JSON.parse(readFileSync(path, "utf8"));
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Headlines of the last `perPlatform` batches of every platform under batchesDir (newest by folder name, which starts
+ * with the publication date), skipping the batch being checked: [{text, source}].
+ */
+export function historyHeadlines(batchesDir, { exclude = null, perPlatform = HEADLINE_HISTORY } = {}) {
+  if (!batchesDir || !existsSync(batchesDir)) return [];
+  const skip = exclude ? resolve(exclude) : null;
+  const list = [];
+  for (const platform of readdirSync(batchesDir, { withFileTypes: true }).filter((entry) => entry.isDirectory())) {
+    const root = join(batchesDir, platform.name);
+    const batches = readdirSync(root, { withFileTypes: true }).filter((entry) => entry.isDirectory() && existsSync(join(root, entry.name, "manifest.json")) && resolve(root, entry.name) !== skip).map((entry) => entry.name).sort().reverse().slice(0, perPlatform);
+    for (const name of batches) {
+      const dir = join(root, name);
+      let manifest;
+      try {
+        manifest = JSON.parse(readFileSync(join(dir, "manifest.json"), "utf8"));
+      } catch {
+        continue;
+      }
+      for (const item of manifest.items ?? []) for (const [, text] of itemHeadlines(item, readSpec(item, dir))) list.push({ text, source: `${platform.name}/${name}:${item.id}` });
+    }
+  }
+  return list;
+}
+
+/**
+ * reused-headline: a headline equal or near-equal (HEADLINE_OVERLAP) to example text of the profile or campaign brief,
+ * to a headline of an earlier batch (any platform), or to another headline of this batch. Errors: write a new one.
+ */
+export function headlineFindings(manifest, { manifestDir = null, examples = [], history = [], threshold = HEADLINE_OVERLAP, lang = manifest.language } = {}) {
+  const pt = languageGroup(lang) === "pt";
+  const findings = [];
+  const seen = [];
+  for (const item of manifest.items ?? []) {
+    for (const [where, headline] of itemHeadlines(item, readSpec(item, manifestDir))) {
+      const example = examples.find((text) => headlineOverlap(headline, text) >= threshold);
+      const earlier = example ? null : history.find((entry) => headlineOverlap(headline, entry.text) >= threshold);
+      const sibling = example || earlier ? null : seen.find((entry) => entry.id !== item.id && headlineOverlap(headline, entry.text) >= threshold);
+      if (example) findings.push({ where, rule: "reused-headline", level: "error", reason: pt ? `copia um exemplo do perfil ou do brief ("${example}"): escreva um título novo a partir do mecanismo do item` : `copies an example from the profile or brief ("${example}"): write a new headline from the item's mechanism`, excerpt: headline });
+      else if (earlier) findings.push({ where, rule: "reused-headline", level: "error", reason: pt ? `repete o título de ${earlier.source} ("${earlier.text}"): escreva um título novo` : `repeats the headline of ${earlier.source} ("${earlier.text}"): write a new headline`, excerpt: headline });
+      else if (sibling) findings.push({ where, rule: "reused-headline", level: "error", reason: pt ? `repete o título de ${sibling.id} neste lote: escreva um título novo` : `repeats the headline of ${sibling.id} in this batch: write a new headline`, excerpt: headline });
+      seen.push({ id: item.id, text: headline });
+    }
+  }
+  return findings;
+}
+
 export function checkManifest(manifest, options = {}) {
   const findings = [];
   const { manifestDir = null, ...rest } = options;
@@ -359,6 +475,7 @@ export function checkManifest(manifest, options = {}) {
     }
   }
   if (!options.disabled?.has("repeated-template")) findings.push(...repeatedTemplates(manifest, { lang: options.lang ?? manifest.language }));
+  if (!options.disabled?.has("reused-headline")) findings.push(...headlineFindings(manifest, { manifestDir, examples: options.examples ?? [], history: options.history ?? [], threshold: options.headlineOverlap ?? HEADLINE_OVERLAP, lang: options.lang ?? manifest.language }));
   return findings;
 }
 
@@ -379,12 +496,19 @@ export function main(argv, { out = process.stdout, readStdin = () => readFileSyn
   const allowedClaims = config ? profileClaims(readFileSync(value("profile"), "utf8"), config) : null;
   const options = { lang: value("lang") ?? config?.language, extra, disabled, maxHashtags, maxEmoji, allowedClaims };
   let findings;
-  if (value("manifest")) findings = checkManifest(JSON.parse(readFileSync(value("manifest"), "utf8")), { ...options, manifestDir: dirname(value("manifest")) });
+  if (value("manifest")) {
+    const manifestDir = dirname(value("manifest"));
+    const guard = config?.copy_guard ?? {};
+    const sources = [value("profile") ? readFileSync(value("profile"), "utf8") : "", config?.campaign_brief && existsSync(config.campaign_brief) ? readFileSync(config.campaign_brief, "utf8") : ""];
+    const examples = [...(guard.banned_headlines ?? []).map(String), ...sources.flatMap(exampleSegments)];
+    const history = historyHeadlines(value("batches") ?? config?.batches_dir ?? (config ? "social/batches" : null), { exclude: manifestDir, perPlatform: guard.headline_history ?? HEADLINE_HISTORY });
+    findings = checkManifest(JSON.parse(readFileSync(value("manifest"), "utf8")), { ...options, manifestDir, examples, history, headlineOverlap: guard.headline_overlap ?? HEADLINE_OVERLAP });
+  }
   else if (value("text")) {
     const cron = argv.includes("--cron") || UNSCHEDULED_PLATFORMS.includes(value("platform"));
     findings = checkText(value("text") === "-" ? readStdin() : readFileSync(value("text"), "utf8"), { ...options, lang: options.lang ?? "pt-BR", maxHashtags: hashtagCap(maxHashtags, value("platform") ?? null), cron, platform: value("platform") ?? null });
   } else {
-    process.stderr.write("usage: copy-guard.mjs (--manifest <file> | --text <file|->) [--profile <md>] [--lang <code>] [--platform <name>] [--cron] [--json]\n");
+    process.stderr.write("usage: copy-guard.mjs (--manifest <file> | --text <file|->) [--profile <md>] [--batches <dir>] [--lang <code>] [--platform <name>] [--cron] [--json]\n");
     return 2;
   }
   out.write(argv.includes("--json") ? `${JSON.stringify(findings, null, 2)}\n` : format(findings));

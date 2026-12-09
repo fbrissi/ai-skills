@@ -14,7 +14,8 @@
 // The hook may show a real screenshot (image) or recording (video) with its title over it; a text-only hook warns.
 // Screen and hook scenes may highlight a field with callout {x, y, w, h, label} or point at it with an animated
 // cursor {x, y, click}, both in image pixels and inside the view the camera settles on. A cta needs button and url
-// (on the profile's site_domains), and may show a qr image the project provides.
+// (on the profile's site_domains), and may show a qr image the project provides. When the profile lists screens,
+// every screenshot must be one of them and the hook's screen must be a hero screen.
 // Prints {path, format, width, height, duration, chapters, chapter_lines, synthetic_media, ai_audio, ai_audio_engine, voice, music, assets} (music: the manifest entry with
 // license evidence, checked against its sha256; assets: the ids of the campaign assets used). Paths in the spec are relative to the current
 // directory (the repository root).
@@ -22,7 +23,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { chapterLines, imageSize, isMain, readProfileConfig, videoInfo } from "./social-manifest.mjs";
+import { chapterLines, imageSize, isMain, profileScreens, readProfileConfig, screenUseErrors, videoInfo } from "./social-manifest.mjs";
 import { FPS, sceneTiming, totalSeconds } from "./timing.mjs";
 import { musicEntry, specAssets } from "./credits.mjs";
 import { findAsset, resolveAssets, sha256File, videoLabel } from "./social-assets.mjs";
@@ -317,6 +318,8 @@ export function specErrors(spec, root = process.cwd(), config = null, { pixels =
   if (!/^[a-z0-9][a-z0-9-]*$/.test(spec.id ?? "")) errors.push("id must be kebab-case");
   if (!FORMATS[specFormat(spec)]) errors.push(`format must be ${Object.keys(FORMATS).join(" or ")} (got ${JSON.stringify(spec.format)})`);
   if (!Array.isArray(spec.scenes) || !spec.scenes.length) errors.push("scenes is required");
+  const allowList = profileScreens(config);
+  errors.push(...allowList.errors.map((error) => `profile ${error}`));
   const chaptered = (spec.scenes ?? []).filter((scene) => scene.chapter !== undefined);
   for (const scene of chaptered) if (typeof scene.chapter !== "string" || !scene.chapter.trim()) errors.push(`scene ${scene.id ?? "?"}: chapter must be a non-empty title`);
   if (chaptered.length && spec.scenes[0]?.chapter === undefined) errors.push("chapters: the first scene needs a chapter (YouTube chapters start at 0:00)");
@@ -331,6 +334,8 @@ export function specErrors(spec, root = process.cwd(), config = null, { pixels =
     if (scene.video && !VIDEO_KINDS.includes(scene.kind)) errors.push(`${where}: video is for footage and hook scenes`);
     if (scene.kind === "hook" && scene.image && scene.video) errors.push(`${where}: a hook shows an image or a video, not both`);
     if (scene.kind === "cta") errors.push(...ctaErrors(where, scene, root, config));
+    if (IMAGE_KINDS.includes(scene.kind) && scene.image) errors.push(...screenUseErrors(where, scene.image, allowList, { main: scene.kind === "hook" }));
+    if (scene.kind === "hook" && scene.video && !scene.synthetic && !stockClip(scene, assets)) errors.push(...screenUseErrors(where, scene.video, allowList, { main: true }));
     let imageSizeOf = null;
     if (IMAGE_KINDS.includes(scene.kind) && scene.image && existsSync(resolve(root, scene.image))) {
       const size = imageSize(resolve(root, scene.image));

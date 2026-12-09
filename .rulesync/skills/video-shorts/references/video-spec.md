@@ -41,7 +41,7 @@ A JSON file per video. Paths are relative to the repository root (the directory 
 
 `music_volume` is optional: `bed` (between lines) and `ducked` (under the voice) override the profile's `video.music.bed_volume` and `ducked_volume` for this video (defaults 0.18 and 0.07; each in (0, 1], `ducked` at most `bed`).
 
-`render.mjs` refuses a `screen` without `image`, a `footage` without `video`, `image` or `video` on another kind, a hook with both, a `callout` or `cursor` outside the settled view or without an image, a `cta` without `button` or `url`, missing files (`qr` included), and any scene with `generated_ui`. It warns when the hook shows only text.
+`render.mjs` refuses a `screen` without `image`, a `footage` without `video`, `image` or `video` on another kind, a hook with both, a `callout` or `cursor` outside the settled view or without an image, a `cta` without `button` or `url`, missing files (`qr` included), and any scene with `generated_ui`. It warns when the hook shows only text. When the profile lists `screens`, every `image` must be one of their paths, and the hook's `image` (or its product `video`) must be a `role: "hero"` screen; step screens such as a confirmation dialog only appear in later scenes.
 
 ## Campaign assets
 
