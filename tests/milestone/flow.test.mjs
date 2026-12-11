@@ -304,6 +304,11 @@ test("report counts finished and remaining issues and estimates the time left", 
   assert.equal(report.etaConfidence, "ok");
   assert.equal(report.afterDue, false);
 
+  // An open issue with the done label (task PR merged into the release, waiting for the release) counts as done.
+  const waiting = buildReport(milestone, [issue(1, "closed"), issue(2, "open", ["ai:done"]), issue(3, "open", ["ai:in-review"]), issue(4, "open")], "2026-12-03T00:00:00Z");
+  assert.deepEqual([waiting.total, waiting.done, waiting.closed, waiting.inRelease, waiting.remaining], [4, 2, 1, 1, 2]);
+  assert.deepEqual(waiting.remainingByStatus, { "in-review": 1, "no-status": 1 });
+
   // The current pause is not active time.
   const paused = buildReport({ ...milestone, description: "<!-- ai-delivery paused since=2026-12-02T00:00:00Z by=a mode=milestone reason=x -->" }, issues, "2026-12-03T00:00:00Z");
   assert.deepEqual([paused.pausedHours, paused.activeHours, paused.etaHours], [24, 24, 32]);

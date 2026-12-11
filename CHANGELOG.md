@@ -3,6 +3,12 @@
 All notable changes to this project are documented here. Release versions follow
 [Semantic Versioning](https://semver.org/).
 
+## v1.3.1
+
+### Fixed
+
+- `milestone-report` counts an open issue with the done label (its task PR is merged into the release branch, so it stays open until the release merges) as done, reported apart from the closed ones as `inRelease` and `closed`, so progress and the estimate no longer read 0% until the release merges.
+
 ## v1.3.0
 
 ### Added

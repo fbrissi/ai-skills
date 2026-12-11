@@ -465,15 +465,20 @@ const hoursBetween = (from, to) => Math.max(0, Math.round(((Date.parse(to) - Dat
 const percent = (part, whole) => (whole > 0 ? Math.round((part / whole) * 1000) / 10 : 0);
 
 // Progress of one milestone from its issues (REST issue objects; pull requests are ignored). Closed as not planned is
-// reported as `dropped` and left out of the totals. Active hours run from the milestone's creation (to its close, when
+// reported as `dropped` and left out of the totals. An open issue with the done label counts as done (`inRelease`). Active hours run from the milestone's creation (to its close, when
 // closed), minus the current pause. The estimate extrapolates the average pace so far, so it is `low` confidence under
 // 3 finished issues and absent with none.
 export function buildReport(milestone, issues, now) {
   const own = issues.filter((issue) => !issue.pull_request);
   const dropped = own.filter((issue) => issue.state === "closed" && issue.state_reason === "not_planned");
   const counted = own.filter((issue) => !dropped.includes(issue));
-  const done = counted.filter((issue) => issue.state === "closed");
-  const open = counted.filter((issue) => issue.state === "open");
+  const closed = counted.filter((issue) => issue.state === "closed");
+  // A task PR merged into the release branch moves its issue to the done status, but the issue stays open until the
+  // release merges into the base branch, so an open issue with the done label is finished work waiting for the release.
+  const labelsOf = (issue) => (issue.labels ?? []).map((item) => (typeof item === "string" ? item : item.name));
+  const inRelease = counted.filter((issue) => issue.state === "open" && labelsOf(issue).some((name) => /(^|:)done$/.test(name)));
+  const done = [...closed, ...inRelease];
+  const open = counted.filter((issue) => issue.state === "open" && !inRelease.includes(issue));
   const byStatus = {};
   for (const issue of open) {
     const label = (issue.labels ?? []).map((item) => (typeof item === "string" ? item : item.name))
@@ -496,6 +501,8 @@ export function buildReport(milestone, issues, now) {
     state: milestone.state,
     total: counted.length,
     done: done.length,
+    closed: closed.length,
+    inRelease: inRelease.length,
     remaining: open.length,
     dropped: dropped.length,
     percentDone: percent(done.length, counted.length),
