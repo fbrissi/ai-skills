@@ -20,8 +20,9 @@ jobs:
   merge-decision:
     name: Merge Decision
     if: github.ref == 'refs/heads/main'
-    uses: fbrissi/github-actions/.github/workflows/merge-decision.yml@v2
+    uses: fbrissi/github-actions/.github/workflows/merge-decision.yml@v3
     permissions:
+      id-token: write
       actions: read
       checks: read
       contents: read
@@ -29,6 +30,11 @@ jobs:
       pull-requests: read
       statuses: read
     with:
+      aws-role-to-assume: ${{ vars.AI_MODELS_ROLE_ARN }}
+      secrets-id: ${{ vars.AI_MODELS_SECRET_ID }}
+      app-role-to-assume: ${{ vars.AI_APPS_ROLE_ARN }}
+      app-secrets-id: ${{ vars.AI_APPS_SECRET_ID }}
+      publish-environment: ai-publish
       pr-number: ${{ inputs.pr_number }}
       instructions: ${{ inputs.instructions }}
       auto-merge: false
@@ -37,4 +43,3 @@ jobs:
       fix-branch-prefixes: hotfix/ bugfix/
       environment: code-review
       ai-skills-ref: v1
-    secrets: inherit

@@ -18,13 +18,15 @@ jobs:
   suggest:
     name: Suggest Branch Update
     if: github.event_name == 'workflow_run' && github.ref == 'refs/heads/main'
-    uses: fbrissi/github-actions/.github/workflows/branch-update-suggest.yml@v2
+    uses: fbrissi/github-actions/.github/workflows/branch-update-suggest.yml@v3
     permissions:
+      id-token: write
       contents: read
       pull-requests: write
     with:
-      environment: code-review
-    secrets: inherit
+      aws-role-to-assume: ${{ vars.AI_APPS_ROLE_ARN }}
+      secrets-id: ${{ vars.AI_APPS_SECRET_ID }}
+      environment: ai-publish
 
   command:
     name: Branch Update Command
@@ -34,10 +36,15 @@ jobs:
       startsWith(github.event.comment.body, '/branch-update') &&
       github.event.comment.user.type != 'Bot' &&
       contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.comment.author_association)
-    uses: fbrissi/github-actions/.github/workflows/branch-update-command.yml@v2
+    uses: fbrissi/github-actions/.github/workflows/branch-update-command.yml@v3
     permissions:
+      id-token: write
       contents: write
       pull-requests: write
     with:
+      aws-role-to-assume: ${{ vars.AI_MODELS_ROLE_ARN }}
+      secrets-id: ${{ vars.AI_MODELS_SECRET_ID }}
+      app-role-to-assume: ${{ vars.AI_APPS_ROLE_ARN }}
+      app-secrets-id: ${{ vars.AI_APPS_SECRET_ID }}
+      publish-environment: ai-publish
       environment: code-review
-    secrets: inherit
