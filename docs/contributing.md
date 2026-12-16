@@ -92,17 +92,20 @@ Why the copies: the `skills` CLI and `rulesync install` fetch one skill director
 | Name | Kind | Purpose |
 | --- | --- | --- |
 | `AI_HARNESS` | variable | `claude` (default when empty) or `opencode` |
-| `AGENT_APP_CLIENT_ID`, `AGENT_APP_PRIVATE_KEY` | variable, secret | GitHub App that reviews, tests, fixes, and rates: Contents and Pull requests read and write, Issues read (read and write for `ai-complement.yml`), Checks read, Actions read (read and write for `ai-complement.yml`), and Commit statuses read; never Workflows |
+| `AGENT_APP_CLIENT_ID` | variable | Client id of the GitHub App (private key `AGENT_APP_PRIVATE_KEY` in the apps secret) that reviews, tests, fixes, and rates: Contents and Pull requests read and write, Issues read (read and write for `ai-complement.yml`), Checks read, Actions read (read and write for `ai-complement.yml`), and Commit statuses read; never Workflows |
 | `OPENCODE_MODEL`, `OPENCODE_VARIANT` | variables | OpenCode model (`provider/model`) and variant; `OPENCODE_MODEL` is required for `opencode` |
-| `OPEN_AI_TOKEN` | secret | Provider key used by OpenCode |
+| `OPEN_AI_TOKEN` | key in the models secret | Provider key used by OpenCode |
 | `CLAUDE_MODEL`, `CLAUDE_EFFORT` | variables | Optional Claude Code model and effort |
 | `CLAUDE_MODEL_<STAGE>`, `CLAUDE_EFFORT_<STAGE>`, `OPENCODE_MODEL_<STAGE>`, `OPENCODE_VARIANT_<STAGE>` | variables | Optional per-stage override of the generic variable, which is used when unset; `<STAGE>` is `CODE_REVIEW`, `QA`, `PR_FIX`, `MERGE_DECISION`, `COMPLEMENT`, `BRANCH_UPDATE`, or `DEPENDENCY_UPDATE` |
 | `AI_RTK` | variable | `false` turns off rtk, which `fbrissi/github-actions` v1.43.0 runs in every AI stage to compact command output (on by default) |
-| `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY` | secret | Claude Code authentication; one is required for `claude` |
+| `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY` | keys in the models secret | Claude Code authentication; one is required for `claude` |
+| `AI_MODELS_ROLE_ARN`, `AI_MODELS_SECRET_ID` | variables | AWS role (GitHub OIDC) and Secrets Manager secret with the model tokens (`ANTHROPIC_API_KEY`, `CLAUDE_CODE_OAUTH_TOKEN`, `OPEN_AI_TOKEN`), read by the agent jobs |
+| `AI_APPS_ROLE_ARN`, `AI_APPS_SECRET_ID` | variables | AWS role and secret with `AGENT_APP_PRIVATE_KEY`, read only by the publish jobs in `ai-publish` and the Branch Update suggestion |
+| `AI_TASK_ROLE_ARN`, `AI_TASK_SECRET_ID`, `TASK_APP_CLIENT_ID` | variables | AWS role and secret with `TASK_APP_PRIVATE_KEY`, and the client id of the task App the AI Complement and dependency-update agents write as, in `ai-task` |
 | `CODE_REVIEW_ENABLED` | variable | `false` skips the review |
 | `CI_RUNNER` | variable | Optional runner label |
 
-The review, QA, fix, complement, branch update (manual, suggestion, and command), and merge decision jobs run in the `code-review` environment, which GitHub creates on the first run; add protection rules there if you want them. A review that ends with `Published: skipped (...)` passes without publishing. The labels `ai:auto-fix` (opts a PR into PR Fix), `ai:needs-human` (PR Fix escalation), and `ai:needs-approval` (a sign-off before the merge decision) must exist.
+The AI workflows use `fbrissi/github-actions` `@v3` in split mode: they read their credentials from AWS Secrets Manager through GitHub OIDC, split by job, so their callers grant `id-token: write` and pass no GitHub secret (never add one to an AI caller). The review, QA, fix, complement, branch update (manual and command), and merge decision agents run in the `code-review` environment; the jobs that use the App key (publish jobs and the Branch Update suggestion) run in `ai-publish`, and the task App jobs in `ai-task`. `ai-publish` and `ai-task` deploy only from `main`; add protection rules to `code-review` if you want them. A review that ends with `Published: skipped (...)` passes without publishing. The labels `ai:auto-fix` (opts a PR into PR Fix), `ai:needs-human` (PR Fix escalation), and `ai:needs-approval` (a sign-off before the merge decision) must exist.
 
 ## Commands
 

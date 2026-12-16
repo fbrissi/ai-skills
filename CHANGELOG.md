@@ -3,6 +3,12 @@
 All notable changes to this project are documented here. Release versions follow
 [Semantic Versioning](https://semver.org/).
 
+## v1.3.2
+
+### Changed
+
+- CI: the workflow callers use `fbrissi/github-actions` `@v3` (was `@v2`), and the AI workflows read their credentials from AWS Secrets Manager through GitHub OIDC, split by job (split mode): model tokens for the agent jobs, the App key only for publish jobs in the `ai-publish` environment (and the Branch Update suggestion), and a task App key for the AI Complement and dependency-update agents in `ai-task` (variables `AI_MODELS_*`, `AI_APPS_*`, `AI_TASK_*`, `TASK_APP_CLIENT_ID`). The callers grant `id-token: write` and no longer pass GitHub secrets. No skill change.
+
 ## v1.3.1
 
 ### Fixed

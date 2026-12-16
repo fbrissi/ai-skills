@@ -32,14 +32,19 @@ jobs:
   update:
     name: Branch Update
     if: github.ref == 'refs/heads/main'
-    uses: fbrissi/github-actions/.github/workflows/branch-update.yml@v2
+    uses: fbrissi/github-actions/.github/workflows/branch-update.yml@v3
     permissions:
+      id-token: write
       contents: write
       pull-requests: write
     with:
+      aws-role-to-assume: ${{ vars.AI_MODELS_ROLE_ARN }}
+      secrets-id: ${{ vars.AI_MODELS_SECRET_ID }}
+      app-role-to-assume: ${{ vars.AI_APPS_ROLE_ARN }}
+      app-secrets-id: ${{ vars.AI_APPS_SECRET_ID }}
+      publish-environment: ai-publish
       target: ${{ inputs.target }}
       source: ${{ inputs.source }}
       dry-run: ${{ inputs.dry_run }}
       instructions: ${{ inputs.instructions }}
       environment: code-review
-    secrets: inherit

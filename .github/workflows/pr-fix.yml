@@ -20,12 +20,18 @@ jobs:
   pr-fix:
     name: PR Fix
     if: github.ref == 'refs/heads/main'
-    uses: fbrissi/github-actions/.github/workflows/pr-fix.yml@v2
+    uses: fbrissi/github-actions/.github/workflows/pr-fix.yml@v3
     permissions:
+      id-token: write
       checks: write
       issues: read
       pull-requests: read
     with:
+      aws-role-to-assume: ${{ vars.AI_MODELS_ROLE_ARN }}
+      secrets-id: ${{ vars.AI_MODELS_SECRET_ID }}
+      app-role-to-assume: ${{ vars.AI_APPS_ROLE_ARN }}
+      app-secrets-id: ${{ vars.AI_APPS_SECRET_ID }}
+      publish-environment: ai-publish
       pr-number: ${{ inputs.pr_number }}
       instructions: ${{ inputs.instructions }}
       # The dependency updates (hotfix/ and bugfix/ into main); other pull requests opt in with the ai:auto-fix label.
@@ -40,4 +46,3 @@ jobs:
       node-version: "24"
       node-cache: npm
       install-command: npm ci
-    secrets: inherit

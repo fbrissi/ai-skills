@@ -14,12 +14,18 @@ permissions: {}
 jobs:
   code-review:
     name: Code Review
-    uses: fbrissi/github-actions/.github/workflows/code-review.yml@v2
+    uses: fbrissi/github-actions/.github/workflows/code-review.yml@v3
     permissions:
+      id-token: write
       checks: write
       contents: read
       pull-requests: read
     with:
+      aws-role-to-assume: ${{ vars.AI_MODELS_ROLE_ARN }}
+      secrets-id: ${{ vars.AI_MODELS_SECRET_ID }}
+      app-role-to-assume: ${{ vars.AI_APPS_ROLE_ARN }}
+      app-secrets-id: ${{ vars.AI_APPS_SECRET_ID }}
+      publish-environment: ai-publish
       pr-number: ${{ inputs.pr_number }}
       opencode-command: ""
       opencode-plugins: ""
@@ -27,7 +33,6 @@ jobs:
       node-version: "24"
       node-cache: npm
       install-command: npm ci
-    secrets: inherit
 
   # Joins this review with the AI QA check of the same head once the Code Review check has completed (it completes
   # after the review is published, so the review event alone can find it still running).
@@ -46,7 +51,7 @@ jobs:
     steps:
       # One App (AGENT_APP_*) reviews and fixes, so its bot is not ignored; replies to existing threads never ask for
       # a fix.
-      - uses: fbrissi/github-actions/actions/pr-gate@v2
+      - uses: fbrissi/github-actions/actions/pr-gate@v3
         with:
           command: quality-join
           pr-number: ${{ inputs.pr_number }}
