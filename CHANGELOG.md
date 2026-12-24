@@ -3,6 +3,13 @@
 All notable changes to this project are documented here. Release versions follow
 [Semantic Versioning](https://semver.org/).
 
+## v1.4.0
+
+### Changed
+
+- `nfse-technical-note-analysis`: analyzes any official NFS-e Nacional change, not only technical notes: new notes and versions, XSD packages, annexes, documents, regulations, cronograma rows of any note, API pages, pages, and news, including the item issues of the `nfse-watch` watcher of fbrissi/github-actions (`nfse-watch-data` markers). New `scripts/nfse-change.mjs`: `changes` (the pending changes of a watcher issue), `xsd-diff` (field-level XSD package diff), and `xlsx-diff` (annex rows). It reads the project's rollout strategy (request or the profile's new `## Rollout strategy`), with a generic default when absent, and rates the risk. The profile template adds the rollout strategy, owner, delivery label, and watched kinds.
+- `nfse-compliance`: handles every change kind from a watcher issue, never duplicates (one open dated issue per official item: open issues are updated, delivered ones get one linked follow-up with only the delta, not-planned ones are never reopened), records cosmetic changes and removals without new work, hands the issues to the delivery flow with a delivery label, plans by the rollout strategy, merges only within the merge-risk limit, and mentions the owner on held merges and on the merge of every regulatory change.
+
 ## v1.3.2
 
 ### Changed
