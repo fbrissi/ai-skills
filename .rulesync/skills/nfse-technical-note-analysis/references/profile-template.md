@@ -42,6 +42,12 @@ Copy this template to `docs/ai/nfse-technical-note-analysis.md` in your reposito
 - <what runs automatically after a homologation change, such as revalidation>
 - <how to roll back>
 
+## Rollout strategy
+<How this project ships a regulatory change, or the path of the document that says it. For example: every change ships
+dormant behind a switch with the official date, and the switch turns on only when the official XSD is published, so a
+deploy changes nothing until then. Leave empty for the generic default: implement for the official dates, homologation
+first, production on or after the production date.>
+
 ## Output
 - Language: <English>
 
@@ -63,4 +69,7 @@ Copy this template to `docs/ai/nfse-technical-note-analysis.md` in your reposito
 - Merge method: <squash>
 - Required human approvals: <1>
 - Risk floors: <paths or kinds of change and their minimum rating, e.g. fiscal formulas -> 4, migrations -> 4, production revision switch -> 4>
+- Owner: <GitHub login mentioned when a person is needed and on the merge and deploy note of every regulatory change | none>
+- Delivery label: <label that hands the dated issues to the delivery flow instead of implementing here, e.g. status:needs-business-refinement | none>
+- Watched kinds: <which change kinds of the watcher get dated work; default every kind, news only through what it announces>
 ```

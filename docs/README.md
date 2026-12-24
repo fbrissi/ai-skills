@@ -34,7 +34,7 @@
 | Operations | [`dependency-updates`](skills/dependency-updates.md) | Combines the open dependency-bot PRs (and optionally outdated packages) into a hotfix PR for security fixes and a bugfix PR into the open release branch: reads release notes, adapts the code, holds back what is unsafe, runs the checks and a review and QA cycle, and supersedes the bot PRs | Branches, commits, push, PRs |
 | Operations | [`merge-risk`](skills/merge-risk.md) | Rates a PR's production risk 1-5 and decides MERGE or HOLD; merges only when allowed | PR comment, merge when allowed |
 | Brazil | [`inpi-trademark-watch`](skills/inpi-trademark-watch.md) | Analyzes an INPI RPI issue for a watched trademark: actions and deadlines | Writes an issue body file |
-| Brazil | [`nfse-technical-note-analysis`](skills/nfse-technical-note-analysis.md) | Maps an NFS-e Nacional technical note to code changes and a rollout plan | Writes an issue body file |
+| Brazil | [`nfse-technical-note-analysis`](skills/nfse-technical-note-analysis.md) | Maps any official NFS-e Nacional change (note, version, XSD, annex, cronograma date, API, regulation, news) to code changes, a risk, and a rollout plan by the project's rollout strategy | Writes an issue body file |
 | Social | [`competitor-watch`](skills/competitor-watch.md) | Collects competitors' posts and ads from official APIs and a manual inbox and writes the competitive brief (formats, hooks, offers, cadence, gaps, counter-angles tied to allowed claims) the planner reads | Writes the brief files |
 | Social | [`social-content-plan`](skills/social-content-plan.md) | Dated slots and sourced briefs for the next Facebook, Instagram, or YouTube batch; skeleton manifest | Writes the batch directory |
 | Social | [`copy-guard`](skills/copy-guard.md) | Mandatory check for AI writing tells, engagement bait, unsupported claims (pt-BR and English) | None |
@@ -90,7 +90,7 @@ In CI (`CI` or `GITHUB_ACTIONS` set), or when a caller says so, no skill asks or
 | Skill | Profile holds |
 | --- | --- |
 | `inpi-trademark-watch` | the mark, classes, specification, own processes, watch pattern and variants, language, owner |
-| `nfse-technical-note-analysis` | scope, documents to read, code map, implementation rules, release facts, language |
+| `nfse-technical-note-analysis` | scope, documents to read, code map, implementation rules, release facts, rollout strategy, language |
 | `bdd-scenarios` | features folder, step language, source paths, roles and tags, test data sources, mail catcher, sandboxes |
 | `qa-e2e` | URLs, start and reset commands, scenarios folder, test account source, mail catcher, test modes, document text extraction, viewports, report folder |
 | `quality-cycle` | round limit, base branch, cycle log folder, checks, triage policy, follow-up tracker, shipping preference |
