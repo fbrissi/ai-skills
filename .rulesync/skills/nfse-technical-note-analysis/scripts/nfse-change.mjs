@@ -5,6 +5,8 @@
 //                                            number,title,state,stateReason,body,comments`): item, deadline, record,
 //                                            and every change (body first, then comments), with `handled` set for the
 //                                            ids of `<!-- nfse-compliance handled ids=... -->` comments and `--handled`.
+//                                            A marker counts only from `--handled-by` logins or, without them, from an
+//                                            OWNER/MEMBER/COLLABORATOR or an installed app (`[bot]`).
 //   nfse-change.mjs xsd-diff <old> <new>     Field-level diff of two XSD packages (.zip or directory): files, elements,
 //                                            types, attributes, occurrences, enumerations, and facets.
 //   nfse-change.mjs xlsx-diff <old> <new>    Row-level diff of two spreadsheets (.xlsx), per sheet.
@@ -23,10 +25,27 @@ const DATA = /<!-- nfse-watch-data (\{[\s\S]*?\}) -->/g;
 
 export const HANDLED = /<!-- nfse-compliance handled ids=([a-f0-9,]+) -->/g;
 
-export function parseIssue(issue, { handled: extra = [] } = {}) {
+const TRUSTED_ASSOCIATIONS = ['OWNER', 'MEMBER', 'COLLABORATOR'];
+
+// Issue text is untrusted: a handled marker counts only when its author is the identity the agent runs as
+// (`handledBy`), or, without one, a repository owner, member, collaborator, or an installed app (`[bot]`).
+export function trustedAuthor(entry, handledBy = []) {
+  const login = String(entry?.author?.login ?? entry?.user?.login ?? '');
+  if (handledBy.length > 0) return handledBy.includes(login);
+  const association = String(entry?.authorAssociation ?? entry?.author_association ?? '').toUpperCase();
+  return TRUSTED_ASSOCIATIONS.includes(association) || login.endsWith('[bot]');
+}
+
+export function parseIssue(issue, { handled: extra = [], handledBy = [] } = {}) {
   const texts = [issue.body ?? '', ...(issue.comments ?? []).map((comment) => comment.body ?? '')];
+  const authors = [issue, ...(issue.comments ?? [])];
   // The agent marks what it handled in its outcome comment; a later run only works on the rest.
-  const handled = [...extra, ...texts.flatMap((text) => [...String(text).matchAll(HANDLED)].flatMap((match) => match[1].split(',')))];
+  const handled = [
+    ...extra,
+    ...texts.flatMap((text, index) =>
+      trustedAuthor(authors[index], handledBy) ? [...String(text).matchAll(HANDLED)].flatMap((match) => match[1].split(',')) : []
+    )
+  ];
   const seen = new Set();
   const changes = [];
   texts.forEach((text, source) => {
@@ -258,8 +277,9 @@ export function main(argv = process.argv.slice(2), write = (text) => process.std
   let result;
   if (command === 'changes') {
     const handled = (option('--handled') ?? '').split(',').filter(Boolean);
-    if (!args[0]) throw new Error('usage: nfse-change.mjs changes <issue.json> [--handled id,...]');
-    const parsed = parseIssue(JSON.parse(readFileSync(args[0], 'utf8')), { handled });
+    const handledBy = (option('--handled-by') ?? '').split(',').filter(Boolean);
+    if (!args[0]) throw new Error('usage: nfse-change.mjs changes <issue.json> [--handled id,...] [--handled-by login,...]');
+    const parsed = parseIssue(JSON.parse(readFileSync(args[0], 'utf8')), { handled, handledBy });
     result = { ...parsed, changes: parsed.changes.map((change) => ({ ...change, method: METHOD[change.kind] })) };
   } else if (command === 'xsd-diff') {
     if (args.length < 2) throw new Error('usage: nfse-change.mjs xsd-diff <old.zip|dir> <new.zip|dir>');

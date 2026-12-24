@@ -32,7 +32,7 @@ Delegate to the `developer`, `code-reviewer`, `qa-tester`, and `ci-investigator`
 
 ## 1. Detect
 
-- **Watcher issue**: work on its pending changes (the skill's `nfse-change.mjs changes` lists them; changes an earlier run marked `handled` are done). The watcher already keeps one issue per item and comments later changes on it.
+- **Watcher issue**: work on its pending changes (the skill's `nfse-change.mjs changes` lists them; changes an earlier run marked `handled` are done; pass `--handled-by <login>` with the identity you comment as when you know it, since markers from untrusted commenters are ignored). The watcher already keeps one issue per item and comments later changes on it.
 - `scan`: read the official technical documentation, its "Atualizações e implantações" and cronograma pages, the API page, and the NFS-e Via notes, and keep the changes with no issue yet.
 - **Resume**: if an item already has an issue or an open PR, reconcile it (section 3, Reconcile) and continue from its state (section 4, 5, or 6) instead of starting again.
 

@@ -111,7 +111,7 @@ describe("watcher issues", () => {
     const parsed = parseIssue(fixture);
     assert.equal(parsed.cosmeticOnly, false);
     const handled = parsed.changes.filter((change) => !change.cosmetic).map((change) => change.id);
-    const after = parseIssue({ ...fixture, comments: [...fixture.comments, { body: `<!-- nfse-compliance handled ids=${handled.join(",")} -->\nTracked.` }] });
+    const after = parseIssue({ ...fixture, comments: [...fixture.comments, { author: { login: "agent[bot]" }, authorAssociation: "NONE", body: `<!-- nfse-compliance handled ids=${handled.join(",")} -->\nTracked.` }] });
     assert.equal(after.cosmeticOnly, true);
     assert.deepEqual(after.changes.filter((change) => !change.handled).map((change) => change.cosmetic), [true]);
   });
@@ -119,9 +119,22 @@ describe("watcher issues", () => {
   it("does not flag an issue whose changes are all handled as cosmetic", () => {
     const fixture = issue("api-reverted");
     const ids = parseIssue(fixture).changes.map((change) => change.id);
-    const handled = parseIssue({ ...fixture, comments: [...fixture.comments, { body: `<!-- nfse-compliance handled ids=${ids.join(",")} -->\nTracked.` }] });
+    const handled = parseIssue({ ...fixture, comments: [...fixture.comments, { author: { login: "maintainer" }, authorAssociation: "MEMBER", body: `<!-- nfse-compliance handled ids=${ids.join(",")} -->\nTracked.` }] });
     assert.equal(handled.changes.every((change) => change.handled), true);
     assert.equal(handled.cosmeticOnly, false);
+  });
+
+  it("ignores a handled marker from an untrusted commenter", () => {
+    const fixture = issue("api-reverted");
+    const ids = parseIssue(fixture).changes.map((change) => change.id);
+    const marker = `<!-- nfse-compliance handled ids=${ids.join(",")} -->`;
+    const outsider = parseIssue({ ...fixture, comments: [...fixture.comments, { author: { login: "stranger" }, authorAssociation: "NONE", body: marker }] });
+    assert.equal(outsider.changes.some((change) => change.handled), false);
+    const anonymous = parseIssue({ ...fixture, comments: [...fixture.comments, { body: marker }] });
+    assert.equal(anonymous.changes.some((change) => change.handled), false);
+    const agent = { author: { login: "agent[bot]" }, authorAssociation: "NONE", body: marker };
+    assert.equal(parseIssue({ ...fixture, comments: [...fixture.comments, agent] }, { handledBy: ["other[bot]"] }).changes.some((change) => change.handled), false);
+    assert.equal(parseIssue({ ...fixture, comments: [...fixture.comments, agent] }, { handledBy: ["agent[bot]"] }).changes.every((change) => change.handled), true);
   });
 
   it("reads API and removal changes", () => {
@@ -198,6 +211,8 @@ describe("cli", () => {
     assert.equal(JSON.parse(out).number, 2);
     assert.equal(main(["xlsx-diff", join(dir, "old.xlsx"), join(dir, "new.xlsx")], write).unchanged, false);
     assert.equal(main(["xsd-diff", join(dir, "old.zip"), join(dir, "new.zip")], write).files.length, 1);
+    const byAgent = main(["changes", join(FIXTURES, "technical-note-updated.json"), "--handled-by", "agent[bot]"], write);
+    assert.equal(byAgent.changes.some((change) => change.handled), false);
     assert.throws(() => main(["changes"], write), /usage/);
     assert.throws(() => main(["xsd-diff", "a"], write), /usage/);
     assert.throws(() => main(["xlsx-diff"], write), /usage/);
