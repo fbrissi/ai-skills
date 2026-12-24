@@ -5,8 +5,8 @@
 //                                            number,title,state,stateReason,body,comments`): item, deadline, record,
 //                                            and every change (body first, then comments), with `handled` set for the
 //                                            ids of `<!-- nfse-compliance handled ids=... -->` comments and `--handled`.
-//                                            A marker counts only from `--handled-by` logins or, without them, from an
-//                                            OWNER/MEMBER/COLLABORATOR or an installed app (`[bot]`).
+//                                            A marker counts only from `--handled-by` logins (with or without `[bot]`)
+//                                            or, without them, from an OWNER/MEMBER/COLLABORATOR.
 //   nfse-change.mjs xsd-diff <old> <new>     Field-level diff of two XSD packages (.zip or directory): files, elements,
 //                                            types, attributes, occurrences, enumerations, and facets.
 //   nfse-change.mjs xlsx-diff <old> <new>    Row-level diff of two spreadsheets (.xlsx), per sheet.
@@ -27,13 +27,17 @@ export const HANDLED = /<!-- nfse-compliance handled ids=([a-f0-9,]+) -->/g;
 
 const TRUSTED_ASSOCIATIONS = ['OWNER', 'MEMBER', 'COLLABORATOR'];
 
+// `gh` shows an app as `github-actions`, the REST API as `github-actions[bot]`: compare without the suffix.
+const plainLogin = (login) => String(login ?? '').replace(/\[bot\]$/i, '').toLowerCase();
+
 // Issue text is untrusted: a handled marker counts only when its author is the identity the agent runs as
-// (`handledBy`), or, without one, a repository owner, member, collaborator, or an installed app (`[bot]`).
+// (`handledBy`, required for an app, which `gh` reports with authorAssociation NONE), or, without one, a repository
+// owner, member, or collaborator.
 export function trustedAuthor(entry, handledBy = []) {
-  const login = String(entry?.author?.login ?? entry?.user?.login ?? '');
-  if (handledBy.length > 0) return handledBy.includes(login);
+  const login = plainLogin(entry?.author?.login ?? entry?.user?.login);
+  if (handledBy.length > 0) return login !== '' && handledBy.map(plainLogin).includes(login);
   const association = String(entry?.authorAssociation ?? entry?.author_association ?? '').toUpperCase();
-  return TRUSTED_ASSOCIATIONS.includes(association) || login.endsWith('[bot]');
+  return TRUSTED_ASSOCIATIONS.includes(association);
 }
 
 export function parseIssue(issue, { handled: extra = [], handledBy = [] } = {}) {
