@@ -116,6 +116,14 @@ describe("watcher issues", () => {
     assert.deepEqual(after.changes.filter((change) => !change.handled).map((change) => change.cosmetic), [true]);
   });
 
+  it("does not flag an issue whose changes are all handled as cosmetic", () => {
+    const fixture = issue("api-reverted");
+    const ids = parseIssue(fixture).changes.map((change) => change.id);
+    const handled = parseIssue({ ...fixture, comments: [...fixture.comments, { body: `<!-- nfse-compliance handled ids=${ids.join(",")} -->\nTracked.` }] });
+    assert.equal(handled.changes.every((change) => change.handled), true);
+    assert.equal(handled.cosmeticOnly, false);
+  });
+
   it("reads API and removal changes", () => {
     const api = parseIssue(issue("api-reverted"));
     assert.deepEqual(api.changes.map((change) => [change.kind, change.change]), [["api", "changed"], ["api", "changed"]]);

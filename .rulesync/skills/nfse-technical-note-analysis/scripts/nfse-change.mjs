@@ -39,6 +39,7 @@ export function parseIssue(issue, { handled: extra = [] } = {}) {
       changes.push({ ...change, source: source === 0 ? 'body' : `comment ${source}`, handled: handled.includes(change.id) });
     }
   });
+  const pending = changes.filter((change) => !change.handled);
   const items = [...String(issue.body ?? '').matchAll(/<!-- nfse-watch-item id=(\S+) -->/g)].map((match) => match[1]);
   const deadline = /<!-- nfse-watch-deadline((?: [a-z]+=\d{4}-\d{2}-\d{2})*) -->/.exec(issue.body ?? '')?.[1] ?? '';
   const record = /<!-- nfse-watch-record (\{[\s\S]*?\}) -->/.exec(issue.body ?? '')?.[1];
@@ -49,7 +50,7 @@ export function parseIssue(issue, { handled: extra = [] } = {}) {
     items,
     follows,
     deadline: Object.fromEntries([...deadline.matchAll(/([a-z]+)=(\d{4}-\d{2}-\d{2})/g)].map(([, name, date]) => [name, date])),
-    cosmeticOnly: changes.length > 0 && changes.filter((change) => !change.handled).every((change) => change.cosmetic),
+    cosmeticOnly: pending.length > 0 && pending.every((change) => change.cosmetic),
     changes
   };
 }
