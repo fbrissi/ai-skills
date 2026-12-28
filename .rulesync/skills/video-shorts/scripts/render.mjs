@@ -16,6 +16,8 @@
 // cursor {x, y, click}, both in image pixels and inside the view the camera settles on. A cta needs button and url
 // (on the profile's site_domains), and may show a qr image the project provides. When the profile lists screens,
 // every screenshot must be one of them and the hook's screen must be a hero screen.
+// Story scenes (pain, turn, offer, a kinetic hook, and tone or magnify on any scene) need story or pains in the profile;
+// a spec that cites a structure of the profile must play its beats in that structure's order. See story-scenes.mjs.
 // Prints {path, format, width, height, duration, chapters, chapter_lines, synthetic_media, ai_audio, ai_audio_engine, voice, music, assets} (music: the manifest entry with
 // license evidence, checked against its sha256; assets: the ids of the campaign assets used). Paths in the spec are relative to the current
 // directory (the repository root).
@@ -23,15 +25,15 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { chapterLines, imageSize, isMain, profileScreens, readProfileConfig, screenUseErrors, videoInfo } from "./social-manifest.mjs";
+import { chapterLines, citationErrors, imageSize, isMain, profileScreens, readProfileConfig, screenUseErrors, specStructureErrors, storyProfile, videoInfo } from "./social-manifest.mjs";
 import { FPS, sceneTiming, totalSeconds } from "./timing.mjs";
 import { musicEntry, specAssets } from "./credits.mjs";
+import { DEFAULT_COLORS, isKinetic, magnifiedBoxes, storyProps, storySceneErrors } from "./story-scenes.mjs";
 import { findAsset, resolveAssets, sha256File, videoLabel } from "./social-assets.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const TEMPLATE = resolve(here, "../assets/studio");
 const LOUDNESS = { I: -16, TP: -1.5, LRA: 11 };
-const DEFAULT_COLORS = { background: "#f5f7fa", ink: "#14213d", primary: "#2d5bab", on_primary: "#ffffff", accent: "#2a7d45", muted: "#4a5d78" };
 
 export class RenderError extends Error {}
 
@@ -145,21 +147,38 @@ export function urlHost(url) {
 /** The CTA shows a button label and the visible domain of a site_domains page; an optional QR is a file the project provides. */
 export function ctaErrors(where, scene, root, config) {
   const errors = [];
-  if (typeof scene.button !== "string" || !scene.button.trim()) errors.push(`${where}: cta needs a button (the call to action label drawn as the primary button)`);
-  if (typeof scene.url !== "string" || !scene.url.trim()) errors.push(`${where}: cta needs a url (the domain shown under the button)`);
+  if (typeof scene.button !== "string" || !scene.button.trim()) errors.push(`${where}: ${scene.kind} needs a button (the call to action label drawn as the primary button)`);
+  if (typeof scene.url !== "string" || !scene.url.trim()) errors.push(`${where}: ${scene.kind} needs a url (the domain shown under the button)`);
   else {
     const domains = (config?.site_domains ?? []).map((domain) => urlHost(domain));
     const host = urlHost(scene.url);
-    if (domains.length && !domains.some((domain) => host === domain || host.endsWith(`.${domain}`))) errors.push(`${where}: cta url ${scene.url} is not on the profile's site_domains (${domains.join(", ")}); show the domain the item's link goes to`);
+    if (domains.length && !domains.some((domain) => host === domain || host.endsWith(`.${domain}`))) errors.push(`${where}: ${scene.kind} url ${scene.url} is not on the profile's site_domains (${domains.join(", ")}); show the domain the item's link goes to`);
   }
   if (scene.qr !== undefined && (typeof scene.qr !== "string" || !existsSync(resolve(root, scene.qr)))) errors.push(`${where}: qr file not found: ${scene.qr} (a QR image of the item's link the project generates)`);
   return errors;
 }
 
-/** Warnings that do not stop the render: a hook with no real screen or result in its first 2 s. */
+/**
+ * Errors of a scene's magnify: [{x, y, w, h}] in image pixels, the real fields of the screenshot drawn larger in place.
+ * The camera must be still, every box inside its view, and the enlarged boxes apart.
+ */
+export function magnifyErrors(where, scene, image) {
+  if (scene.magnify === undefined) return [];
+  if (!scene.image) return [`${where}: magnify enlarges fields of a screenshot and needs an image`];
+  if (scene.pan_to) return [`${where}: magnify needs a still camera; drop pan_to`];
+  const boxes = scene.magnify;
+  if (!Array.isArray(boxes) || !boxes.length || boxes.length > 4 || boxes.some((field) => !field || !["x", "y", "w", "h"].every((key) => Number.isFinite(field[key])) || field.w <= 0 || field.h <= 0)) return [`${where}: magnify must list 1 to 4 boxes {x, y, w, h} in image pixels`];
+  if (!image) return [];
+  const view = visibleRect(settledBox(scene, image), image);
+  const outside = boxes.filter((field) => !inside(field, view));
+  if (outside.length) return outside.map((field) => `${where}: magnify box ${field.w}x${field.h} at ${field.x},${field.y} is not inside the view (${Math.round(view.x)},${Math.round(view.y)} ${Math.round(view.w)}x${Math.round(view.h)})`);
+  return magnifiedBoxes(boxes, view, SCREEN_FRAME) ? [] : [`${where}: the magnify boxes are too wide or too close to grow without covering each other: use fewer or smaller boxes, or a closer focus`];
+}
+
+/** Warnings that do not stop the render: a hook with no real screen or result in its first 2 s, unless it is kinetic. */
 export function specWarnings(spec) {
   const hook = (spec.scenes ?? []).find((scene) => scene.kind === "hook");
-  if (hook && !hook.image && !hook.video) return [`scene ${hook.id}: the hook shows only text; show a real screen or result in the first 2 s (hook image or video, with the title over it)`];
+  if (hook && !hook.image && !hook.video && !isKinetic(hook)) return [`scene ${hook.id}: the hook shows only text; show a real screen or result in the first 2 s (hook image or video, with the title over it)`];
   return [];
 }
 
@@ -320,6 +339,13 @@ export function specErrors(spec, root = process.cwd(), config = null, { pixels =
   if (!Array.isArray(spec.scenes) || !spec.scenes.length) errors.push("scenes is required");
   const allowList = profileScreens(config);
   errors.push(...allowList.errors.map((error) => `profile ${error}`));
+  const story = storyProfile(config);
+  errors.push(...story.errors.map((error) => `profile ${error}`));
+  if (!story.errors.length) {
+    const cited = citationErrors(spec, story);
+    errors.push(...cited, ...(cited.length ? [] : specStructureErrors(spec, story)));
+  }
+  const pain = story.pains.find((entry) => entry?.id === spec.pain) ?? null;
   const chaptered = (spec.scenes ?? []).filter((scene) => scene.chapter !== undefined);
   for (const scene of chaptered) if (typeof scene.chapter !== "string" || !scene.chapter.trim()) errors.push(`scene ${scene.id ?? "?"}: chapter must be a non-empty title`);
   if (chaptered.length && spec.scenes[0]?.chapter === undefined) errors.push("chapters: the first scene needs a chapter (YouTube chapters start at 0:00)");
@@ -333,7 +359,8 @@ export function specErrors(spec, root = process.cwd(), config = null, { pixels =
     if (scene.image && !IMAGE_KINDS.includes(scene.kind)) errors.push(`${where}: image is for screen and hook scenes`);
     if (scene.video && !VIDEO_KINDS.includes(scene.kind)) errors.push(`${where}: video is for footage and hook scenes`);
     if (scene.kind === "hook" && scene.image && scene.video) errors.push(`${where}: a hook shows an image or a video, not both`);
-    if (scene.kind === "cta") errors.push(...ctaErrors(where, scene, root, config));
+    if (scene.kind === "cta" || scene.kind === "offer") errors.push(...ctaErrors(where, scene, root, config));
+    errors.push(...storySceneErrors(where, scene, { story, config, format: specFormat(spec), pain, optedIn: !config || story.declared }));
     if (IMAGE_KINDS.includes(scene.kind) && scene.image) errors.push(...screenUseErrors(where, scene.image, allowList, { main: scene.kind === "hook" }));
     if (scene.kind === "hook" && scene.video && !scene.synthetic && !stockClip(scene, assets)) errors.push(...screenUseErrors(where, scene.video, allowList, { main: true }));
     let imageSizeOf = null;
@@ -350,7 +377,7 @@ export function specErrors(spec, root = process.cwd(), config = null, { pixels =
         }
       }
     }
-    errors.push(...overlayErrors(where, scene, imageSizeOf));
+    errors.push(...overlayErrors(where, scene, imageSizeOf), ...magnifyErrors(where, scene, imageSizeOf));
     if (VIDEO_KINDS.includes(scene.kind) && scene.video && scene.crop) {
       const [width, height] = String(scene.crop).split(":").map(Number);
       const error = width > 0 && height > 0 ? footageFitError(where, width, height) : `${where}: crop must be w:h:x:y in pixels`;
@@ -419,6 +446,8 @@ export function narrationInfo(scenes, voice) {
 export function buildProps(spec, { config, root, jobDir, jobPublic, voice, music, assets = null, cut = cutClip }) {
   const brand = config?.brand ?? {};
   const disclaimer = screenDisclaimer(config);
+  const colors = { ...DEFAULT_COLORS, ...(brand.colors ?? {}) };
+  const story = storyProfile(config);
   mkdirSync(jobDir, { recursive: true });
   const copy = (path, name) => {
     copyFileSync(resolve(root, path), join(jobDir, name));
@@ -446,6 +475,8 @@ export function buildProps(spec, { config, root, jobDir, jobPublic, voice, music
       entry.voiceFile = `${jobPublic}/${scene.id}.wav`;
     } else entry.voiceFile = null;
     Object.assign(entry, sceneTiming(scene, { voiceSeconds: voiced?.duration ?? null, clipSeconds }));
+    Object.assign(entry, storyProps(scene, { story, config, colors, format: specFormat(spec) }));
+    if (scene.magnify && entry.imageWidth) entry.magnify = magnifiedBoxes(scene.magnify, visibleRect(settledBox(scene, { width: entry.imageWidth, height: entry.imageHeight }), { width: entry.imageWidth, height: entry.imageHeight }), SCREEN_FRAME);
     for (const key of Object.keys(entry)) if (entry[key] === undefined) delete entry[key];
     return entry;
   });
@@ -466,7 +497,7 @@ export function buildProps(spec, { config, root, jobDir, jobPublic, voice, music
     return { src: copy(effect.file, `sfx-${index}-${basename(effect.file)}`), from: scene.from + at, volume: effect.volume ?? DEFAULT_SFX_VOLUME };
   });
   return {
-    brand: { colors: { ...DEFAULT_COLORS, ...(brand.colors ?? {}) }, fontFamily: brand.font?.family ?? "system-ui", fontFile, logo },
+    brand: { colors, fontFamily: brand.font?.family ?? "system-ui", fontFile, logo },
     music: music ? copy(music, `music${extname(music)}`) : null,
     musicVolume: volume,
     sfx,

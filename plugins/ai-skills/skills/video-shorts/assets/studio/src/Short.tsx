@@ -2,7 +2,8 @@ import { loadFont } from "@remotion/fonts";
 import { Audio, Video } from "@remotion/media";
 import { createContext, useContext } from "react";
 import { AbsoluteFill, Easing, Img, Sequence, Series, interpolate, staticFile, useCurrentFrame, useVideoConfig } from "remotion";
-import type { Brand, SceneProps, ShortProps } from "./schema";
+import type { Brand, Palette, SceneProps, ShortProps, TextBox } from "./schema";
+import { Kinetic, Magnified, StoryScene, ToneBackground } from "./Story";
 
 const clamp = { extrapolateLeft: "clamp", extrapolateRight: "clamp" } as const;
 const ease = { ...clamp, easing: Easing.bezier(0.16, 1, 0.3, 1) } as const;
@@ -90,9 +91,10 @@ export function chunkCaption(text: string): string[] {
     return chunks;
 }
 
-const Captions = ({ text, from, frames, brand }: { text: string; from: number; frames: number; brand: Brand }) => {
+const Captions = ({ text, from, frames, brand, area, line }: { text: string; from: number; frames: number; brand: Brand; area?: TextBox; line?: string }) => {
     const frame = useCurrentFrame();
-    const L = useLayout();
+    const { caption, width } = useLayout();
+    const L = { caption: area ? { y: area.y, left: area.x, right: width - area.x - area.w, fontSize: area.fontSize ?? caption.fontSize, align: area.align } : caption };
     const chunks = chunkCaption(text);
     const total = chunks.reduce((sum, chunk) => sum + chunk.length, 0) || 1;
     const spans = chunks.reduce<{ chunk: string; start: number; end: number }[]>((acc, chunk) => {
@@ -115,6 +117,7 @@ const Captions = ({ text, from, frames, brand }: { text: string; from: number; f
                     backgroundColor: brand.colors.ink,
                     padding: "0.18em 0.5em",
                     borderRadius: 14,
+                    ...(line ? { boxShadow: `0 0 0 2px ${line}` } : {}),
                     boxDecorationBreak: "clone",
                     WebkitBoxDecorationBreak: "clone",
                     opacity: interpolate(local, [0, 4], [0.4, 1], clamp),
@@ -171,9 +174,17 @@ const Headline = ({ text, highlight, fontSize, brand }: { text: string; highligh
     );
 };
 
+/** The brand with the colors of a scene's tone, for the text drawn straight on the background. */
+const tonedBrand = (brand: Brand, palette?: Palette): Brand =>
+    palette ? { ...brand, colors: { ...brand.colors, background: palette.background, ink: palette.text, muted: palette.muted, primary: palette.button, on_primary: palette.on_button, accent: palette.highlight } } : brand;
+
+/** The headline over a screen: words landing one by one at the tone's pace when the scene has a tone. */
+const SceneHeadline = ({ scene, text, fontSize, brand }: { scene: SceneProps; text: string; fontSize?: number; brand: Brand }) =>
+    scene.palette && scene.layout ? <Kinetic text={text} highlight={scene.highlight} area={scene.layout.headline} palette={scene.palette} start={-8} /> : <Headline text={text} highlight={scene.kind === "hook" ? scene.highlight : undefined} fontSize={fontSize} brand={brand} />;
+
 /** Window around a real product screen or recording, with its source label and the profile's required disclaimer under it. */
-const ScreenFrame = ({ aspect, label, disclaimer, brand, children }: { aspect: number; label?: string; disclaimer?: string; brand: Brand; children: React.ReactNode }) => {
-    const frame = useCurrentFrame();
+const ScreenFrame = ({ aspect, label, disclaimer, brand, early, children }: { aspect: number; label?: string; disclaimer?: string; brand: Brand; early?: boolean; children: React.ReactNode }) => {
+    const frame = useCurrentFrame() + (early ? 9 : 0);
     const L = useLayout();
     const width = Math.min(L.screen.width, L.screen.maxHeight * aspect);
     const height = width / aspect;
@@ -270,6 +281,7 @@ const ScreenImage = ({ scene, frameWidth, frameHeight, brand }: { scene: ScenePr
     return (
         <>
             <Img src={staticFile(scene.image!)} style={{ position: "absolute", left: now.x, top: now.y, width: w * now.scale, height: h * now.scale }} />
+            {scene.magnify && <Magnified scene={scene} palette={scene.palette} brand={brand} />}
             {scene.callout && <Callout callout={scene.callout} camera={now} brand={brand} />}
             {scene.cursor && <Cursor cursor={scene.cursor} camera={now} frameWidth={frameWidth} frameHeight={frameHeight} brand={brand} />}
         </>
@@ -282,7 +294,7 @@ const Screen = ({ scene, brand }: { scene: SceneProps; brand: Brand }) => {
     const aspect = 1000 / 720;
     const width = Math.min(L.screen.width, L.screen.maxHeight * aspect);
     return (
-        <ScreenFrame aspect={aspect} label={scene.label} disclaimer={scene.disclaimer} brand={brand}>
+        <ScreenFrame aspect={aspect} label={scene.label} disclaimer={scene.disclaimer} brand={tonedBrand(brand, scene.palette)} early={Boolean(scene.palette)}>
             {scene.image ? (
                 <ScreenImage scene={scene} frameWidth={width} frameHeight={width / aspect} brand={brand} />
             ) : (
@@ -299,14 +311,15 @@ const ARROW = (
 );
 
 const SceneView = ({ scene, brand }: { scene: SceneProps; brand: Brand }) => {
-    const frame = useCurrentFrame();
+    const frame = useCurrentFrame() + (scene.palette && scene.kind === "statement" ? 9 : 0);
     const L = useLayout();
-    const c = brand.colors;
+    const c = tonedBrand(brand, scene.palette).colors;
+    if (scene.kinetic || scene.kind === "pain" || scene.kind === "turn" || scene.kind === "offer") return <StoryScene scene={scene} brand={brand} arrow={ARROW} />;
     if (scene.kind === "hook" && (scene.image || scene.video)) {
         // A real screen or result from the first frames, with the hook's title over it.
         return (
             <>
-                <Headline text={scene.title ?? ""} highlight={scene.highlight} fontSize={L.hook.titleSize} brand={brand} />
+                <SceneHeadline scene={scene} text={scene.title ?? ""} fontSize={L.hook.titleSize} brand={brand} />
                 <Screen scene={scene} brand={brand} />
             </>
         );
@@ -326,7 +339,7 @@ const SceneView = ({ scene, brand }: { scene: SceneProps; brand: Brand }) => {
     if ((scene.kind === "screen" && scene.image) || (scene.kind === "footage" && scene.video)) {
         return (
             <>
-                {scene.headline && <Headline text={scene.headline} brand={brand} />}
+                {scene.headline && <SceneHeadline scene={scene} text={scene.headline} brand={brand} />}
                 <Screen scene={scene} brand={brand} />
             </>
         );
@@ -383,12 +396,13 @@ export const Short = ({ brand, music, musicVolume, sfx, footnote, scenes, format
                 {scenes.map((scene) => (
                     <Series.Sequence key={scene.id} name={scene.id} durationInFrames={scene.durationInFrames}>
                         <AbsoluteFill>
+                            {scene.palette && <ToneBackground palette={scene.palette} />}
                             <SceneView scene={scene} brand={brand} />
-                            {scene.kind !== "hook" && scene.kind !== "cta" && <Logo brand={brand} />}
+                            {!["hook", "cta", "pain", "turn", "offer"].includes(scene.kind) && scene.tone !== "problem" && <Logo brand={brand} />}
                             {footnote && (scene.kind === "screen" || ((scene.kind === "footage" || scene.kind === "hook") && (scene.image || (scene.video && !scene.stock)))) && (
-                                <div style={{ position: "absolute", top: L.footnote.y, left: L.footnote.left, width: L.footnote.width, textAlign: "center", fontSize: L.footnote.fontSize, color: brand.colors.muted, fontWeight: 500 }}>{footnote}</div>
+                                <div style={{ position: "absolute", top: L.footnote.y, left: L.footnote.left, width: L.footnote.width, textAlign: "center", fontSize: L.footnote.fontSize, color: scene.palette?.muted ?? brand.colors.muted, fontWeight: 500 }}>{footnote}</div>
                             )}
-                            {scene.caption && <Captions text={scene.caption} from={scene.voiceFrom} frames={scene.voiceFrames} brand={brand} />}
+                            {scene.caption && <Captions text={scene.caption} from={scene.voiceFrom} frames={scene.voiceFrames} brand={scene.palette ? { ...brand, colors: { ...brand.colors, ink: scene.palette.caption, on_primary: scene.palette.on_caption } } : brand} area={scene.layout?.caption} line={scene.palette?.tone === "problem" ? scene.palette.caption_line : undefined} />}
                             {scene.voiceFile && (
                                 <Sequence from={scene.voiceFrom} name={`voice ${scene.id}`}>
                                     <Audio src={staticFile(scene.voiceFile)} />

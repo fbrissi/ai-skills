@@ -2,11 +2,42 @@ import { z } from "zod";
 
 const box = z.object({ x: z.number(), y: z.number(), w: z.number(), h: z.number() });
 const callout = box.extend({ label: z.string().optional() });
+const textBox = z.object({ x: z.number(), y: z.number(), w: z.number(), h: z.number(), align: z.enum(["center", "left"]), fontSize: z.number().optional() });
+const palette = z.object({
+    tone: z.enum(["problem", "solution"]),
+    background: z.string(),
+    glow: z.string(),
+    text: z.string(),
+    muted: z.string(),
+    highlight: z.string(),
+    button: z.string(),
+    on_button: z.string(),
+    header: z.string(),
+    on_header: z.string(),
+    caption: z.string(),
+    on_caption: z.string(),
+    caption_line: z.string(),
+    surface: z.string(),
+    surface_ink: z.string(),
+    surface_muted: z.string(),
+    surface_line: z.string(),
+    pace: z.object({ step: z.number(), damping: z.number(), stiffness: z.number() }),
+});
+// Boxes, line breaks, and sizes computed and checked by story-scenes.mjs; Story.tsx only draws them.
+const layout = z.object({
+    headline: textBox,
+    caption: textBox.optional(),
+    stage: textBox.optional(),
+    focus: textBox.optional(),
+    label: textBox.optional(),
+    illustration: z.any().optional(),
+    offer: z.object({ logo: z.number(), price: z.number(), period: z.number(), conditions: z.number(), button: z.number(), url: z.number(), qr: z.number(), gap: z.number() }).optional(),
+});
 const cursor = z.object({ x: z.number(), y: z.number(), click: z.boolean().optional() });
 
 export const sceneSchema = z.object({
     id: z.string(),
-    kind: z.enum(["hook", "screen", "footage", "statement", "cta"]),
+    kind: z.enum(["hook", "screen", "footage", "statement", "cta", "pain", "turn", "offer"]),
     durationInFrames: z.number().int().positive(),
     voiceFrom: z.number().int(),
     voiceFrames: z.number().int(),
@@ -32,6 +63,18 @@ export const sceneSchema = z.object({
     cursor: cursor.optional(),
     video: z.string().optional(),
     playbackRate: z.number().optional(),
+    tone: z.enum(["problem", "solution"]).optional(),
+    palette: palette.optional(),
+    fromPalette: palette.optional(),
+    layout: layout.optional(),
+    lang: z.string().optional(),
+    kinetic: z.boolean().optional(),
+    lines: z.array(z.string()).optional(),
+    illustration: z.any().optional(),
+    price: z.string().optional(),
+    period: z.string().optional(),
+    conditions: z.array(z.string()).optional(),
+    magnify: z.array(box.extend({ to: box })).optional(),
 });
 
 export const shortSchema = z.object({
@@ -59,3 +102,5 @@ export const shortSchema = z.object({
 export type ShortProps = z.infer<typeof shortSchema>;
 export type SceneProps = z.infer<typeof sceneSchema>;
 export type Brand = ShortProps["brand"];
+export type Palette = z.infer<typeof palette>;
+export type TextBox = z.infer<typeof textBox>;
