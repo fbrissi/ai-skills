@@ -34,7 +34,7 @@ A JSON file with a `cards` array. Paths are relative to the repository root (the
 | `id` | yes | kebab-case; output files are `<id>-<format>.<ext>` |
 | `formats` | yes | one or more of `ig-portrait`, `ig-square`, `story`, `fb-portrait`, `fb-landscape`, `yt-thumbnail`, `li-landscape`, `li-square`, `x-landscape`, `threads-portrait` |
 | `headline` | yes | main line; keep it under about 60 characters |
-| `template` | no | `headline` (default: kicker, headline, lead, screenshot, footer), `statement` (large text on the primary color, no screenshot), `slide` (carousel slide with `index`/`total` counter), `thumbnail` (larger headline for YouTube) |
+| `template` | no | `headline` (default: kicker, headline, lead, screenshot, footer), `statement` (large text on the primary color, no screenshot), `slide` (carousel slide with `index`/`total` counter), `thumbnail` (larger headline for YouTube), `problem` (a pain and its illustration, see below) |
 | `highlight` | no | part of the headline drawn in the primary color (last occurrence) |
 | `kicker`, `lead` | no | line above and text below the headline |
 | `image`, `image_label`, `alt` | no | real screenshot, its source label, and its description |
@@ -52,6 +52,39 @@ A JSON file with a `cards` array. Paths are relative to the repository root (the
 | `logo` | no | `false` hides the brand logo |
 | `lang` | no | page language (default `pt-BR`); also the credit chip language |
 | `photo` | no | a stock photo of the campaign brief: `{file, mode, position, credit}` (see below) |
+
+## Problem cards
+
+`template: "problem"` shows a question or a pain as the headline, one generic illustration of it, an offer chip, and a button, on the dark `problem` tone of the brand colors. It needs `cards.problem: true` in the profile's Parameters. No screenshot is needed, and none is accepted: the product is shown only with real screens, in the other templates.
+
+```json
+{
+  "structure": "problem-first",
+  "pain": "same-form",
+  "cards": [
+    {
+      "id": "2026-12-08-agenda",
+      "template": "problem",
+      "formats": ["ig-portrait", "fb-landscape"],
+      "headline": "Every bath, the same form?",
+      "highlight": "the same form?",
+      "illustration": { "type": "repeat", "title": "New form", "fields": [{ "label": "Owner", "value": "Ana Lima" }, { "label": "Pet", "value": "Tobi" }], "counter": { "to": 35, "text": "form {n} this month" } },
+      "label": "Illustration, sample data",
+      "offer": "Free until 2031-06-30",
+      "cta_button": "Open my calendar"
+    }
+  ]
+}
+```
+
+| Field | Required | Meaning |
+|---|---|---|
+| `illustration` | yes | `repeat` (`title`, `fields` of 1 to 4 `{label, value}`, optional `counter` `{from, to, text}` with `{n}`), `choices` (`options`, 3 to 8, optional `mark`), `pile` (`items`, 2 to 5), `thread` (`messages`, 2 to 5 `{text, from, side}`), or `counter` (`to`, optional `from`, `text`, `unit`) |
+| `label` | yes, or `story.illustration_label` in the profile | visible line that says it is an illustration; the render stops without it |
+| `offer` | no | chip with the price or the free period, from the profile's Offer |
+| `beat` | no | on carousel cards, the beat of the cited structure this card plays |
+
+Top-level `structure` and `pain` are optional ids of the profile: the cards that name a `beat` must follow the structure's order, and the illustration must be one the pain lists. The render refuses text that names a competitor of the profile's `competitor_watch.competitors`, and warns when illustration text is drawn below 22 px, is wider than its box, or when two parts of the card overlap: shorten the copy or cut entries, mainly on `ig-square`.
 
 Without `--profile`, a `brand` object in the spec itself sets colors, font, logo, and footer (same shape as the profile's `brand`).
 
