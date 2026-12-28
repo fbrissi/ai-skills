@@ -1115,7 +1115,7 @@ export function main(argv, { out = process.stdout, err = process.stderr } = {}) 
       const errors = validateManifest(manifest, { manifestDir, checkFiles: !flags["no-files"], forPublish: Boolean(flags["for-publish"]), now });
       if (flags.profile) {
         const config = readProfileConfig(flags.profile);
-        errors.push(...utmErrors(manifest, config), ...priceErrors(config), ...formatErrors(manifest, config));
+        errors.push(...utmErrors(manifest, config), ...priceErrors(config), ...formatErrors(manifest, config), ...storyErrors(manifest, config, { manifestDir, facts: readProfileFacts(flags.profile) }));
         try {
           publishingMode(config, manifest.platform);
         } catch (error) {
@@ -1215,6 +1215,197 @@ export function screenUseErrors(where, path, allowList, { main = false } = {}) {
   if (!entry) return [`${where}: ${path} is not in the profile's screens list; use a listed screen that shows the mechanism's data`];
   if (main && entry.role !== "hero") return [`${where}: ${path} is screen ${entry.id} (role ${entry.role}, ${entry.kind}); the main image of a card, cover, or hook must be a hero screen that shows the mechanism's data`];
   return [];
+}
+
+// ---------- story structures and pains ----------
+
+/** Generic illustrations of a pain. All their text and data come from the spec. */
+export const ILLUSTRATIONS = ["repeat", "choices", "pile", "thread", "counter"];
+/** Scene kinds of a video spec. */
+export const SCENE_KINDS = ["hook", "screen", "footage", "statement", "cta", "pain", "turn", "offer"];
+/** Beats a structure may name, with the scene kinds that play each. story.beats adds beats or changes these. */
+export const STORY_BEATS = {
+  hook: ["hook"],
+  pain: ["pain", "statement"],
+  turn: ["turn", "statement"],
+  solution: ["screen", "footage", "statement"],
+  proof: ["screen", "footage", "statement"],
+  offer: ["offer", "cta"],
+  cta: ["cta", "offer"],
+};
+/** The structure used when the profile opts in without naming any. An example, not a rule. */
+export const DEFAULT_STRUCTURES = { "problem-first": { beats: ["hook", "pain", "turn", "solution", "offer"], weight: 1 } };
+export const SELECTION_ORDERS = ["priority", "least-recent", "performance"];
+export const DEFAULT_SELECTION = { order: "priority", max_share_per_pain: 0.34, repeat_after_days: 14 };
+
+const KEBAB = /^[a-z0-9][a-z0-9-]*$/;
+const isObject = (value) => Boolean(value) && typeof value === "object" && !Array.isArray(value);
+const isText = (value) => typeof value === "string" && Boolean(value.trim());
+const unknownKeys = (where, object, allowed) => Object.keys(object).filter((key) => !allowed.includes(key)).map((key) => `${where}: unknown property ${key} (${allowed.join(", ")})`);
+
+function profileSection(text, heading) {
+  return new RegExp(`^##\\s+${heading}\\b[^\\n]*\\n([\\s\\S]*?)(?=^##\\s|(?![\\s\\S]))`, "im").exec(String(text ?? ""))?.[1] ?? null;
+}
+
+const sourcesOf = (text) => [...String(text).matchAll(/\((?:source|sources|fonte|fontes):\s*([^\n]*)\)/gi)].flatMap((match) => match[1].split(/[,;]\s+/)).map((source) => source.replace(/[`<>]/g, "").trim()).filter(Boolean);
+
+/**
+ * What the profile's prose lists as data: the Id and Source columns of the Strengths to feature table (null without the
+ * table) and the bullets of Allowed claims with their sources. Minimum shares are prose and are not read.
+ */
+export function profileFacts(text) {
+  const rows = (profileSection(text, "Strengths to feature") ?? "").split("\n").filter((line) => /^\s*\|/.test(line)).map((line) => line.trim().replace(/^\||\|$/g, "").split(/(?<!\\)\|/).map((cell) => cell.trim()));
+  const header = rows.findIndex((cells) => cells.some((cell) => /^id$/i.test(cell)));
+  const column = (name) => (header < 0 ? -1 : rows[header].findIndex((cell) => cell.toLowerCase() === name));
+  const plain = (cell) => String(cell ?? "").replace(/[`<>]/g, "").trim();
+  const strengths = header < 0 ? null : rows.slice(header + 1).filter((cells) => !cells.every((cell) => /^:?-+:?$/.test(cell))).map((cells) => ({ id: plain(cells[column("id")]), source: plain(cells[column("source")]) || null })).filter((strength) => strength.id);
+  const claims = (profileSection(text, "Allowed claims") ?? "").split(/^(?=[-*]\s)/m).filter((block) => /^[-*]\s/.test(block)).map((block) => block.replace(/^[-*]\s+/, "").replace(/\s+/g, " ").trim()).map((claim) => ({ text: claim, sources: sourcesOf(claim) }));
+  return { strengths, claims };
+}
+
+export const readProfileFacts = (profilePath) => profileFacts(readFileSync(profilePath, "utf8"));
+
+function structureErrors(name, structure, beats) {
+  const where = `story.structures.${name}`;
+  if (!KEBAB.test(name)) return [`${where}: the name must be kebab-case`];
+  if (!isObject(structure)) return [`${where}: must be {beats, weight, formats}`];
+  const errors = unknownKeys(where, structure, ["beats", "weight", "formats"]);
+  if (!Array.isArray(structure.beats) || !structure.beats.length) errors.push(`${where}.beats must list at least one beat`);
+  else for (const beat of structure.beats) if (!Object.hasOwn(beats, beat)) errors.push(`${where}.beats: unknown beat ${JSON.stringify(beat)} (${Object.keys(beats).join(", ")}; add your own under story.beats)`);
+  if (structure.weight !== undefined && !(typeof structure.weight === "number" && Number.isFinite(structure.weight) && structure.weight > 0)) errors.push(`${where}.weight must be a number greater than 0`);
+  if (structure.formats !== undefined) {
+    const known = [...new Set(Object.values(PLATFORM_TYPES).flat())];
+    if (!Array.isArray(structure.formats) || !structure.formats.length) errors.push(`${where}.formats must list at least one item type`);
+    else for (const format of structure.formats) if (!known.includes(format)) errors.push(`${where}.formats: unknown item type ${JSON.stringify(format)} (${known.join(", ")})`);
+  }
+  return errors;
+}
+
+function painErrors(pain, index, ids, strengths) {
+  if (!isObject(pain)) return [`pains[${index}]: must be {id, statement, strengths, source, audiences, priority, illustrations}`];
+  const where = `pains[${index}]${isText(pain.id) ? ` (${pain.id})` : ""}`;
+  const errors = unknownKeys(where, pain, ["id", "statement", "audiences", "strengths", "priority", "illustrations", "source"]);
+  if (typeof pain.id !== "string" || !KEBAB.test(pain.id)) errors.push(`${where}: id must be kebab-case`);
+  else if (ids.has(pain.id)) errors.push(`${where}: repeated id`);
+  ids.add(pain.id);
+  if (!isText(pain.statement)) errors.push(`${where}: statement is required (the pain in the reader's words)`);
+  if (!isText(pain.source)) errors.push(`${where}: source is required (a path or URL that shows the pain is real)`);
+  if (!Array.isArray(pain.strengths) || !pain.strengths.length) errors.push(`${where}: strengths must name at least one strength of the profile that answers it; a pain without an answer is not used`);
+  else if (strengths) for (const id of pain.strengths) if (!strengths.some((strength) => strength.id === id)) errors.push(`${where}: unknown strength ${JSON.stringify(id)} (${strengths.map((strength) => strength.id).join(", ") || "the Strengths to feature table is empty"})`);
+  if (pain.audiences !== undefined && (!Array.isArray(pain.audiences) || !pain.audiences.length || !pain.audiences.every(isText))) errors.push(`${where}: audiences must be a list of segments`);
+  if (pain.priority !== undefined && !(typeof pain.priority === "number" && Number.isFinite(pain.priority))) errors.push(`${where}: priority must be a number (1 comes first)`);
+  if (pain.illustrations !== undefined && (!Array.isArray(pain.illustrations) || !pain.illustrations.length || pain.illustrations.some((type) => !ILLUSTRATIONS.includes(type)))) errors.push(`${where}: illustrations must be from ${ILLUSTRATIONS.join(", ")}`);
+  return errors;
+}
+
+/**
+ * The profile's story parameters (Parameters `story` and `pains`) with their defaults and errors. declared is false
+ * when the profile has neither, and then nothing about stories applies. Pass the facts (readProfileFacts) to check that
+ * every strength a pain names is in the profile's table.
+ */
+export function storyProfile(config, { facts = null } = {}) {
+  const declared = config?.story != null || config?.pains != null;
+  if (!declared) return { declared, structures: {}, beats: STORY_BEATS, selection: DEFAULT_SELECTION, pains: [], label: null, errors: [], notices: [] };
+  const errors = [];
+  const notices = [];
+  const story = config.story ?? {};
+  if (!isObject(story)) return { declared, structures: {}, beats: STORY_BEATS, selection: DEFAULT_SELECTION, pains: [], label: null, errors: ["story must be {structures, beats, selection, illustration_label}"], notices };
+  errors.push(...unknownKeys("story", story, ["structures", "beats", "selection", "illustration_label"]));
+  const beats = { ...STORY_BEATS };
+  if (story.beats !== undefined && !isObject(story.beats)) errors.push("story.beats must be {<beat>: {scenes: [<scene kind>]}}");
+  else for (const [name, beat] of Object.entries(story.beats ?? {})) {
+    const where = `story.beats.${name}`;
+    if (!KEBAB.test(name)) errors.push(`${where}: the name must be kebab-case`);
+    if (!isObject(beat) || !Array.isArray(beat.scenes) || !beat.scenes.length) errors.push(`${where}.scenes must list at least one scene kind (${SCENE_KINDS.join(", ")})`);
+    else {
+      errors.push(...unknownKeys(where, beat, ["scenes"]), ...beat.scenes.filter((kind) => !SCENE_KINDS.includes(kind)).map((kind) => `${where}.scenes: unknown scene kind ${JSON.stringify(kind)} (${SCENE_KINDS.join(", ")})`));
+      beats[name] = beat.scenes;
+    }
+  }
+  let structures = DEFAULT_STRUCTURES;
+  if (story.structures === undefined) notices.push(`the profile names no story.structures: using the default ${Object.keys(DEFAULT_STRUCTURES).join(", ")}`);
+  else if (!isObject(story.structures) || !Object.keys(story.structures).length) errors.push("story.structures must name at least one structure");
+  else {
+    structures = story.structures;
+    for (const [name, structure] of Object.entries(structures)) errors.push(...structureErrors(name, structure, beats));
+  }
+  const selection = { ...DEFAULT_SELECTION, ...(isObject(story.selection) ? story.selection : {}) };
+  if (story.selection !== undefined && !isObject(story.selection)) errors.push("story.selection must be {order, max_share_per_pain, repeat_after_days}");
+  errors.push(...unknownKeys("story.selection", selection, Object.keys(DEFAULT_SELECTION)));
+  if (!SELECTION_ORDERS.includes(selection.order)) errors.push(`story.selection.order must be ${SELECTION_ORDERS.join(", ")} (got ${JSON.stringify(selection.order)})`);
+  if (!(typeof selection.max_share_per_pain === "number" && selection.max_share_per_pain > 0 && selection.max_share_per_pain <= 1)) errors.push(`story.selection.max_share_per_pain must be greater than 0 and at most 1 (got ${JSON.stringify(selection.max_share_per_pain)})`);
+  if (!(Number.isInteger(selection.repeat_after_days) && selection.repeat_after_days >= 0)) errors.push(`story.selection.repeat_after_days must be a whole number of days, 0 or more (got ${JSON.stringify(selection.repeat_after_days)})`);
+  if (story.illustration_label !== undefined && !isText(story.illustration_label)) errors.push("story.illustration_label must be a non-empty string");
+  const pains = config.pains ?? [];
+  if (!Array.isArray(pains)) errors.push("pains must be a list of {id, statement, strengths, source}");
+  else {
+    const ids = new Set();
+    if (pains.length && facts && !facts.strengths) errors.push("pains name strengths, and the profile has no Strengths to feature table with an Id column");
+    pains.forEach((pain, index) => errors.push(...painErrors(pain, index, ids, facts?.strengths ?? null)));
+  }
+  return { declared, structures, beats, selection, pains: Array.isArray(pains) ? pains : [], label: isText(story.illustration_label) ? story.illustration_label.trim() : null, errors, notices };
+}
+
+/**
+ * Errors of an ordered list of parts ({id, kind, beat}) against a structure: they play its beats in the profile's order,
+ * each beat with one or more parts in a row. A part's `beat` pins it; without it, its scene kind decides. Parts without
+ * a kind (carousel slides) need a beat.
+ */
+export function structureFit(parts, name, story) {
+  const structure = Object.hasOwn(story.structures, name) ? story.structures[name] : null;
+  if (!structure) return [`unknown structure ${JSON.stringify(name)} (${Object.keys(story.structures).join(", ") || "the profile declares no story"})`];
+  const beats = structure.beats;
+  const plays = (part, beat) => (part.beat === undefined ? (story.beats[beat] ?? []).includes(part.kind) : part.beat === beat && (part.kind === undefined || (story.beats[beat] ?? []).includes(part.kind)));
+  const order = `${name} (${beats.join(", ")})`;
+  let open = new Set();
+  for (const [index, part] of parts.entries()) {
+    const expected = index ? [...new Set([...open].flatMap((at) => [at, at + 1]))].filter((at) => at < beats.length) : [0];
+    const next = new Set(expected.filter((at) => plays(part, beats[at])));
+    if (!next.size) return [`${part.id}${part.kind ? ` (${part.kind})` : ""}${part.beat === undefined ? "" : ` as beat ${part.beat}`} does not follow structure ${order}: expected ${[...new Set(expected.map((at) => beats[at]))].join(" or ")} there`];
+    open = next;
+  }
+  const last = Math.max(-1, ...open);
+  return last === beats.length - 1 ? [] : [`structure ${order} is incomplete: missing ${beats.slice(last + 1).join(", ")}`];
+}
+
+/** Errors of a spec's or item's `structure` and `pain` against the profile's story. */
+export function citationErrors({ structure, pain }, story) {
+  const errors = [];
+  if ((structure || pain) && !story.declared) return ["cites a story structure or pain, and the profile declares no story or pains"];
+  if (structure && !Object.hasOwn(story.structures, structure)) errors.push(`unknown structure ${JSON.stringify(structure)} (${Object.keys(story.structures).join(", ")})`);
+  if (pain && !story.pains.some((entry) => entry.id === pain)) errors.push(`unknown pain ${JSON.stringify(pain)}: only pains of the profile are used (${story.pains.map((entry) => entry.id).join(", ") || "none listed"})`);
+  return errors;
+}
+
+/** Story errors of a batch: the profile's story, the pain and structure each item cites, and the beats of its spec. */
+export function storyErrors(manifest, config, { manifestDir = ".", facts = null } = {}) {
+  const story = storyProfile(config, { facts });
+  const errors = story.errors.map((error) => `profile ${error}`);
+  if (errors.length) return errors;
+  for (const item of manifest.items) {
+    const cited = citationErrors(item, story);
+    errors.push(...cited.map((error) => `${item.id}: ${error}`));
+    const pain = story.pains.find((entry) => entry.id === item.pain);
+    if (pain && item.strength && !pain.strengths.includes(item.strength)) errors.push(`${item.id}: strength ${item.strength} does not answer pain ${pain.id} (${pain.strengths.join(", ")})`);
+    if (!item.structure || cited.length) continue;
+    const formats = story.structures[item.structure].formats;
+    if (formats && !formats.includes(item.type)) errors.push(`${item.id}: structure ${item.structure} is for ${formats.join(", ")}, not ${item.type}`);
+    const path = item.spec ? resolveMediaPath(manifestDir, item.spec) : null;
+    if (!path || !existsSync(path)) continue;
+    const spec = loadManifest(path);
+    if (spec.structure && spec.structure !== item.structure) errors.push(`${item.id}: the spec cites structure ${spec.structure}, the item ${item.structure}`);
+    if (spec.pain && item.pain && spec.pain !== item.pain) errors.push(`${item.id}: the spec cites pain ${spec.pain}, the item ${item.pain}`);
+    errors.push(...specStructureErrors({ ...spec, structure: item.structure }, story).map((error) => `${item.id}: ${error}`));
+  }
+  return errors;
+}
+
+/** Beats of a generation spec that cites a structure: every scene of a video, and the cards that name their beat. */
+export function specStructureErrors(spec, story) {
+  if (!spec?.structure) return [];
+  if (Array.isArray(spec.scenes)) return structureFit(spec.scenes.map((scene) => ({ id: `scene ${scene.id ?? "?"}`, kind: scene.kind, beat: scene.beat })), spec.structure, story);
+  const slides = (spec.cards ?? []).filter((card) => card.beat !== undefined).map((card) => ({ id: `card ${card.id ?? "?"}`, beat: card.beat }));
+  return slides.length ? structureFit(slides, spec.structure, story) : [];
 }
 
 export function isMain(metaUrl) {

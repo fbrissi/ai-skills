@@ -25,10 +25,14 @@ Turn the profile into a dated, fact-checked plan and a skeleton manifest. Never 
 ## 1. Slots
 
 ```bash
-node <skill-dir>/scripts/plan-slots.mjs --profile docs/ai/social-content.md --platform <platform> [--start YYYY-MM-DD] [--days 7] --init <batch-dir> [--previous <previous batch>/manifest.json] [--themes-from <other batch>/manifest.json]
+node <skill-dir>/scripts/plan-slots.mjs --profile docs/ai/social-content.md --platform <platform> [--start YYYY-MM-DD] [--days 7] --init <batch-dir> [--previous <previous batch>/manifest.json ...] [--themes-from <other batch>/manifest.json]
 ```
 
 It prints JSON with `slots` (date, time, `publish_at` with offset; `null` on Instagram), `skipped` (blackout dates and holidays the profile lists), `hooks` (calendar hooks in the window, with sources), `defaults` (scheduled, visibility, formats, images, video), `screens` (when the profile lists them: `hero` and `step` screens with their `kind`, what each `shows`, and the strengths it proves), and `warnings`, and writes `<batch-dir>/manifest.json` with one empty item per slot. It refuses to overwrite an existing manifest: adjust that batch instead. When the profile sets `video.tts.voices`, pass the most recent earlier batch manifest of the same platform as `--previous`: video items (`reel`, `short`, `video`) get a `voice` in publish order, and with several voices and `rotation: "alternate"` the first one is not the voice that batch's last narrated item used (the first batch starts with `voices[0]`). If you change an item's type, keep the alternation by hand; the video spec takes the item's `voice`. No slots means nothing to plan; report it and stop.
+
+**Stories** (only when the profile's Parameters set `story` or `pains`): each slot, and its item in the manifest, also gets a `pain`, the `strength` that answers it, and a `structure`, and the plan prints `story`: the pains used with their statement and source, the beats of each structure with the scene kinds that play them, and `coverage` (`strengths_without_pain` and `claims_without_pain`). Pass the recent manifests of **every** platform to `--previous` (several paths, or the option repeated), at least those within `story.selection.repeat_after_days`: the plan avoids pains they used. The assignment is deterministic: keep it. A slot changes only when the profile's rules require it; then pick another pain of the profile and say why. Invalid parameters (an unknown strength, a repeated id, a structure without beats, a pain without a source) stop the plan. Report every "pain catalog too small" warning.
+
+Never use a pain that is not in the profile. When a source shows one worth adding (a support question, a review, an interview the profile lists), or `coverage` shows a strength or claim without a pain, suggest it for the review issue, with its source and the strength that answers it; the project decides whether to add it.
 
 Platform specifics:
 
@@ -46,7 +50,7 @@ Read the profile's Brand, Strengths to feature, Audience, Goal, Offer, Allowed c
 
 For each slot, write a brief before any copy:
 
-- **Theme** (kebab-case, used in the UTM campaign) and the reader's problem it speaks to.
+- **Theme** (kebab-case, used in the UTM campaign) and the reader's problem it speaks to. When the item has a `pain`, that is the problem, its `strength` is the item's strength, and its `structure` gives the order of the story.
 - **Claims** it will make, each with its source from the profile. A claim without a source is dropped, not softened. Read the source file or URL to confirm it says what the claim says.
 - **Hook** when the slot's date has a calendar hook; cite the hook's source.
 - **Format** from `defaults.formats` (rotate; at most one offer-led item per batch unless the profile says otherwise; long-form `video` slots keep their type) and the **media** it needs: a card from `image-cards`, a short or a long-form video from `video-shorts`, or none.
@@ -71,5 +75,8 @@ Plan: <platform> <window start>..<end> (<time zone>)
 Skipped: <date: reason>
 Hooks used: <date: hook (source)>
 Strengths: <id: n items (minimum m)>
+Pains: <date: pain -> strength, structure> (profiles with story or pains)
+Coverage: <strengths and claims without a pain>
+Suggested pains: <statement -> strength (source), or none>
 Manifest: <batch-dir>/manifest.json
 ```

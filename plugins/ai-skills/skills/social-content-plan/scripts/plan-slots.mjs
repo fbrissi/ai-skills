@@ -2,16 +2,20 @@
 // Turns a platform's Parameters (days, times, time zone, frequency, blackout dates, calendar hooks) into the dated
 // publication slots of the next batch, and optionally writes a skeleton manifest for the agent to fill.
 // Usage: plan-slots.mjs --profile <profile.md> --platform <facebook|instagram|youtube|linkedin|x|threads>
-//        [--start YYYY-MM-DD] [--days N] [--now ISO] [--init <batch-dir>] [--previous <previous batch manifest.json>]
+//        [--start YYYY-MM-DD] [--days N] [--now ISO] [--init <batch-dir>] [--previous <manifest.json> ...]
 //        [--themes-from <manifest.json of another platform's batch>]
 // YouTube long-form: platforms.youtube.long_form {days, times, per_batch} adds "video" slots at their own cadence
 // besides the Shorts slots. X: platforms.x.link_in_reply sets options.link_in_reply on every item.
 // Default start: the Monday after --now in the profile's time zone; default window: 7 days.
 // With video.tts voices, video items of the skeleton get a narration voice in publish order; when rotation is
 // "alternate" the first one differs from the voice of the previous batch's last narrated item (--previous).
+// --previous takes one or more manifests (a list, or repeated). With several, the voice continues from the latest one
+// of this platform, and all of them, of any platform, are the history of the pains and structures already used.
+// With story or pains in the Parameters, each slot also gets a pain, the strength that answers it, and a structure.
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { assignVoices, isMain, lastVoice, loadManifest, localIso, PLATFORM_TYPES, profileScreens, publishingMode, readProfileConfig, ttsConfig, UNSCHEDULED_PLATFORMS, zoneOffset } from "./social-manifest.mjs";
+import { assignVoices, isMain, lastVoice, loadManifest, localIso, PLATFORM_TYPES, profileScreens, publishingMode, readProfileConfig, readProfileFacts, storyProfile, ttsConfig, UNSCHEDULED_PLATFORMS, zoneOffset } from "./social-manifest.mjs";
+import { planStory } from "./story-plan.mjs";
 
 const WEEKDAYS = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
 
@@ -66,6 +70,7 @@ export function platformSettings(config, platform) {
     publishing: publishingMode(config, platform),
     images: settings.images ?? platform !== "youtube",
     video: settings.video ?? platform === "youtube",
+    audiences: settings.audiences ?? null,
     blackout: new Set([...(config.blackout_dates ?? []), ...(settings.blackout_dates ?? [])].map((entry) => (typeof entry === "string" ? entry : entry.date))),
     blackoutReasons: Object.fromEntries([...(config.blackout_dates ?? []), ...(settings.blackout_dates ?? [])].filter((entry) => typeof entry === "object").map((entry) => [entry.date, entry.reason ?? "blackout"])),
     hooks: config.calendar_hooks ?? [],
@@ -95,7 +100,25 @@ function windowSlots(platform, settings, { first, days, now, weekdays, times, ty
   return slots;
 }
 
-export function planSlots(config, platform, { now = new Date(), start = null, days = 7, previousVoice = null } = {}) {
+/** Item type of each slot, in order: its own, or the next of the platform's formats in rotation. */
+export function slotTypes(slots, formats) {
+  let rotation = 0;
+  return slots.map((slot) => slot.type ?? formats[rotation++ % formats.length]);
+}
+
+/** Pain, strength, and structure of each slot when the profile has story or pains, or null. Profile errors stop the plan. */
+function storyFor(config, settings, slots, { facts, previous, warnings }) {
+  const story = storyProfile(config, { facts });
+  if (story.errors.length) throw new PlanError(`invalid story parameters in the profile:\n- ${story.errors.join("\n- ")}`);
+  if (!story.declared) return null;
+  if (settings.audiences !== null && (!Array.isArray(settings.audiences) || !settings.audiences.length || settings.audiences.some((name) => typeof name !== "string" || !name.trim()))) throw new PlanError("platforms.<platform>.audiences must be a list of segments");
+  const types = slotTypes(slots, settings.formats);
+  const result = planStory(slots.map((slot, index) => ({ ...slot, type: types[index] })), story, { audiences: settings.audiences, previous, facts });
+  warnings.push(...result.warnings);
+  return result;
+}
+
+export function planSlots(config, platform, { now = new Date(), start = null, days = 7, previousVoice = null, previous = [], facts = null } = {}) {
   const settings = platformSettings(config, platform);
   const first = start ?? nextMonday(now, settings.timezone);
   const skipped = [];
@@ -110,6 +133,7 @@ export function planSlots(config, platform, { now = new Date(), start = null, da
   const hooks = settings.hooks.filter((hook) => hook.date >= first && hook.date <= end);
   const warnings = [];
   if (platform === "facebook" && limited.some((slot) => Date.parse(slot.publish_at) - now.getTime() > 30 * 24 * 3600 * 1000)) warnings.push("some slots are more than 30 days ahead; Facebook cannot schedule them yet");
+  const story = storyFor(config, settings, limited, { facts, previous, warnings });
   return {
     platform,
     timezone: settings.timezone,
@@ -117,11 +141,12 @@ export function planSlots(config, platform, { now = new Date(), start = null, da
     publication_date: limited[0]?.date ?? first,
     window: { start: first, end },
     defaults: { scheduled: settings.scheduled, visibility: settings.visibility, formats: settings.formats, images: settings.images, video: settings.video, publishing: settings.publishing, ...(settings.longForm ? { long_form: { min_seconds: settings.longForm.minSeconds, max_seconds: settings.longForm.maxSeconds } } : {}), ...(platform === "x" ? { link_in_reply: settings.linkInReply } : {}), tts: { ...ttsConfig(config), previous_voice: previousVoice } },
-    slots: limited,
+    slots: story?.slots ?? limited,
     skipped,
     hooks,
     warnings,
     ...screenChoices(config, warnings),
+    ...(story ? { story: story.summary } : {}),
   };
 }
 
@@ -159,10 +184,10 @@ export function batchThemes(manifest) {
 }
 
 export function skeletonManifest(plan, { profile = null, generator = null, now = new Date() } = {}) {
-  let rotation = 0;
+  const types = slotTypes(plan.slots, plan.defaults.formats);
   const items = plan.slots.map((slot, index) => ({
     id: `${slot.date}-${plan.platform}-${index + 1}`,
-    type: slot.type ?? plan.defaults.formats[rotation++ % plan.defaults.formats.length],
+    type: types[index],
     date: slot.date,
     publish_at: slot.publish_at,
     scheduled: plan.defaults.scheduled,
@@ -178,6 +203,7 @@ export function skeletonManifest(plan, { profile = null, generator = null, now =
     credits: null,
     synthetic_media: false,
     sources: [],
+    ...Object.fromEntries(["pain", "strength", "structure"].filter((key) => slot[key]).map((key) => [key, slot[key]])),
     ...(plan.defaults.link_in_reply ? { options: { link_in_reply: true } } : {}),
   }));
   return {
@@ -197,20 +223,37 @@ export function skeletonManifest(plan, { profile = null, generator = null, now =
   };
 }
 
+/** Every value of a flag: a list after it, and each time it is repeated. */
+export function flagValues(argv, name) {
+  const values = [];
+  argv.forEach((arg, index) => {
+    if (arg !== `--${name}`) return;
+    for (let at = index + 1; at < argv.length && !argv[at].startsWith("--"); at += 1) values.push(argv[at]);
+  });
+  return values;
+}
+
+/** The narration voice to continue from: the only previous batch's, or the latest of this platform among several. */
+export function previousVoiceOf(manifests, platform) {
+  if (manifests.length < 2) return lastVoice(manifests[0]);
+  const own = manifests.filter((manifest) => manifest.platform === platform && lastVoice(manifest));
+  return lastVoice(own.sort((a, b) => String(a.publication_date).localeCompare(String(b.publication_date))).at(-1));
+}
+
 export function main(argv, { out = process.stdout } = {}) {
   const value = (name) => {
     const index = argv.indexOf(`--${name}`);
     return index >= 0 ? argv[index + 1] : undefined;
   };
   if (!value("profile") || !value("platform")) {
-    process.stderr.write("usage: plan-slots.mjs --profile <profile.md> --platform <name> [--start YYYY-MM-DD] [--days N] [--now ISO] [--init <batch-dir>] [--previous <manifest.json>] [--themes-from <manifest.json>]\n");
+    process.stderr.write("usage: plan-slots.mjs --profile <profile.md> --platform <name> [--start YYYY-MM-DD] [--days N] [--now ISO] [--init <batch-dir>] [--previous <manifest.json> ...] [--themes-from <manifest.json>]\n");
     return 2;
   }
   try {
     const config = readProfileConfig(value("profile"));
     const now = value("now") ? new Date(value("now")) : new Date();
-    const previousVoice = value("previous") ? lastVoice(loadManifest(value("previous"))) : null;
-    const plan = planSlots(config, value("platform"), { now, start: value("start") ?? null, days: Number(value("days") ?? 7), previousVoice });
+    const previous = flagValues(argv, "previous").map(loadManifest);
+    const plan = planSlots(config, value("platform"), { now, start: value("start") ?? null, days: Number(value("days") ?? 7), previousVoice: previousVoiceOf(previous, value("platform")), previous, facts: readProfileFacts(value("profile")) });
     if (value("themes-from")) plan.themes = batchThemes(loadManifest(value("themes-from")));
     if (value("init")) {
       const dir = value("init");

@@ -1,0 +1,99 @@
+// Assigns to each slot of a batch one pain of the profile, the strength that answers it, and one story structure.
+// Pure and deterministic: the same slots, profile, and previous batches always give the same plan.
+
+const DAY = 24 * 3600 * 1000;
+const daysApart = (a, b) => Math.abs(Date.parse(`${a}T00:00:00Z`) - Date.parse(`${b}T00:00:00Z`)) / DAY;
+const count = (map, key) => map.get(key) ?? 0;
+const bump = (map, key) => map.set(key, count(map, key) + 1);
+
+/** The candidate with the lowest keys, compared one by one (numbers); earlier in the list wins a full tie. */
+function best(candidates, keysOf) {
+  return candidates.map((entry) => ({ entry, keys: keysOf(entry) })).reduce((top, next) => {
+    const at = next.keys.findIndex((key, index) => key !== top.keys[index]);
+    return at >= 0 && next.keys[at] < top.keys[at] ? next : top;
+  }).entry;
+}
+
+/** What earlier batches of any platform used: [{date, pain, strength, structure}]. Rejected batches never went out. */
+export function storyHistory(manifests) {
+  return manifests.filter((manifest) => manifest.approval?.status !== "rejected").flatMap((manifest) => manifest.items ?? []).filter((item) => item.date && (item.pain || item.structure)).map(({ date, pain, strength, structure }) => ({ date, pain, strength, structure }));
+}
+
+/** Strengths and allowed claims no pain leads to. A claim is reached when it shares a source with a pain or with a strength some pain names. */
+export function coverage(pains, facts) {
+  const named = new Set(pains.flatMap((pain) => pain.strengths));
+  const strengths = facts?.strengths ?? [];
+  const sources = new Set([...pains.map((pain) => pain.source.trim()), ...strengths.filter((strength) => named.has(strength.id)).flatMap((strength) => String(strength.source ?? "").split(/[,;]\s+/))]);
+  return {
+    strengths_without_pain: strengths.filter((strength) => !named.has(strength.id)).map((strength) => strength.id),
+    claims_without_pain: (facts?.claims ?? []).filter((claim) => !claim.sources.some((source) => sources.has(source))).map((claim) => claim.text),
+  };
+}
+
+export function planStory(slots, story, { audiences = null, previous = [], facts = null } = {}) {
+  const { selection, structures, pains } = story;
+  const warnings = [...story.notices];
+  const performance = selection.order === "performance";
+  if (performance) warnings.push('story.selection.order is "performance" and there are no recorded learnings to read yet: using "priority"');
+  const history = storyHistory(previous);
+  const inBatch = new Map();
+  const strengthUses = new Map();
+  const structureUses = new Map();
+  for (const use of history) {
+    if (use.strength) bump(strengthUses, use.strength);
+    if (use.structure) bump(structureUses, use.structure);
+  }
+  const uses = history.filter((use) => use.pain);
+  const eligible = pains.filter((pain) => !audiences || !pain.audiences || pain.audiences.some((name) => audiences.includes(name)));
+  if (!pains.length) warnings.push("the profile lists no pains: slots get a structure only");
+  else if (!eligible.length) warnings.push(`no pain of the profile is for the audiences of this platform (${audiences.join(", ")}): slots get no pain`);
+  const cap = Math.max(1, Math.floor(selection.max_share_per_pain * slots.length + 1e-9));
+  const rank = (pain) => pain.priority ?? Number.MAX_SAFE_INTEGER;
+  const lastUse = (pain) => Math.max(-Infinity, ...uses.filter((use) => use.pain === pain.id).map((use) => Date.parse(`${use.date}T00:00:00Z`)));
+  const nearest = (pain, date) => Math.min(Infinity, ...uses.filter((use) => use.pain === pain.id).map((use) => daysApart(use.date, date)));
+  const order = (pain) => (selection.order === "least-recent" ? [lastUse(pain), rank(pain)] : [rank(pain)]);
+
+  const pickPain = (slot) => {
+    const roomy = eligible.filter((pain) => count(inBatch, pain.id) < cap);
+    const rested = roomy.filter((pain) => nearest(pain, slot.date) >= selection.repeat_after_days);
+    if (rested.length) return best(rested, order);
+    const small = `pain catalog too small for the slot of ${slot.date}${slot.time ? ` ${slot.time}` : ""}`;
+    if (roomy.length) {
+      const pain = best(roomy, (entry) => [-nearest(entry, slot.date), ...order(entry)]);
+      warnings.push(`${small}: every pain left ran within repeat_after_days (${selection.repeat_after_days}); reused ${pain.id}, ${nearest(pain, slot.date)} day(s) from its nearest use`);
+      return pain;
+    }
+    const pain = best(eligible, (entry) => [count(inBatch, entry.id), -nearest(entry, slot.date), ...order(entry)]);
+    warnings.push(`${small}: every pain already has its share of the batch (max_share_per_pain ${selection.max_share_per_pain}: ${cap} of ${slots.length}); reused ${pain.id}`);
+    return pain;
+  };
+
+  const pickStructure = (slot) => {
+    const fitting = Object.entries(structures).filter(([, structure]) => !structure.formats || structure.formats.includes(slot.type));
+    if (!fitting.length) {
+      warnings.push(`no story structure is for type ${slot.type}: the slot of ${slot.date} gets none`);
+      return null;
+    }
+    return best(fitting, ([name, { weight = 1 }]) => [(count(structureUses, name) + 1) / weight, -weight])[0];
+  };
+
+  const planned = slots.map((slot) => {
+    const pain = eligible.length ? pickPain(slot) : null;
+    const strength = pain ? best(pain.strengths, (id) => [count(strengthUses, id)]) : null;
+    const structure = pickStructure(slot);
+    if (pain) {
+      bump(inBatch, pain.id);
+      bump(strengthUses, strength);
+      uses.push({ date: slot.date, pain: pain.id });
+    }
+    if (structure) bump(structureUses, structure);
+    return { ...slot, ...(pain ? { pain: pain.id, strength } : {}), ...(structure ? { structure } : {}) };
+  });
+  const usedPains = pains.filter((pain) => inBatch.has(pain.id));
+  const usedStructures = Object.fromEntries(Object.entries(structures).filter(([name]) => planned.some((slot) => slot.structure === name)).map(([name, { beats }]) => [name, { beats, scenes: Object.fromEntries(beats.map((beat) => [beat, story.beats[beat]])) }]));
+  return {
+    slots: planned,
+    warnings,
+    summary: { selection: { ...selection, order: performance ? "priority" : selection.order }, pains: usedPains, structures: usedStructures, illustration_label: story.label, coverage: coverage(pains, facts) },
+  };
+}

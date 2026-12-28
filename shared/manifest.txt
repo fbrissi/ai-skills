@@ -13,6 +13,7 @@ scripts/social-manifest.mjs  social-content-plan copy-guard image-cards video-sh
 references/social-manifest.schema.json  social-content-plan copy-guard image-cards video-shorts social-review facebook-publish instagram-publish youtube-publish linkedin-publish x-publish threads-publish
 references/social-manifest.md  social-content-plan copy-guard image-cards video-shorts social-review facebook-publish instagram-publish youtube-publish linkedin-publish x-publish threads-publish
 references/social-profile-template.md  social-content-plan copy-guard image-cards video-shorts social-review facebook-publish instagram-publish youtube-publish linkedin-publish x-publish threads-publish
+scripts/story-visuals.mjs  image-cards video-shorts
 scripts/google-auth.mjs  social-review video-shorts youtube-publish
 scripts/drive.mjs  social-review video-shorts
 scripts/social-assets.mjs  social-content-plan image-cards video-shorts social-review
