@@ -3,6 +3,8 @@
 import { existsSync, readFileSync } from "node:fs";
 import { extname, resolve } from "node:path";
 import { imageSize, profileScreens, screenUseErrors } from "./social-manifest.mjs";
+import { isProblemCard, problemCss, problemParts, storyCardErrors } from "./story-cards.mjs";
+import { contrast, rgb as parseColor } from "./story-visuals.mjs";
 
 export const FORMATS = {
   "ig-portrait": { w: 1080, h: 1350, safe: [96, 96, 96, 96], type: "jpeg", scale: 1 },
@@ -17,7 +19,7 @@ export const FORMATS = {
   "threads-portrait": { w: 1080, h: 1350, safe: [96, 96, 96, 96], type: "jpeg", scale: 1 },
 };
 
-export const TEMPLATES = ["headline", "statement", "slide", "thumbnail"];
+export const TEMPLATES = ["headline", "statement", "slide", "thumbnail", "problem"];
 
 export const DEFAULT_BRAND = {
   colors: { background: "#f5f7fa", ink: "#14213d", primary: "#2d5bab", on_primary: "#ffffff", accent: "#2a7d45", muted: "#4a5d78" },
@@ -66,7 +68,7 @@ export function isTextOnly(card) {
 /** Errors for a text-only card the profile does not allow, and for an invalid cards.text_only. */
 export function textOnlyErrors(card, rules) {
   if (!TEXT_ONLY_MODES.includes(rules.textOnly)) return [`cards.text_only must be ${TEXT_ONLY_MODES.join(" or ")} (got ${JSON.stringify(rules.textOnly)})`];
-  if (!isTextOnly(card)) return [];
+  if (!isTextOnly(card) || isProblemCard(card)) return [];
   if (rules.textOnly === "educational" && card.educational === true) return [];
   const why = rules.textOnly === "educational" ? 'mark it "educational": true only for an educational topic' : 'the profile allows text-only cards only with cards.text_only "educational" (and "educational": true on the card)';
   return [`${card.id}: text-only card (no screenshot or photo): show the mechanism on a real screenshot with image (and callout), or ${why}`];
@@ -85,24 +87,14 @@ export function dataUrl(path, root) {
 }
 
 function rgb(hex) {
-  const value = String(hex).replace("#", "");
-  const full = value.length === 3 ? [...value].map((char) => char + char).join("") : value;
-  if (!/^[0-9a-f]{6}$/i.test(full)) throw new CardError(`not a #rrggbb color: ${hex}`);
-  return [0, 2, 4].map((at) => parseInt(full.slice(at, at + 2), 16));
+  try {
+    return parseColor(hex);
+  } catch (error) {
+    throw new CardError(error.message);
+  }
 }
 
-function luminance([r, g, b]) {
-  const channel = (value) => {
-    const c = value / 255;
-    return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
-  };
-  return 0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b);
-}
-
-export function contrast(a, b) {
-  const [high, low] = [luminance(a), luminance(b)].sort((x, y) => y - x);
-  return (high + 0.05) / (low + 0.05);
-}
+export { contrast };
 
 /**
  * Opacity of the brand ink overlay over a background photo: the lowest that keeps on_primary text at
@@ -146,7 +138,7 @@ function fontFaces(font, root) {
     .join("\n");
 }
 
-function css(brand, format, root) {
+function css(brand, format, root, problem = false) {
   const c = brand.colors;
   const s = format.scale;
   const px = (value) => `${Math.round(value * s)}px`;
@@ -208,7 +200,7 @@ h1{font-size:${px(78)};line-height:1.06;font-weight:800;letter-spacing:-.02em;te
 .media{display:flex;flex-direction:column;gap:${px(14)};min-height:0;flex:1 1 auto}
 .row .media{flex:1.2 1 0;align-self:stretch}
 .media .stage{flex:1 1 auto}
-.photo-credit{align-self:flex-end;font-size:${px(18)};font-weight:600;background:rgba(0,0,0,.45);color:#fff;border-radius:999px;padding:${px(4)} ${px(14)};white-space:nowrap}`;
+.photo-credit{align-self:flex-end;font-size:${px(18)};font-weight:600;background:rgba(0,0,0,.45);color:#fff;border-radius:999px;padding:${px(4)} ${px(14)};white-space:nowrap}${problem ? problemCss(brand, format, px) : ""}`;
 }
 
 export function validateCard(card) {
@@ -245,6 +237,7 @@ export function validateCard(card) {
       if (photo.mode === "illustration" && card.image) errors.push(`${card.id}: a photo with mode "illustration" takes the screenshot's place; a card cannot have both photo and image`);
     }
   }
+  errors.push(...storyCardErrors(card, FORMATS));
   return errors;
 }
 
@@ -310,7 +303,8 @@ export function buildPage(card, formatName, brand, root = process.cwd()) {
   const stage = card.image
     ? `<div class="stage${framed ? " framed" : ""}">${framed ? framedShot(card, root) : `<img class="shot" src="${shotSource(card, root)}" alt="${escapeHtml(card.alt ?? "")}">`}${card.image_label && !notes ? `<span class="shot-label">${escapeHtml(card.image_label)}</span>` : ""}</div>`
     : "";
-  const image = stage
+  const problem = isProblemCard(card) ? problemParts(card, format, brand, { copy: `${chip}${kicker}${headline}${lead}` }) : null;
+  const image = problem ? problem.image : stage
     ? notes ? `<div class="media">${stage}${notes}</div>` : stage
     : photo?.mode === "illustration"
       ? `<div class="stage"><img class="pic" src="${dataUrl(photo.file, root)}" alt="${escapeHtml(card.alt ?? "")}" style="object-position:${position}">${credit ? `<span class="pic-credit">${credit}</span>` : ""}</div>`
@@ -325,14 +319,14 @@ export function buildPage(card, formatName, brand, root = process.cwd()) {
   const left = cta ? `<span class="foot-left">${cta}<span class="foot-text">${escapeHtml(footerText ?? "")}</span></span>` : `<span class="foot-text">${escapeHtml(footerText ?? "")}</span>`;
   const foot = footerText || card.badge || counter || cta ? `<div class="foot">${left}${card.badge ? `<span class="badge">${escapeHtml(card.badge)}</span>` : counter}</div>` : "";
   const onPrimary = template === "statement" || card.background === "primary";
-  const copy = `${chip}${kicker}${headline}${lead}`;
+  const copy = problem ? problem.copy : `${chip}${kicker}${headline}${lead}`;
   const body = format.row
     ? `<div class="safe"><div class="col">${logo}${copy}<div class="grow"></div>${foot}${backgroundCredit}</div>${image}</div>`
     : image
       ? `<div class="safe">${logo}${copy}${image}${foot}${backgroundCredit}</div>`
       : `<div class="safe">${logo}<div class="grow"></div>${copy}<div class="grow"></div>${foot}${backgroundCredit}</div>`;
   const solo = !image && !format.row && template !== "thumbnail";
-  return `<!doctype html><html lang="${escapeHtml(card.lang ?? "pt-BR")}"><head><meta charset="utf-8"><title>${escapeHtml(card.alt ?? card.headline)}</title><style>${css(brand, format, root)}</style></head><body><main class="canvas ${template}${onPrimary ? " on-primary" : ""}${background ? " on-photo" : ""}${format.row ? " row" : ""}${solo ? " solo" : ""}">${background}${body}</main></body></html>`;
+  return `<!doctype html><html lang="${escapeHtml(card.lang ?? "pt-BR")}"><head><meta charset="utf-8"><title>${escapeHtml(card.alt ?? card.headline)}</title><style>${css(brand, format, root, template === "problem")}</style></head><body><main class="canvas ${template}${onPrimary ? " on-primary" : ""}${background ? " on-photo" : ""}${format.row ? " row" : ""}${solo ? " solo" : ""}">${background}${body}</main></body></html>`;
 }
 
 /**
@@ -349,7 +343,7 @@ export function layoutCheck({ maxEmptyShare = 0.35, minShotScale = 0.6 } = {}) {
     if (r.top < safe.top - 1 || r.bottom > safe.bottom + 1 || r.left < safe.left - 1 || r.right > safe.right + 1) warnings.push(`${el.className || el.tagName} leaves the safe area`);
     if (el.scrollWidth > el.clientWidth + 1 && el.tagName !== "IMG") warnings.push(/\bfoot-text\b/.test(el.className) ? "footer text is cut to fit the CTA and badge: shorten the footer or drop the badge" : `${el.className || el.tagName} overflows horizontally`);
   }
-  const spans = [...document.querySelectorAll(".safe h1, .safe .lead, .safe .kicker, .safe .chip, .safe .foot, .safe .logo, .safe .shot, .safe .shot-notes, .safe .pic, .safe .pic-credit, .safe .photo-credit")]
+  const spans = [...document.querySelectorAll(".safe h1, .safe .lead, .safe .kicker, .safe .chip, .safe .foot, .safe .logo, .safe .shot, .safe .shot-notes, .safe .pic, .safe .pic-credit, .safe .photo-credit, .safe .art, .safe .offer")]
     .map((el) => el.getBoundingClientRect())
     .filter((r) => r.height > 0)
     .map((r) => [Math.max(r.top, safe.top), Math.min(r.bottom, safe.bottom)])

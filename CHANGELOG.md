@@ -3,6 +3,19 @@
 All notable changes to this project are documented here. Release versions follow
 [Semantic Versioning](https://semver.org/).
 
+## v1.5.0
+
+### Added
+
+- Social profile: optional `story` (structures with any names, beats, order, weights, and formats; custom beats; `selection` by priority, least recent, or performance, with `max_share_per_pain` and `repeat_after_days`; `illustration_label`), `pains` (a catalog tied to the profile's strengths, with sources), `platforms.<p>.audiences`, `cards.problem`, and `brand.colors.alert`. A profile without them plans and renders as before.
+- `social-content-plan`: assigns a pain, the strength that answers it, and a structure to each slot, deterministically, from the profile and the previous batches of every platform (`--previous` takes several manifests), records them in the manifest items, and reports the strengths and claims without a pain.
+- `video-shorts`: story scenes `pain`, `turn`, and `offer`, a kinetic text hook, `tone` and `magnify` on scenes, five generic labeled illustrations (`repeat`, `choices`, `pile`, `thread`, `counter`), portrait and landscape, with structure, text fit, safe area, and contrast checks. `frames.mjs` extracts three frames of each story scene.
+- `image-cards`: `problem` template (opt-in).
+
+### Changed
+
+- `copy-guard` and `social-review`: read the text of story scenes and problem cards; `validate --profile` checks the pain, strength, and structure of each item.
+
 ## v1.4.0
 
 ### Changed

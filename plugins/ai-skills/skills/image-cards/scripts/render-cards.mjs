@@ -8,12 +8,14 @@
 // photo may render, and cards.disclaimer is drawn under every card screenshot unless the card sets its own. When the
 // profile lists screens, every card image must be one of them, and the main image (all but carousel slides after the
 // first) must be a hero screen: a dialog, modal, toast, loading or empty state, or menu never carries a card.
+// The problem template needs cards.problem true in the profile, and a label (the card's, or story.illustration_label).
 // Writes <out>/<card-id>-<format>.<ext> and prints a JSON report ({cards: [{id, format, path, width, height, warnings}]}).
 import { existsSync, globSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { brandFrom, buildPage, cardRules, cardScreenErrors, FORMATS, layoutCheck, MAX_EMPTY_SHARE, MIN_SHOT_SCALE, textOnlyErrors, validateCard } from "./cards.mjs";
-import { isMain, readProfileConfig } from "./social-manifest.mjs";
+import { isMain, readProfileConfig, storyProfile } from "./social-manifest.mjs";
+import { isProblemCard, MIN_ART_TEXT, problemCheck, storySpecErrors } from "./story-cards.mjs";
 import { findAsset, photoChip, resolveAssets, sha256File } from "./social-assets.mjs";
 
 async function loadChromium() {
@@ -45,14 +47,17 @@ export function resolvePhoto(card, { assets = null, root = process.cwd() } = {})
  * Render jobs (card x format). With rules (from cardRules of the profile), text-only cards must be allowed by
  * cards.text_only, and cards.disclaimer goes under every screenshot whose card has no disclaimer of its own.
  */
-export function jobsFor(spec, { only = null, assets = null, root = process.cwd(), rules = null } = {}) {
+export function jobsFor(spec, { only = null, assets = null, root = process.cwd(), rules = null, config = null } = {}) {
   const errors = spec.cards.flatMap(validateCard);
+  errors.push(...storySpecErrors(spec, config));
   if (rules) errors.push(...new Set(spec.cards.flatMap((card) => textOnlyErrors(card, rules))));
   if (rules?.screens) errors.push(...rules.screens.errors.map((error) => `profile ${error}`), ...spec.cards.flatMap((card) => cardScreenErrors(card, rules)));
   const cards = [];
+  const story = storyProfile(config);
   if (!errors.length) {
     for (const original of spec.cards) {
-      const card = rules?.disclaimer && original.image && original.disclaimer === undefined ? { ...original, disclaimer: rules.disclaimer } : original;
+      const lang = config?.language ? { lang: config.language } : {};
+      const card = isProblemCard(original) ? { ...lang, ...original, label: original.label ?? story.label } : rules?.disclaimer && original.image && original.disclaimer === undefined ? { ...original, disclaimer: rules.disclaimer } : original;
       const resolved = resolvePhoto(card, { assets, root });
       errors.push(...resolved.errors);
       cards.push(resolved.card);
@@ -75,7 +80,7 @@ export function loadInputs(argv) {
   const config = value("profile") ? readProfileConfig(resolve(root, value("profile"))) : null;
   const brand = brandFrom(config ?? spec);
   const assets = resolveAssets({ assetsPath: value("assets") ?? null, config, root });
-  return { root, spec, brand, assets, jobs: jobsFor(spec, { only: value("only") ?? null, assets, root, rules: cardRules(config) }) };
+  return { root, spec, brand, assets, jobs: jobsFor(spec, { only: value("only") ?? null, assets, root, rules: cardRules(config), config }) };
 }
 
 export async function main(argv) {
@@ -102,6 +107,7 @@ export async function main(argv) {
       await page.setContent(html, { waitUntil: "load" });
       await page.evaluate(() => document.fonts.ready);
       const warnings = await page.evaluate(layoutCheck, { maxEmptyShare: MAX_EMPTY_SHARE, minShotScale: MIN_SHOT_SCALE });
+      if (isProblemCard(card)) warnings.push(...(await page.evaluate(problemCheck, { minArtText: MIN_ART_TEXT })));
       await page.locator(".canvas").screenshot({ path, type, ...(type === "jpeg" ? { quality: Number(value("quality") ?? 92) } : {}) });
       await page.close();
       report.push({ id: card.id, format, path: relative(root, path), width: size.w, height: size.h, ...(card.photo?.asset ? { asset: card.photo.asset } : {}), warnings });

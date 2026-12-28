@@ -70,7 +70,7 @@ It prints the built-in checks below, then every bullet of the profile's `### Vis
 | Headline | at most 8 words, and not used by another item of this batch or another platform's batch of the same week |
 | Edges | no word, field, or button cut at the image or frame edges |
 | Empty area | blank space at most about 25% of the image |
-| Video hook | a real screen or result is visible within the first 2 s |
+| Video hook | a real screen or result is visible within the first 2 s; in an item with a `structure`, the hook its structure asks for, with the first words readable within 1 s |
 | Video steps | 2 to 4 steps of the mechanism, each with a zoom, callout, or cursor on the area it names |
 | Subtitles | burned-in subtitles on every spoken scene, hook and CTA included |
 | CTA | the button text matches what the link does, and the visible domain is the link's domain |

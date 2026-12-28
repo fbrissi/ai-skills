@@ -304,6 +304,21 @@
             "minLength": 1
           }
         },
+        "pain": {
+          "type": ["string", "null"],
+          "pattern": "^[a-z0-9][a-z0-9-]*$",
+          "description": "Id of the profile's pain this item attacks (Parameters pains), assigned at planning."
+        },
+        "strength": {
+          "type": ["string", "null"],
+          "minLength": 1,
+          "description": "Id of the profile's strength that answers the pain."
+        },
+        "structure": {
+          "type": ["string", "null"],
+          "pattern": "^[a-z0-9][a-z0-9-]*$",
+          "description": "Name of the profile's story structure this item follows (Parameters story.structures)."
+        },
         "spec": {
           "type": [
             "string",

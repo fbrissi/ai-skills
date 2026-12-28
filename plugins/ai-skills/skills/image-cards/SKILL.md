@@ -45,6 +45,8 @@ Screens: only real screenshots or frames the project provides (the profile's Sou
 
 Photos: when the profile sets `campaign_brief`, read it first; its `photo` assets (format in [references/campaign-assets.md](references/campaign-assets.md)) may go on a card as `photo` (`background` full-bleed under a brand overlay, or `illustration` in the image slot of a card without a screenshot), when they fit the card. Download them with `drive.mjs download-assets --kind photo` (from `video-shorts` or `social-review`). A stock photo is only imagery: it never stands in for or imitates a product screen, and it is not AI-generated. Record the asset ids used in the item `notes`.
 
+Problem cards: when the profile sets `cards.problem: true`, a card may use the `problem` template: a question or pain as the headline, one generic `illustration` with a visible `label`, an `offer` chip, and a `cta_button`. Use an illustration the item's `pain` lists, with fictitious data; never name or imitate another product, and never draw the project's own screens. The offer comes from the profile.
+
 Composition: every card fills its safe area with intent. A text-only card (no screenshot or photo: a statement, story, or carousel cover) renders only when the profile sets `cards.text_only: "educational"` and the card has `"educational": true`, for an educational topic with no product screen (a rule, a date); otherwise the render refuses it, so carry a cropped real screen with a callout. An allowed text-only card is centered vertically with larger type and a statement short enough to hold the space (headline at most 8 words, lead up to about 20). Follow the profile's visual direction when it sets one.
 
 ## 2. Render

@@ -93,6 +93,18 @@ Extra checks `social-review` adds to its built-in visual QA checklist for every 
     { "id": "<kebab-case id>", "path": "<docs/screens/recorrencia-form.png>", "role": "hero", "kind": "form", "shows": "<what data the screen shows, for example the recurrence form with the contract value filled>", "strengths": ["<strength id>"] },
     { "id": "<confirm-dialog>", "path": "<docs/screens/confirmar-emissao.png>", "role": "step", "kind": "dialog", "shows": "<confirmation of the batch issue>" }
   ],
+  "story": {
+    "structures": {
+      "problem-first": { "beats": ["hook", "pain", "turn", "solution", "offer"], "weight": 3 },
+      "question-answer": { "beats": ["hook", "solution", "cta"], "weight": 1, "formats": ["photo", "short"] }
+    },
+    "beats": { "proof": { "scenes": ["screen", "statement"] } },
+    "selection": { "order": "priority", "max_share_per_pain": 0.34, "repeat_after_days": 14 },
+    "illustration_label": "<optional: label under every illustration, for example Ilustração · dados fictícios>"
+  },
+  "pains": [
+    { "id": "<kebab-case id>", "statement": "<the problem in the reader's words>", "audiences": ["<segment>"], "strengths": ["<strength id>"], "priority": 1, "illustrations": ["repeat"], "source": "<path or URL that shows the pain is real>" }
+  ],
   "cards": { "text_only": "never", "disclaimer": "<optional: line drawn under every card screenshot, for example Tela real · dados fictícios>" },
   "copy_guard": {
     "forbidden": [{ "pattern": "\\b<TERM>\\b", "reason": "<why and what to say instead>" }],
@@ -147,6 +159,15 @@ Extra checks `social-review` adds to its built-in visual QA checklist for every 
 - `screens`: the real screens the media may show. Without it, the plan warns that main images are picked by hand, and the renders refuse only main images whose file name marks a transient capture (dialog, modal, toast, confirm, menu, button, loading, empty, success). `role` is `hero` (may be the main image of a card, a carousel cover, a story, or a video hook) or `step` (only later carousel slides and video steps); `kind` is `form`, `list`, `catalog`, `result`, `dashboard`, or `detail` for screens that show data, and `dialog`, `modal`, `toast`, `loading`, `empty`, or `menu` for transient ones, which can only be `step`; `shows` says what data is on it; `strengths` lists the strength ids it proves. `path` is relative to the repository root, exactly as specs reference it. The plan lists them for the briefs, and `image-cards` and `video-shorts` refuse an image off the list or a non-hero main image.
 - `copy_guard.banned_headlines`, `copy_guard.headline_history` (default 4), and `copy_guard.headline_overlap` (default 0.8): `copy-guard` fails a headline whose words overlap by that share with a banned headline, with example text of this profile or the campaign brief, with a headline of the last `headline_history` batches of any platform under `batches_dir`, or with another headline of the batch.
 - `cards`: optional. A profile without it renders as `{ "text_only": "never" }` with no disclaimer, so every card needs a screenshot or photo; add `"text_only": "educational"` before upgrading if the project posts educational text-only cards.
+- `story` and `pains`: optional, and without both nothing changes. With either, the plan gives each slot a pain, the strength that answers it, and a structure, and `video-shorts` accepts story scenes (`pain`, `turn`, `offer`, kinetic hook, `tone`).
+- `story.structures`: any names, any order and number of beats. `weight` (default 1) is how often a structure is used against the others; `formats` limits it to item types. Without it, one structure is used: `problem-first`.
+- `story.beats`: your own beats, or other scene kinds for a known beat (`hook`, `pain`, `turn`, `solution`, `proof`, `offer`, `cta`). `scenes` lists the kinds that may play it: `hook`, `screen`, `footage`, `statement`, `cta`, `pain`, `turn`, `offer`.
+- `story.selection`: `order` is `priority` (lowest `priority` first), `least-recent` (the pain unused for longest first), or `performance` (today the same as `priority`, with a notice); `max_share_per_pain` is the largest share of a batch one pain may take (always at least one item); `repeat_after_days` the days before a pain returns on any platform. When the catalog is too small for them, the plan relaxes them and says so.
+- `story.illustration_label`: the visible label of every illustration whose scene or card sets none.
+- `pains`: the problems the product answers. `strengths` (ids of the Strengths to feature table, at least one) and `source` are required; `audiences` is matched against `platforms.<p>.audiences`; `priority` 1 comes first; `illustrations` limits how it may be drawn (`repeat`, `choices`, `pile`, `thread`, `counter`). List every problem the product solves, so the batches vary; the agents never use a pain that is not here.
+- `platforms.<p>.audiences`: optional segments the platform speaks to; pains for other segments are not planned there.
+- `cards.problem`: `true` lets `image-cards` render the `problem` template (a pain, its illustration, an offer chip, and a button, with no screenshot). Default off.
+- `brand.colors.alert`: optional highlight of the problem tone (default `#ff8a5c`).
 - `cards.text_only`: when `image-cards` may render a card with no screenshot or photo (a statement, cover, or story of text): `"never"` (default) or `"educational"` (only cards marked `"educational": true`, for educational topics such as a rule or a date that has no product screen). `cards.disclaimer`: an optional line `image-cards` draws under every card screenshot, in regular weight and smaller than the headline (a card's own `disclaimer` overrides it).
 - `utm`: `{platform}` and `{theme}` are filled per item; every link to a `site_domains` host carries `utm_source`, `utm_medium`, and `utm_campaign`, with the UTM before any `#anchor`.
 - `blackout_dates` and `calendar_hooks`: list holidays and events yourself; nothing is assumed from a calendar library.

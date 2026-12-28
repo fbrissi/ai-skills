@@ -56,6 +56,7 @@ Every path in the manifest is relative to its directory and must stay inside it.
 | `synthetic_media` | `true` when realistic AI-generated footage is used; YouTube gets `containsSyntheticMedia` |
 | `sources` | where each claim came from (profile sources only) |
 | `spec` | generation spec of the item, for adjust mode |
+| `pain`, `strength`, `structure` | ids of the profile's `pains`, Strengths to feature, and `story.structures`, set by the plan; `validate --profile` checks them, and the beats of the item's spec against the structure |
 | `with_stories` | Instagram: story item ids published in the same run as this item |
 | `options` | `playlist_id`, `category_id`, `made_for_kids`, `default_language`, `captions` (file), `captions_language`, `share_to_feed`, `first_comment`, `paid_product_placement` (YouTube, default false), `ai_disclosure` (LinkedIn), `link_in_reply` and `reply_text` (X: the link goes in a self-reply) |
 | `notes` | note for the reviewer |

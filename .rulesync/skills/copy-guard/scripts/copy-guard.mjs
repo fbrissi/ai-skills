@@ -263,8 +263,15 @@ export function checkText(text, { lang = "pt-BR", extra = [], disabled = new Set
   return findings;
 }
 
-const CARD_FIELDS = ["chip", "kicker", "headline", "lead", "result_badge", "cta_button", "badge", "image_label", "alt", "footer"];
-const SCENE_FIELDS = ["title", "headline", "body", "voice", "label", "button", "url"];
+const CARD_FIELDS = ["chip", "kicker", "headline", "lead", "result_badge", "cta_button", "badge", "image_label", "alt", "footer", "label", "offer"];
+const SCENE_FIELDS = ["title", "headline", "body", "voice", "label", "button", "url", "price", "period"];
+
+/** Text of a generic illustration (story-visuals.mjs): any string in it but its type and the side of a message. Its data is fictitious and labeled so, and needs no source for its numbers. */
+function illustrationFields(where, value) {
+  if (typeof value === "string") return value ? [[where, value]] : [];
+  if (!value || typeof value !== "object") return [];
+  return Object.entries(value).filter(([key]) => key !== "type" && key !== "side").flatMap(([key, entry]) => illustrationFields(Array.isArray(value) ? `${where}[${key}]` : `${where}.${key}`, entry));
+}
 
 /** Text drawn in an item's media: cards spec (cards[]) or video spec (scenes[] and footnote). Pronunciation (`say`) is not shown. */
 export function specFields(spec) {
@@ -272,10 +279,12 @@ export function specFields(spec) {
   (spec?.cards ?? []).forEach((card, index) => {
     for (const key of CARD_FIELDS) if (typeof card[key] === "string" && card[key]) fields.push([`spec:cards[${index}].${key}`, card[key]]);
     if (typeof card.callout?.label === "string" && card.callout.label) fields.push([`spec:cards[${index}].callout.label`, card.callout.label]);
+    fields.push(...illustrationFields(`spec:cards[${index}].illustration`, card.illustration));
   });
   (spec?.scenes ?? []).forEach((scene, index) => {
     for (const key of SCENE_FIELDS) if (typeof scene[key] === "string" && scene[key]) fields.push([`spec:scenes[${index}].${key}`, scene[key]]);
     if (typeof scene.callout?.label === "string" && scene.callout.label) fields.push([`spec:scenes[${index}].callout.label`, scene.callout.label]);
+    for (const key of ["lines", "conditions", "illustration"]) fields.push(...illustrationFields(`spec:scenes[${index}].${key}`, scene[key]));
   });
   if (typeof spec?.footnote === "string" && spec.footnote) fields.push(["spec:footnote", spec.footnote]);
   return fields;
@@ -471,7 +480,7 @@ export function checkManifest(manifest, options = {}) {
     for (const [field, text] of fields) {
       if (!text) continue;
       const scoped = { ...options, lang: options.lang ?? manifest.language, where: `${item.id}.${field}`, maxHashtags: hashtagCap(options.maxHashtags ?? null, manifest.platform), cron: cronPublished(item, manifest.platform), exclude: [item.credits] };
-      findings.push(...checkText(text, field === "text" || field === "reply" ? { ...scoped, platform: manifest.platform, ...(field === "reply" ? { maxHashtags: null } : {}) } : { ...scoped, maxHashtags: null }).filter((f) => field === "text" || f.rule !== "broetry"));
+      findings.push(...checkText(text, field === "text" || field === "reply" ? { ...scoped, platform: manifest.platform, ...(field === "reply" ? { maxHashtags: null } : {}) } : { ...scoped, maxHashtags: null }).filter((f) => field === "text" || f.rule !== "broetry").filter((f) => f.rule !== "unsourced-number" || !field.includes("].illustration")));
     }
   }
   if (!options.disabled?.has("repeated-template")) findings.push(...repeatedTemplates(manifest, { lang: options.lang ?? manifest.language }));

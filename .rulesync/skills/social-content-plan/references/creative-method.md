@@ -10,12 +10,30 @@ When the `copywriting` skill is installed, use it for the message and the headli
 - **Strengths to feature**: the ranked list of the product's strengths, each with its mechanism sentence, source, and minimum share per batch. Plan the batch so every strength reaches its minimum share before a lower-ranked one repeats; without the section, take strengths from Allowed claims and say so in the output.
 - **Audience**, **Calendar hooks**, **Allowed claims**, **Voice and style**, and the previous four batches (what was already said, opened, and closed), plus the same week's batches of the other platforms when they exist (their themes and headlines).
 
+- **Pains** and **story structures** (Parameters `pains` and `story`, optional): the catalog of problems the product answers, and the orders in which the project tells a story. The plan assigns one of each to every item.
+
+## Beats and structures
+
+A structure is an ordered list of beats, and the project chooses its names, order, and length. A beat is a job in the story, not a fixed scene:
+
+| Beat | Its job |
+|---|---|
+| `hook` | stop the reader: a question, a result, a number, or the pain itself |
+| `pain` | make the problem visible, in the reader's words, with a generic illustration |
+| `turn` | one line that changes the mood from the problem to the answer |
+| `solution` | the mechanism, on the product's real screen |
+| `proof` | the evidence: the result on a real screen, or a sourced fact |
+| `offer` | what it costs or how long it is free, the conditions, and the button |
+| `cta` | the next step, without an offer |
+
+`problem-first` (hook, pain, turn, solution, offer) is only the default example; a project may open with the result, answer a question in two beats, or add beats of its own. Follow the item's structure in the media, and let the caption enter the same way. Write the pain from its `statement`, never exaggerated, never blaming the reader, and never naming who causes it. The answer is always the pain's `strength`: if that strength does not solve the pain as written, report it instead of stretching the copy. Vary the pains as the plan assigns them; do not go back to the easiest one.
+
 ## 1. Creative brief, per item, before any copy
 
 Write it in the item's `notes` (a few short lines), before writing a word of the caption or the card:
 
 - **Who and when**: the segment and the moment of their month or year (closing the month, a deadline from Calendar hooks, the recess, a new client).
-- **Insight**: one sentence the reader would say about that moment, in their words ("todo fim de mês eu emito as mesmas notas de novo"), taken from the profile's audience pains. The insight is the reader's problem, not the product's feature; the feature comes in as the mechanism.
+- **Insight**: one sentence the reader would say about that moment, in their words ("todo fim de mês eu emito as mesmas notas de novo"), taken from the item's `pain` when it has one, else from the profile's audience pains. The insight is the reader's problem, not the product's feature; the feature comes in as the mechanism.
 - **Strength** (mandatory when the profile has Strengths to feature): the id of the strength this item features, from that list.
 - **Screen** (mandatory for items with media): the id of the profile screen that shows the mechanism's data (a form with filled fields, a list with values, a catalog, a generated result), from the plan's `screens.hero` for the main image of a card, cover, or hook and `screens.step` only for later steps of a carousel or video. A confirmation dialog, modal, toast, loading or empty state, or menu alone never carries a card, cover, or hook, and neither does a crop of a screen down to one. Without a `screens` list in the profile, apply the same rule by looking at the screenshot.
 - **Mechanism** (mandatory): one concrete sentence of what the product does about the insight, as subject + verb + result ("a recorrência gera a nota do mês com o valor do contrato"), with its source (the strength's source or an allowed claim's). It names the product's real action and object, not a benefit ("mais agilidade" is not a mechanism). The item states it in the copy and shows it in the media (the field, button, or result on a real screen). No sourced mechanism, no item: pick another strength.

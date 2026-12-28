@@ -10,6 +10,7 @@ Plans the next batch of organic posts for Facebook, Instagram, or YouTube from t
 | --- | --- | --- |
 | Platform | `facebook`, `instagram`, `youtube` (Shorts, plus long-form `video` slots from `long_form`), `linkedin`, `x`, `threads` | asks |
 | Themes | `--themes-from <manifest>`: another platform's batch of the same window, retold on X and Threads | none |
+| Previous batches | `--previous <manifest> ...`: the last batch of the platform for voices; recent batches of every platform for pains | none |
 | Window | start date, days | the Monday after today, 7 days |
 | Profile | path | `docs/ai/social-content.md` |
 
@@ -24,6 +25,7 @@ Plans the next batch of organic posts for Facebook, Instagram, or YouTube from t
 ## What it does
 
 1. Runs `scripts/plan-slots.mjs` to turn days, times, time zone, blackout dates, and calendar hooks into dated slots (`publish_at` with offset; `null` on Instagram) and writes a skeleton `manifest.json`.
+   When the profile sets `story` or `pains`, it also assigns a pain, the strength that answers it, and a story structure to each slot, following the profile's order, share, and repeat rules, and reports the strengths and claims no pain leads to.
 2. Reads the profile's `campaign_brief` first when set (requests plus stock assets, validated with `scripts/social-assets.mjs`) and follows it within the profile's claims, blackout dates, and copy guard.
 3. Writes one brief per slot: theme, claims with their sources, hook, format, media, the campaign assets that fit it, and a link with the profile UTM. Claims without a source are dropped.
 4. Adds a creative brief per item (insight in the audience's words, the `screen` from the profile's hero screens that shows the mechanism's data, the featured `strength` from the profile's ranked Strengths to feature and its `mechanism` sentence with a source, single-minded message, pillar, angle, scene, proof, call to action) from the profile's Brand section, spreading angles, closings, and strengths across the batch and keeping topics and headlines from repeating across platforms in a week.
