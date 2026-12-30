@@ -30,8 +30,20 @@ Triage PR review feedback and failing CI, fix what is valid, push, and reply to 
 4. Fixes the actionable items, then runs the relevant tests/lint/typecheck. Stops if they fail.
 5. In `review` mode it shows a summary and waits for your approval.
 6. Commits, pushes, replies inline on review threads, and posts one aggregated comment for everything else.
-7. Verifies each fix by running what failed (the specific scenario, test, or coverage command) before pushing, and records why when it cannot run. Findings and attempts are kept in one ledger comment (`<!-- ai-pr-fix-ledger v1 -->`). From round 4 the run is diagnostic: it classifies why the loop does not converge (environment, false positive, conflicting demands, scope), may refuse unsupported findings with evidence, asks a re-review of only the open ones or proposes a split or revert, and otherwise escalates with a closed A/B question and a recommendation.
+7. Verifies each fix by running what failed (the specific scenario, test, or coverage command) before pushing, and records why when it cannot run. Findings and attempts are kept in one ledger comment (`<!-- ai-pr-fix-ledger v1 -->`). From round 4 the run is diagnostic: it classifies why the loop does not converge (environment, false positive, conflicting demands, scope), may refuse unsupported findings with evidence (an environment limit leaves the finding open), asks a re-review of only the open ones or proposes a split or revert, and otherwise escalates with a closed A/B question and a recommendation.
 8. In `loop` mode it repeats: `gh pr checks --watch`, then loads only new activity (`--since`), until clean, waiting on clarification, out of passes, or no longer making progress.
+
+## Final state of every finding
+
+A non-interactive run ends its final message with lines a workflow can validate. `pr-fix-findings:` lists every finding of the pass (or `none`), and each one has exactly one state:
+
+| Line | State |
+| --- | --- |
+| `pr-fix-fixed: <id>: <what>` | fixed on the remote head |
+| `pr-fix-refused: <id>: <reason>` | refused with a reason |
+| `pr-fix-unfixed: environment\|defect: <id>: <reason>` | open |
+
+A listed finding without a state line, or a report without `pr-fix-findings:` (an older version of the skill, or a run cut short), is not settled. `pr-fix-findings:` and `pr-fix-refused:` are additions: parsers that only know the other lines ignore them. The ledger comment and its markers did not change.
 
 ## Side effects
 

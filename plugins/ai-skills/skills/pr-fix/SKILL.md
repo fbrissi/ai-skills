@@ -74,7 +74,7 @@ Keep one **ledger** per PR: a single PR comment (created once, edited in place, 
 **Round 4 (and any later one) is diagnostic.** Rounds 1 to 3 fix; a fourth means the loop does not converge. Do not push another guess. Read the ledger and the PR, then:
 
 1. Classify why it does not converge, with evidence per finding: `environment` (the check fails for a limit outside the diff), `false positive` (the finding does not hold on the current head; verify locally, as `review-changes` says), `conflicting demands` (two reviews or checks ask for incompatible things), or `scope too big` (the PR does more than one reviewer can settle).
-2. You may **refuse** a finding when the evidence shows it is a false positive, an environment limit, or out of scope: mark it `refused` in the ledger and reply with the justification (what you ran, what it showed).
+2. You may **refuse** a finding when the evidence shows it is a false positive or out of scope: mark it `refused` in the ledger and reply with the justification (what you ran, what it showed). An environment limit does not disprove a finding: mark it `env`, reply with the evidence, and leave it open.
 3. For what remains, take the smallest step that can converge: ask for a re-review of **only the open findings** (name them), or propose splitting the PR or reverting the part that keeps failing. Do it only inside the PR's scope; a split or revert that changes scope is proposed, not done.
 4. If the next pass would still be a guess, **escalate** with a closed question and a recommendation: post one comment with the ledger summary, the classification, and two options (A: recommended, B: the alternative), each with its consequence, and mention the requester. Mark the open rows `escalated` and stop, as [references/non-interactive.md](references/non-interactive.md) says for blockers. An escalation never waits silently: a run that ends without a push ends with this comment.
 
@@ -121,10 +121,36 @@ PR #<n>: <complete | waiting for clarification | stopped: reason>
 In a non-interactive run, finish the final message with these machine-read lines (a workflow gate parses them; keep each on one line, exactly in this form), after the block above:
 
 ```text
+pr-fix-findings: <id>, <id>, ...                          (always, once: every finding of this pass, or none)
 pr-fix-fixed: <id>: <what was fixed>                      (one per fixed finding)
+pr-fix-refused: <id>: <reason>                            (one per refused finding)
 pr-fix-unfixed: <environment|defect>: <id>: <reason>      (one per finding left open)
 pr-fix-diagnosis: <environment|false-positive|conflicting-requirements|scope>   (diagnostic round only)
 pr-fix-question: <closed question, options A) and B), recommendation>           (diagnostic round that escalates; single line)
 ```
 
-`environment` means the finding fails for a limit outside the diff; `defect` means a real problem you could not fix. A run signalled as a diagnostic round ("This is a diagnostic round" in the prompt) follows step 4b even before round 4.
+`environment` means the finding fails for a limit outside the diff; `defect` means any other finding left open. A run signalled as a diagnostic round ("This is a diagnostic round" in the prompt) follows step 4b even before round 4.
+
+### Final state of every finding
+
+A finding is each separate problem or request in a thread, review body, comment, QA report, or failing check that you assessed in this pass, plus every ledger row that was `open`, `env`, or `escalated` when the pass started. Praise, status messages, and your own replies are not findings. List every one in `pr-fix-findings` and give each exactly one state line:
+
+| State | Line | When |
+| --- | --- | --- |
+| fixed | `pr-fix-fixed` | The head on the remote settles it and you verified that: pushed in this pass, or `already-addressed` (name the commit or code that does it) |
+| refused | `pr-fix-refused` | `disputed` with evidence, or `superseded` because its author withdrew it; the reason is also in your reply and the ledger row is `refused` |
+| open | `pr-fix-unfixed` | Everything else: not attempted, not verified, not pushed, `needs-clarification`, `env`, or `escalated` |
+
+- `<id>` is the ledger id, the same in every round: 1 to 40 letters, digits, `_`, `.`, `#`, or `-`, starting with a letter or digit, never `none`. The text after it is never empty.
+- When in doubt the state is open. A listed finding with no state line, with two different ones, or refused without a reason is not settled, and neither is a report without `pr-fix-findings` or with a state line for an id it does not list: a gate must never read silence as fixed.
+- Print the lines also when the pass pushed nothing or stopped early (failed validation, blocker, escalation).
+
+Example of a pass that settled two findings and left two open:
+
+```text
+pr-fix-findings: F-1, F-2, QA-3, CI-4
+pr-fix-fixed: F-1: null check added in 1a2b3c4, unit test passes
+pr-fix-refused: F-2: the query is already scoped by tenant in the repository; the isolation test passes on this head
+pr-fix-unfixed: environment: QA-3: the scenario needs a mail server this runner does not have
+pr-fix-unfixed: defect: CI-4: the timeout still reproduces after raising the pool size
+```
