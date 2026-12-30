@@ -1,0 +1,10 @@
+{
+  "language": "python",
+  "kind": "false-alarm",
+  "project": "payouts",
+  "branch": "payout-form",
+  "commit": {
+    "subject": "refactor: shorten the payout form",
+    "body": "The condition repeats what the desk does."
+  }
+}

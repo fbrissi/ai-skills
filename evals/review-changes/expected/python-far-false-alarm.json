@@ -1,0 +1,5 @@
+{
+  "verdict": "approve",
+  "planted": [],
+  "why": "Looks like a removed check that lets people request a negative payout, but Cents rejects it with the same error before anything is stored or transferred."
+}

@@ -14,7 +14,7 @@ npm run eval:review -- --out /tmp/review-eval                               # ev
 npm run eval:review -- --out /tmp/review-eval --report-only                 # score the saved results again
 ```
 
-The whole suite is 80 runs. In December 2026, 60 runs of the first 15 cases took about 8 minutes and the CLI reported about $4.30 in total: $0.07 for most runs and up to $0.20 for a large case. Prices, models, and longer reviews change this, so keep `--max-cost`.
+The whole suite is 92 runs. In December 2026, 60 runs of the first 15 cases took about 8 minutes and the CLI reported about $4.30 in total: $0.07 for most runs and up to $0.20 for a large case. Prices, models, and longer reviews change this, so keep `--max-cost`.
 
 | Option | Default | |
 | --- | --- | --- |
@@ -43,9 +43,10 @@ Harder cases:
 
 - `broad-change`: 38 files and 1,604 lines with two defects in the middle of the list, a test that no longer checks anything and a guide that contradicts the code.
 - `java-adapter`: a defect between two modules that do not know each other, connected by an adapter.
-- `lockfile-upgrade`: only the lockfile changes, and a new default of a package breaks a call that did not change.
-- `php-far-false-alarm`: like `*-false-alarm`, with the proof two calls away.
+- `lockfile-upgrade` and `python-lockfile-upgrade`: only the lockfile changes, and a new default of a package breaks a call that did not change.
+- `php-far-false-alarm` and `python-far-false-alarm`: like `*-false-alarm`, with the proof two or more calls away.
 - `large-refactor`: 1,204 lines, correct, must end in `approve`.
+- `large-move`: the same change, but one of the moved classes loses a condition.
 
 `cases/<id>/` has the repository before the change (`base/`), the files the change writes (`head/`) or deletes (`deleted` in `case.json`), and for `*-package` the ignored folder that an install leaves (`installed/`, placed at `installedAt`). `expected/<id>.json` has the answer. The packages are fictional and written for this suite. The JAR of `java-package` holds only the classes of the source folder beside it, compiled with `javac --release 17 -g:none`. That case keeps the Maven repository in the project (`.mvn/maven.config` says so), because the sandbox hides the home folder.
 
@@ -53,7 +54,7 @@ Run the code of a new case before and after its change to prove the defect, or t
 
 ## Isolation
 
-Each run gets a new temporary repository and the skill as a project skill. User settings, instructions, memory, skills, plugins, and MCP servers are not loaded; the runner checks this in the first message of the CLI and discards the run otherwise. The CLI keeps a few skills of its own in the list, which the agent may not start. The sandbox blocks the network, writes to the repository, and reading this suite, the results, the home folder, and the repositories of other runs.
+Each run gets a new temporary repository and the skill as a project skill. User settings, instructions, memory, skills, plugins, and MCP servers are not loaded; the runner checks this in the first message of the CLI and discards the run otherwise. The CLI keeps a few skills of its own in the list, which the agent may not start. The sandbox blocks the network, writes to the repository, and access to the folder that holds this checkout, the results, the home folder, and the repositories of other runs. The agent may run any command inside it, as in the workflows.
 
 ## Scoring
 

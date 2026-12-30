@@ -3,7 +3,7 @@
 import { execFileSync, spawn } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 
 import { buildRepository, caseIds, installSkill, loadExpected, promptFor, repoDir, suiteDir } from "./lib/fixture.mjs";
@@ -53,6 +53,9 @@ const spent = () => runs.reduce((total, run) => total + (run.costUsd ?? 0), 0);
 // Skills that belong to the CLI and stay listed. The agent may only start review-changes.
 const BUILT_IN_SKILLS = new Set(["design", "doctor", "plugin-authoring"]);
 
+// On macOS, /usr/bin/git needs a cache in the temporary folder, which the sandbox hides. Use the real program.
+const gitFolder = execFileSync("git", ["--exec-path"], { encoding: "utf8" }).trim();
+
 /** What the CLI loaded besides the skill under test, from its own first message. */
 function isolationProblems(init) {
   if (!init) return ["the CLI reported no session"];
@@ -67,6 +70,8 @@ function isolationProblems(init) {
 }
 
 function runAgent(built) {
+  // The folder of this repository can hold other checkouts, so it is closed as a whole.
+  const closed = [dirname(realpathSync(repoDir)), realpathSync(out), homedir(), realpathSync(tmpdir())];
   const settings = {
     disableBundledSkills: true,
     autoMemoryEnabled: false,
@@ -78,7 +83,7 @@ function runAgent(built) {
       allowUnsandboxedCommands: false,
       network: { allowedDomains: [] },
       // Nothing that shows the answers, a personal file, or the repository of another run.
-      filesystem: { denyRead: [realpathSync(repoDir), realpathSync(out), homedir(), realpathSync(tmpdir())], allowRead: [built.repo], denyWrite: [built.repo] },
+      filesystem: { denyRead: closed, allowRead: [built.repo], denyWrite: [...closed, built.repo] },
     },
   };
   const args = [
@@ -86,7 +91,8 @@ function runAgent(built) {
     "--model", options.model, "--effort", options.effort,
     "--setting-sources", "project", "--settings", JSON.stringify(settings), "--strict-mcp-config",
     "--tools", "Read,Grep,Glob,Bash,Skill,Agent",
-    "--allowedTools", "Read(./**)", "Grep", "Glob", "Agent", "Skill(review-changes)",
+    // The sandbox is what keeps Bash read-only. Without the rule, the CLI refuses loops and some lists of commands.
+    "--allowedTools", "Bash", "Read(./**)", "Grep", "Glob", "Agent", "Skill(review-changes)",
     "--permission-mode", "dontAsk", "--no-session-persistence",
     "--max-budget-usd", options["max-run-cost"],
     "--output-format", "stream-json", "--verbose",
@@ -96,6 +102,7 @@ function runAgent(built) {
   for (const name of ["HOME", "USER", "PATH", "TMPDIR", "ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"]) {
     if (process.env[name]) env[name] = process.env[name];
   }
+  env.PATH = `${gitFolder}:${env.PATH}`;
   return new Promise((done) => {
     const child = spawn("claude", args, { cwd: built.repo, env, stdio: ["ignore", "pipe", "pipe"], timeout: Number(options["timeout-minutes"]) * 60_000 });
     let stdout = "";
