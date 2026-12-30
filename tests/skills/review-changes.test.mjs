@@ -146,8 +146,9 @@ test("review-changes: over the size limit the split is required, with or without
 test("review-changes: full coverage and approve need every file read", () => {
   const text = skill();
   assert.match(text, /one unread file rules out both/);
-  assert.match(section(text, "2. Read before judging"), /compare the list with the files you opened/);
-  assert.match(section(text, "Output"), /^Coverage: .*Files read: <n> of <files on the list>$/m);
+  assert.match(section(text, "2. Read before judging"), /open any file on the list that you have not opened\. Files you read for context are not on it/);
+  // A count the model reports about itself was rarely right.
+  assert.doesNotMatch(section(text, "Output"), /Files read:/);
 });
 
 test("review-changes: dependency source is located without scanning the disk", () => {
@@ -170,4 +171,16 @@ test("review-changes: missing files make the consolidation partial, and the revi
   const publishing = section(parts(), "Publishing");
   assert.match(publishing, /at most one review that agrees with it/);
   assert.match(publishing, /only with `approve`; a `COMMENT` review that is not stars-only with `changes` or `partial`/);
+});
+
+test("review-changes: files are opened before their diff, and no step prints the whole patch", () => {
+  const scope = section(skill(), "1. Load scope");
+  assert.match(scope, /`git diff --numstat <range>`.* is your list\. Do not print the patch of the whole change/);
+  assert.doesNotMatch(scope, /git diff HEAD -- <path>|--stat\b/);
+  const reading = section(skill(), "2. Read before judging");
+  const open = reading.indexOf("**Open the files first**");
+  const diff = reading.indexOf("`git diff -U0 <range> -- <paths>`");
+  assert.ok(open > -1 && diff > open, "opening the files must come before the diff");
+  assert.match(parts(), /Start each part by opening its files, then diff only those files/);
+  assert.match(section(parts(), "Part mode"), /1\. Open every assigned file, then diff only those files/);
 });

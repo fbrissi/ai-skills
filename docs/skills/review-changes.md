@@ -25,7 +25,7 @@ High-signal code review with a 1-5 star grade and severity-ranked findings. Work
 
 1. Loads the scope: git diff, or `scripts/pr-context.sh` plus a referenced ticket for PRs. If the ticket cannot be loaded (for example a Jira key in CI with no Jira access), it reviews the diff alone and adds a `Ticket: <ref> not loaded` line instead of stopping.
    The diff is always computed locally (`git fetch`, then `git diff origin/<base>...<head>`), never taken from the hosting API, which can lag after a push or merge. A claim that a merge removed or reverted code is checked with `git diff <previously approved parent> <head> -- <files>` first; an empty diff drops the finding.
-2. Reads the nearest `AGENTS.md`/`CLAUDE.md` (binding criteria) and every changed file in full.
+2. Reads the nearest `AGENTS.md`/`CLAUDE.md` (binding criteria), then opens every changed file in full before it looks at the diff, which it prints without context lines (`git diff -U0`), so that a hunk never stands in for the file.
    The changed files are the minimum, not a limit: it reads what a changed call does with the value, searches the callers of a changed signature, and checks business rules against the guide, documentation, ticket, and tests. Package behavior is checked at the version the project resolves, in any language: installed source, then the published source of that version, then its official documentation. What no source can confirm is listed as `Not confirmed:` in the output, never stated from memory. It asks the build tool or its configuration where packages live, and never searches the whole disk or home directory. Installing the project's dependencies before the review gives it the best source.
 3. Reports only material defects that have a concrete failure mode: correctness, security, contracts, migrations, concurrency, partial updates, stale references.
 4. On PRs it skips concerns that are already settled (resolved threads, author-declined items, its own earlier reviews) unless new code reopens them. On a re-review it publishes, it resolves its own earlier threads whose finding the current head fixes (with a one-line reply), and never touches threads people started.
@@ -38,7 +38,7 @@ It never checks out or switches branches.
 
 The output always has the line `Published: <review URL | approved | skipped (head already approved) | skipped (no new findings) | not requested>`, so a CI job can tell a deliberate skip from a failure (for example, `grep -q '^Published: skipped'`).
 
-`Coverage: full` and an approval require that every file on the list was opened and read; `Files read:` in the output gives the count.
+`Coverage: full` and an approval require that every file on the list was opened and read. The reviewer declares this itself: a workflow that needs proof compares the scope with the files the harness saw opened.
 
 The last line of the output is always the verdict, as plain text outside any code fence, so a workflow does not have to interpret prose or stars. It is never part of the published review:
 

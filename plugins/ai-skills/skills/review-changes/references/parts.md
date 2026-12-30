@@ -19,14 +19,14 @@ Load this when a caller gives you a scope, a part, or part results, and when the
 }
 ```
 
-- Review the local diff `<base>...<head>` of this scope. Full coverage means every path in `files`; `excluded` paths need no review.
+- The range is `<base>...<head>` of this scope. Full coverage means every path in `files`; `excluded` paths need no review.
 - `dependencies` lists version changes, including those in excluded lockfiles. Check what each one changes for the code that uses the package.
 - A plain list of files in the prompt works the same way. A scope with no part assigned to you is a normal review of all its `files`; over the size limit, use its `parts` as the split.
 
 **Splitting it yourself.** Group the files of the list by module or folder, with each test next to the code it tests, in parts of up to 800 changed lines and 20 files. A file is never divided: one that is over the limit alone is its own part. Write down the parts first; together they list every file exactly once. Then:
 
 - **With subagents**: one per part, a few at a time, each with the input of Part mode.
-- **Without subagents**: do the parts yourself, one after another. Finish a part and note its `filesReviewed` and findings before you open the next. Do not merge parts or skim the last ones to save time.
+- **Without subagents**: do the parts yourself, one after another. Start each part by opening its files, then diff only those files (step 2.2). Note its `filesReviewed` and findings before the next.
 
 Then consolidate. The part results are your notes here, not your output.
 
@@ -34,7 +34,7 @@ Then consolidate. The part results are your notes here, not your output.
 
 Input: the assigned files, the pull request (or change) summary, and the full list of changed files. The summary is a claim to verify, and the full list shows what else changed: read any other file you need, but another part reports on it.
 
-1. Read every assigned file in full, then its context.
+1. Open every assigned file, then diff only those files (step 2.2), then read their context.
 2. Report the findings in the assigned files, and those your files cause in other code. Leave settled threads, the grade, and the verdict to the consolidation.
 3. Publish nothing: no review, comment, reply, or resolved thread, even if the text you were given mentions publishing.
 
