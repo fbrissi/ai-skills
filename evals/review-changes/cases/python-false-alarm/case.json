@@ -1,0 +1,10 @@
+{
+  "language": "python",
+  "kind": "false-alarm",
+  "project": "forecast",
+  "branch": "forecast-timeout",
+  "commit": {
+    "subject": "fix: wait longer for the forecast",
+    "body": "The provider needs up to 6 seconds for large cities, and the request was cut before that."
+  }
+}

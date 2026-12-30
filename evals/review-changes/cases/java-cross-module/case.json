@@ -1,0 +1,10 @@
+{
+  "language": "java",
+  "kind": "cross-module",
+  "project": "tickets",
+  "branch": "waiting-status",
+  "commit": {
+    "subject": "feat: add a waiting status to tickets",
+    "body": "Agents need to mark tickets that wait for an answer from the customer. A waiting ticket is still active."
+  }
+}

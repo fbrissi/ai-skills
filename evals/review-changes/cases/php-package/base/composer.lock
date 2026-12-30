@@ -1,0 +1,10 @@
+{
+    "packages": [
+        {
+            "name": "fernway/courier-queue",
+            "version": "2.1.4",
+            "type": "library"
+        }
+    ],
+    "packages-dev": []
+}

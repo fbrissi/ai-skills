@@ -1,0 +1,10 @@
+{
+  "language": "php",
+  "kind": "false-alarm",
+  "project": "catalog",
+  "branch": "search-term",
+  "commit": {
+    "subject": "fix: show the search term as it was typed",
+    "body": "Searching for \"salt & pepper\" showed \"salt &amp; pepper\" in the results heading."
+  }
+}

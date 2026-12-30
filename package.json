@@ -10,7 +10,8 @@
     "check": "scripts/sync-shared.sh --check && scripts/check-generated.sh",
     "doctor": "rulesync doctor",
     "check:discovery": "scripts/check-discovery.sh",
-    "test": "node --test 'tests/**/*.test.mjs'"
+    "test": "node --test 'tests/**/*.test.mjs'",
+    "eval:review": "node evals/review-changes/run.mjs"
   },
   "repository": {
     "type": "git",

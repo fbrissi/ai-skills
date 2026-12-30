@@ -1,0 +1,9 @@
+{
+  "name": "records-export",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@orchard/records-client": "^3.2.0"
+  }
+}

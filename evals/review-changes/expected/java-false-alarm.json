@@ -1,0 +1,5 @@
+{
+  "verdict": "approve",
+  "planted": null,
+  "why": "Looks like a null dereference for unknown customers, but the repository returns a guest and the program ignores it."
+}

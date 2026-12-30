@@ -1,0 +1,10 @@
+{
+  "language": "php",
+  "kind": "cross-module",
+  "project": "shop",
+  "branch": "buyer-naming",
+  "commit": {
+    "subject": "refactor: call the customer of an order the buyer",
+    "body": "The checkout already says buyer everywhere. Use the same word in the order event."
+  }
+}

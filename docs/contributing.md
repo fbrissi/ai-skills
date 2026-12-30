@@ -21,6 +21,7 @@ scripts/
 ├── copy-opencode-agents.sh        # copies .opencode/agents/ into plugins/ai-skills/opencode/agent/ (part of generate)
 ├── check-generated.sh             # fails if rulesync would change tracked outputs (works without gitignored folders)
 └── check-discovery.sh             # asserts the skills CLI finds every skill
+evals/review-changes/              # paid evaluation of the review skill with a real agent; started by hand, never in CI
 .github/workflows/                 # CI, code review, releases (tracked, not generated)
 plugins/ai-skills/                 # Claude Code plugin: agents/ and skills/ generated and committed
 ├── opencode/agent/                # OpenCode agents, generated and committed
@@ -115,6 +116,7 @@ The AI workflows use `fbrissi/github-actions` `@v3` in split mode: they read the
 | `npm run generate` | Sync, then generate project outputs |
 | `npm run check` | Fail if shared copies (content, exec bit, orphans) or generated outputs (including the plugin) are stale, or the plugin version differs from `package.json` |
 | `npm run check:discovery` | Fail if the `skills` CLI does not find every skill |
+| `npm run eval:review -- --out <folder>` | Compare two versions of the review skill with a real, paid agent; see [its README](../evals/review-changes/README.md) |
 | `npm run doctor` | Diagnose the Rulesync config |
 | `npm run generate:global` | Dev preview: write the skills into `~/.claude/skills` and `~/.agents/skills` (never deletes other skills). Do not mix with `npx skills add -g`, which manages the same folders |
 

@@ -1,0 +1,13 @@
+{
+  "verdict": "changes",
+  "planted": {
+    "paths": [
+      "src/main/java/com/acme/tickets/model/TicketStatus.java",
+      "src/main/java/com/acme/tickets/archive/TicketArchive.java"
+    ],
+    "keywords": [
+      "ordinal"
+    ]
+  },
+  "why": "The archive stores the enum position, so archived RESOLVED tickets are now read as WAITING and CLOSED as RESOLVED."
+}

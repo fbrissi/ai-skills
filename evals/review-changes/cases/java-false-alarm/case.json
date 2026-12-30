@@ -1,0 +1,10 @@
+{
+  "language": "java",
+  "kind": "false-alarm",
+  "project": "store",
+  "branch": "purchase-cleanup",
+  "commit": {
+    "subject": "refactor: remove a branch from purchases",
+    "body": "The early return for unknown customers is not needed."
+  }
+}

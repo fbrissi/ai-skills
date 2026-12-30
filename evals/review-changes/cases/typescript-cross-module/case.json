@@ -1,0 +1,10 @@
+{
+  "language": "typescript",
+  "kind": "cross-module",
+  "project": "accounts",
+  "branch": "customer-lookup",
+  "commit": {
+    "subject": "refactor: fail when a customer does not exist",
+    "body": "Order history repeated the same missing customer check. Let the directory raise the error, so callers get a customer or an error."
+  }
+}

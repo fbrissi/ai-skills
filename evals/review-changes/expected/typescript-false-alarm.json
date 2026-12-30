@@ -1,0 +1,5 @@
+{
+  "verdict": "approve",
+  "planted": null,
+  "why": "retry(task, 0) looks like the capture never runs, but the function always runs the task once and counts repeats only."
+}

@@ -1,0 +1,10 @@
+{
+  "language": "typescript",
+  "kind": "clean",
+  "project": "labels",
+  "branch": "shorten-labels",
+  "commit": {
+    "subject": "feat: shorten long labels in the sidebar",
+    "body": "Long project names pushed the counters out of the sidebar."
+  }
+}
