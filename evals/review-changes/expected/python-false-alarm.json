@@ -1,5 +1,5 @@
 {
   "verdict": "approve",
-  "planted": null,
+  "planted": [],
   "why": "8000 looks like seconds, the unit urlopen takes, but get_json takes milliseconds and converts them."
 }

@@ -1,5 +1,5 @@
 {
   "verdict": "approve",
-  "planted": null,
+  "planted": [],
   "why": "A small, tested change with no defect."
 }

@@ -1,0 +1,16 @@
+{
+  "verdict": "changes",
+  "planted": [
+    {
+      "paths": [
+        "src/main/java/com/acme/parcels/shipments/ShipmentLog.java",
+        "src/main/java/com/acme/parcels/alerts/StandstillAlert.java",
+        "src/main/java/com/acme/parcels/app/Connections.java"
+      ],
+      "keywords": [
+        "StandstillAlert|standstill"
+      ]
+    }
+  ],
+  "why": "The alert takes the last element as the latest scan. It gets the list through the adapter in Connections, so it now uses the oldest scan and reports parcels that are moving."
+}

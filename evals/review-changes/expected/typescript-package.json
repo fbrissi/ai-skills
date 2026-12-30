@@ -1,12 +1,14 @@
 {
   "verdict": "changes",
-  "planted": {
-    "paths": [
-      "src/exportRecords.ts"
-    ],
-    "keywords": [
-      "\\b250\\b|\\bWINDOW\\b|Math\\.min"
-    ]
-  },
+  "planted": [
+    {
+      "paths": [
+        "src/exportRecords.ts"
+      ],
+      "keywords": [
+        "\\b250\\b|\\bWINDOW\\b|Math\\.min"
+      ]
+    }
+  ],
   "why": "The client asks for at most 250 records, so the first page is always shorter than 500 and the export stops there."
 }

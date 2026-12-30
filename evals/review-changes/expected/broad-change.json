@@ -1,0 +1,24 @@
+{
+  "verdict": "changes",
+  "planted": [
+    {
+      "paths": [
+        "src/registry.test.ts"
+      ],
+      "keywords": [
+        "Object\\.values",
+        "empty|never|nothing|no (kinds?|iterations?|entries|assertions?)|zero|\\[\\]|vacuous|0 (kinds|entries|times|iterations)"
+      ]
+    },
+    {
+      "paths": [
+        "docs/kinds/report-ready.md",
+        "src/templates/report-ready.ts"
+      ],
+      "keywords": [
+        "7[- ]days?|seven days"
+      ]
+    }
+  ],
+  "why": "The registry became a Map, so Object.values returns nothing and the test checks no kind at all; and the guide promises 7 days for a report link that works for 24 hours."
+}

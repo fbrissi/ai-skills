@@ -1,0 +1,5 @@
+{
+  "verdict": "approve",
+  "planted": [],
+  "why": "Every class moved without a change, and the package exports the same names."
+}

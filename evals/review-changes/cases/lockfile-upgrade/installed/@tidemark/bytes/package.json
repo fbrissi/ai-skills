@@ -1,0 +1,7 @@
+{
+  "name": "@tidemark/bytes",
+  "version": "1.1.2",
+  "type": "module",
+  "main": "index.js",
+  "types": "index.d.ts"
+}

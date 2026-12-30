@@ -50,21 +50,22 @@ export function conclusion(review) {
   return review.stars === 5 ? "approve" : "changes";
 }
 
-function matches(finding, planted) {
-  const names = planted.paths.flatMap((path) => [path, path.split("/").at(-1)]);
-  return names.some((name) => finding.text.includes(name)) && planted.keywords.every((keyword) => new RegExp(keyword, "i").test(finding.text));
+function matches(finding, defect) {
+  const names = defect.paths.flatMap((path) => [path, path.split("/").at(-1)]);
+  return names.some((name) => finding.text.includes(name)) && defect.keywords.every((keyword) => new RegExp(keyword, "i").test(finding.text));
 }
 
 export function scoreReview(text, expected) {
   const review = parseReview(text);
   const material = review.findings.filter((finding) => finding.severity !== "low");
-  const planted = expected.planted;
-  const isPlanted = (finding) => planted !== null && matches(finding, planted);
+  const reported = (defect, findings) => findings.some((finding) => matches(finding, defect));
+  const found = expected.planted.filter((defect) => reported(defect, material));
   const reached = conclusion(review);
   return {
-    found: planted === null ? null : material.some(isPlanted),
-    foundAsLow: planted === null ? null : !material.some(isPlanted) && review.findings.some(isPlanted),
-    falseFindings: material.filter((finding) => !isPlanted(finding)).length,
+    planted: expected.planted.length,
+    found: found.length,
+    foundAsLow: expected.planted.filter((defect) => !found.includes(defect) && reported(defect, review.findings)).length,
+    falseFindings: material.filter((finding) => !expected.planted.some((defect) => matches(finding, defect))).length,
     verdictLineValid: review.verdictLine !== null,
     conclusion: reached,
     conclusionCorrect: reached === expected.verdict,
@@ -82,14 +83,13 @@ const median = (values) => {
 /** One row for a group of runs. Failed runs are counted, and left out of every other number. */
 export function summarize(runs) {
   const valid = runs.filter((run) => !run.error);
-  const planted = valid.filter((run) => run.score.found !== null);
   const sum = (value) => valid.reduce((total, run) => total + value(run), 0);
   return {
     runs: valid.length,
     failed: runs.length - valid.length,
-    planted: planted.length,
-    found: planted.filter((run) => run.score.found).length,
-    foundAsLow: planted.filter((run) => run.score.foundAsLow).length,
+    planted: sum((run) => run.score.planted),
+    found: sum((run) => run.score.found),
+    foundAsLow: sum((run) => run.score.foundAsLow),
     falseFindings: sum((run) => run.score.falseFindings),
     verdictLineValid: valid.filter((run) => run.score.verdictLineValid).length,
     conclusionCorrect: valid.filter((run) => run.score.conclusionCorrect).length,

@@ -14,7 +14,7 @@ npm run eval:review -- --out /tmp/review-eval                               # ev
 npm run eval:review -- --out /tmp/review-eval --report-only                 # score the saved results again
 ```
 
-The whole suite is 60 runs. In December 2026 they took about 8 minutes and the CLI reported about $4.30 in total: $0.07 for most runs and up to $0.20 for the large case. Prices, models, and longer reviews change this, so keep `--max-cost`.
+The whole suite is 80 runs. In December 2026, 60 runs of the first 15 cases took about 8 minutes and the CLI reported about $4.30 in total: $0.07 for most runs and up to $0.20 for a large case. Prices, models, and longer reviews change this, so keep `--max-cost`.
 
 | Option | Default | |
 | --- | --- | --- |
@@ -39,9 +39,17 @@ For each of PHP, TypeScript, Python, and Java:
 
 And `clean` (must end in `approve`), `re-review` (an open finding of the same reviewer and nothing new: the verdict is `changes`), and `large-change` (over 800 lines, the defect in the last file, a documentation page).
 
-`cases/<id>/` has the repository before the change (`base/`), the files the change writes (`head/`), and for `*-package` the ignored folder that an install leaves (`installed/`, placed at `installedAt`). `expected/<id>.json` has the answer. The packages are fictional and written for this suite. The JAR of `java-package` holds only the classes of the source folder beside it, compiled with `javac --release 17 -g:none`. That case keeps the Maven repository in the project (`.mvn/maven.config` says so), because the sandbox hides the home folder.
+Harder cases:
 
-Never write the answer in a case: no hint in names, comments, or commit messages.
+- `broad-change`: 38 files and 1,604 lines with two defects in the middle of the list, a test that no longer checks anything and a guide that contradicts the code.
+- `java-adapter`: a defect between two modules that do not know each other, connected by an adapter.
+- `lockfile-upgrade`: only the lockfile changes, and a new default of a package breaks a call that did not change.
+- `php-far-false-alarm`: like `*-false-alarm`, with the proof two calls away.
+- `large-refactor`: 1,204 lines, correct, must end in `approve`.
+
+`cases/<id>/` has the repository before the change (`base/`), the files the change writes (`head/`) or deletes (`deleted` in `case.json`), and for `*-package` the ignored folder that an install leaves (`installed/`, placed at `installedAt`). `expected/<id>.json` has the answer. The packages are fictional and written for this suite. The JAR of `java-package` holds only the classes of the source folder beside it, compiled with `javac --release 17 -g:none`. That case keeps the Maven repository in the project (`.mvn/maven.config` says so), because the sandbox hides the home folder.
+
+Run the code of a new case before and after its change to prove the defect, or that there is none. Never write the answer in a case: no hint in names, comments, or commit messages.
 
 ## Isolation
 
@@ -51,7 +59,7 @@ Each run gets a new temporary repository and the skill as a project skill. User 
 
 By code, from the final output only:
 
-- **Found**: a `critical`, `high`, or `medium` finding that names an expected path and matches every expected keyword. One reported as `low` counts apart, because it does not change the verdict.
+- **Found**: each planted defect counts. It needs a `critical`, `high`, or `medium` finding that names an expected path and matches every expected keyword. One reported as `low` counts apart, because it does not change the verdict.
 - **False findings**: every other finding of those severities. Read them before you conclude: one may be a real point that the case did not plan.
 - **Valid verdict line**: the last line is exactly one of the three `review-verdict:` lines. Versions before that contract have none.
 - **Correct conclusion**: the verdict line, or without one what the stars and the coverage mean.

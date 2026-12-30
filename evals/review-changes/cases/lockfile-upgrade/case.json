@@ -1,0 +1,11 @@
+{
+  "language": "typescript",
+  "kind": "package",
+  "project": "stock-import",
+  "branch": "weekly-updates",
+  "commit": {
+    "subject": "chore: update dependencies",
+    "body": "Weekly update within the ranges of package.json."
+  },
+  "installedAt": "node_modules"
+}

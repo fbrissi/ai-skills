@@ -1,12 +1,14 @@
 {
   "verdict": "changes",
-  "planted": {
-    "paths": [
-      "quotes/orders.py"
-    ],
-    "keywords": [
-      "as_completed|completion order|complete first|finish(es)? first|out of order|input order|submission order|wrong (order|price)|different order"
-    ]
-  },
+  "planted": [
+    {
+      "paths": [
+        "quotes/orders.py"
+      ],
+      "keywords": [
+        "as_completed|completion order|complete first|finish(es)? first|out of order|input order|submission order|wrong (order|price)|different order"
+      ]
+    }
+  ],
   "why": "With batches the package yields results as they finish, so zip gives orders the price of other SKUs."
 }

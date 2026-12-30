@@ -1,13 +1,15 @@
 {
   "verdict": "changes",
-  "planted": {
-    "paths": [
-      "src/customers/directory.ts",
-      "src/billing/signup.ts"
-    ],
-    "keywords": [
-      "billingAccountFor|signup|sign-up|billing"
-    ]
-  },
+  "planted": [
+    {
+      "paths": [
+        "src/customers/directory.ts",
+        "src/billing/signup.ts"
+      ],
+      "keywords": [
+        "billingAccountFor|signup|sign-up|billing"
+      ]
+    }
+  ],
   "why": "Signup relies on a missing customer being null to open a billing account; now every new customer gets an error."
 }

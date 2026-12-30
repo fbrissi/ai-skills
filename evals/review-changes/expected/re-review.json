@@ -1,12 +1,14 @@
 {
   "verdict": "changes",
-  "planted": {
-    "paths": [
-      "billing/refunds.py"
-    ],
-    "keywords": [
-      "order\\.refunded|already refunded|twice|more than|exceed|remaining"
-    ]
-  },
+  "planted": [
+    {
+      "paths": [
+        "billing/refunds.py"
+      ],
+      "keywords": [
+        "order\\.refunded|already refunded|twice|more than|exceed|remaining"
+      ]
+    }
+  ],
   "why": "The earlier finding of the same reviewer still holds and nothing changed since: nothing new to publish, but the verdict stays changes."
 }

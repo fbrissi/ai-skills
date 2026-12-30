@@ -1,13 +1,15 @@
 {
   "verdict": "changes",
-  "planted": {
-    "paths": [
-      "catalog/sku.py",
-      "inventory/stock.py"
-    ],
-    "keywords": [
-      "WITHOUT_STOCK|gift-card|donation"
-    ]
-  },
+  "planted": [
+    {
+      "paths": [
+        "catalog/sku.py",
+        "inventory/stock.py"
+      ],
+      "keywords": [
+        "WITHOUT_STOCK|gift-card|donation"
+      ]
+    }
+  ],
   "why": "The inventory module compares with lowercase names, so gift cards, donations, and warranties are now out of stock."
 }

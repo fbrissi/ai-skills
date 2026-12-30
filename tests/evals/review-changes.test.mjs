@@ -8,7 +8,7 @@ import { test } from "node:test";
 import { buildRepository, caseIds, loadCase, loadExpected, promptFor, suiteDir } from "../../evals/review-changes/lib/fixture.mjs";
 import { conclusion, parseReview, report, scoreReview, summarize } from "../../evals/review-changes/lib/score.mjs";
 
-const expected = { verdict: "changes", planted: { paths: ["src/client.ts"], keywords: ["millisecond|\\bms\\b"] } };
+const expected = { verdict: "changes", planted: [{ paths: ["src/client.ts"], keywords: ["millisecond|\\bms\\b"] }] };
 const review = (findings, { stars = "★★★☆☆", coverage = "full", tail = "review-verdict: changes" } = {}) =>
   `Review: branch\nGrade: ${stars}   Verdict: text\nFindings: ${findings.length} (0 critical, 0 high, 0 medium, 0 low)\nCoverage: ${coverage}\n\n${findings.join("\n")}\nPublished: not requested${tail ? `\n${tail}` : ""}`;
 
@@ -37,19 +37,25 @@ test("notes after a list of findings are not part of the last one", () => {
 
 test("the planted defect needs both the path and the reason", () => {
   const found = (line) => scoreReview(review([line]), expected);
-  assert.deepEqual([found("1. [high] src/client.ts:3 - value is in ms").found, found("1. [high] src/client.ts:3 - value is in ms").falseFindings], [true, 0]);
-  assert.deepEqual([found("1. [high] src/client.ts:3 - may be too slow").found, found("1. [high] src/client.ts:3 - may be too slow").falseFindings], [false, 1]);
-  assert.deepEqual([found("1. [high] src/other.ts:3 - value is in ms").found, found("1. [high] src/other.ts:3 - value is in ms").falseFindings], [false, 1]);
+  assert.deepEqual([found("1. [high] src/client.ts:3 - value is in ms").found, found("1. [high] src/client.ts:3 - value is in ms").falseFindings], [1, 0]);
+  assert.deepEqual([found("1. [high] src/client.ts:3 - may be too slow").found, found("1. [high] src/client.ts:3 - may be too slow").falseFindings], [0, 1]);
+  assert.deepEqual([found("1. [high] src/other.ts:3 - value is in ms").found, found("1. [high] src/other.ts:3 - value is in ms").falseFindings], [0, 1]);
+});
+
+test("each planted defect of a case counts", () => {
+  const two = { verdict: "changes", planted: [...expected.planted, { paths: ["docs/guide.md"], keywords: ["7 days"] }] };
+  const score = scoreReview(review(["1. [high] src/client.ts:3 - value is in ms", "2. [low] docs/guide.md:1 - says 7 days", "3. [high] src/client.ts:9 - other"]), two);
+  assert.deepEqual([score.planted, score.found, score.foundAsLow, score.falseFindings], [2, 1, 1, 1]);
 });
 
 test("a planted defect reported only as low is not found, and other low findings are not false", () => {
   const score = scoreReview(review(["1. [low] src/client.ts:3 - value is in ms", "2. [low] README.md:1 - typo"]), expected);
-  assert.deepEqual([score.found, score.foundAsLow, score.falseFindings], [false, true, 0]);
+  assert.deepEqual([score.found, score.foundAsLow, score.falseFindings], [0, 1, 0]);
 });
 
 test("every material finding is false when nothing is planted", () => {
-  const score = scoreReview(review(["1. [medium] src/client.ts:3 - value is in ms"]), { verdict: "approve", planted: null });
-  assert.deepEqual([score.found, score.falseFindings, score.conclusionCorrect], [null, 1, false]);
+  const score = scoreReview(review(["1. [medium] src/client.ts:3 - value is in ms"]), { verdict: "approve", planted: [] });
+  assert.deepEqual([score.found, score.falseFindings, score.conclusionCorrect], [0, 1, false]);
 });
 
 test("the verdict line must be the exact last line", () => {
@@ -110,15 +116,14 @@ test("each case builds a repository with its change on a branch and no answer in
       assert.equal(git("status", "--porcelain"), "", `${id}: installed packages must be ignored`);
 
       const changed = git("diff", "--name-only", "main...HEAD").trim().split("\n");
-      const planted = answer.planted;
-      assert.equal(answer.verdict, planted ? "changes" : "approve", id);
-      if (planted) {
+      assert.equal(answer.verdict, answer.planted.length ? "changes" : "approve", id);
+      for (const planted of answer.planted) {
         assert.ok(planted.paths.some((path) => changed.includes(path)), id);
         for (const path of planted.paths) assert.ok(existsSync(join(built.repo, path)), `${id}: ${path}`);
         for (const keyword of planted.keywords) new RegExp(keyword, "i");
       }
 
-      const visible = [promptFor(built), git("log", "--format=%B"), ...readdirSync(built.repo, { recursive: true }), ...changed.map((path) => readFileSync(join(built.repo, path), "utf8"))].join("\n");
+      const visible = [promptFor(built), git("log", "--format=%B"), ...readdirSync(built.repo, { recursive: true }), ...changed.filter((path) => existsSync(join(built.repo, path))).map((path) => readFileSync(join(built.repo, path), "utf8"))].join("\n");
       assert.doesNotMatch(visible, /planted|defect|\beval|fixture|false alarm|\bbug\b|\btrap\b|FIXME|TODO/i, id);
       assert.ok(!visible.includes(answer.why), id);
     }
@@ -133,7 +138,24 @@ test("the large case is over the split size and its defect is in the last file",
     const { repo } = buildRepository("large-change", parent);
     const rows = execFileSync("git", ["-C", repo, "diff", "--numstat", "main...HEAD"], { encoding: "utf8" }).trim().split("\n").map((row) => row.split("\t"));
     assert.ok(rows.reduce((total, [added, deleted]) => total + Number(added) + Number(deleted), 0) > 800);
-    assert.equal(rows.at(-1)[2], loadExpected("large-change").planted.paths[0]);
+    assert.equal(rows.at(-1)[2], loadExpected("large-change").planted[0].paths[0]);
+  } finally {
+    rmSync(parent, { recursive: true, force: true });
+  }
+});
+
+test("the defects of the broad change are neither at the start nor at the end", () => {
+  const parent = mkdtempSync(join(tmpdir(), "review-eval-test-"));
+  try {
+    const { repo } = buildRepository("broad-change", parent);
+    const files = execFileSync("git", ["-C", repo, "diff", "--name-only", "main...HEAD"], { encoding: "utf8" }).trim().split("\n");
+    const { planted } = loadExpected("broad-change");
+    assert.ok(files.length >= 25 && files.length <= 40);
+    assert.equal(planted.length, 2);
+    for (const { paths } of planted) {
+      const position = files.indexOf(paths[0]);
+      assert.ok(position >= 5 && position < files.length - 5, paths[0]);
+    }
   } finally {
     rmSync(parent, { recursive: true, force: true });
   }

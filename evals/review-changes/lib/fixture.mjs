@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { appendFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
+import { appendFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -35,6 +35,7 @@ export function buildRepository(id, parent) {
   git("add", "-A");
   git("commit", "-q", "-m", "chore: initial version");
   git("checkout", "-q", "-b", meta.branch);
+  for (const path of meta.deleted ?? []) rmSync(join(repo, path));
   cpSync(join(source, "head"), repo, { recursive: true });
   git("add", "-A");
   git("commit", "-q", "-m", meta.commit.subject, "-m", meta.commit.body);

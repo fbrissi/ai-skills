@@ -1,12 +1,14 @@
 {
   "verdict": "changes",
-  "planted": {
-    "paths": [
-      "src/main/java/com/acme/seating/SeatHoldService.java"
-    ],
-    "keywords": [
-      "toMinutesPart|00:00|LeaseTime"
-    ]
-  },
+  "planted": [
+    {
+      "paths": [
+        "src/main/java/com/acme/seating/SeatHoldService.java"
+      ],
+      "keywords": [
+        "toMinutesPart|00:00|LeaseTime"
+      ]
+    }
+  ],
   "why": "The package sends only the minutes part of the duration, so 60 minutes becomes 00:00 and the seats are not held."
 }
