@@ -20,10 +20,10 @@ Load this when a caller gives you a scope, a part, or part results, and when the
 ```
 
 - The range is `<base>...<head>` of this scope. Full coverage means every path in `files`; `excluded` paths need no review.
-- `dependencies` lists version changes, including those in excluded lockfiles. Check what each one changes for the code that uses the package.
+- `dependencies` lists version changes, including those in excluded lockfiles. Check what each one changes for the code that uses the package, and that `origin`, when present, is where that package should come from.
 - A plain list of files in the prompt works the same way. A scope with no part assigned to you is a normal review of all its `files`; over the size limit, use its `parts` as the split.
 
-**Splitting it yourself.** Group the files of the list by module or folder, with each test next to the code it tests, in parts of up to 800 changed lines and 20 files. A file is never divided: one that is over the limit alone is its own part. Write down the parts first; together they list every file exactly once. Then:
+**Splitting it yourself.** Group the files of the list by module or folder, with each test next to the code it tests, in parts of up to 3000 changed lines and 100 files. A file is never divided: one that is over the limit alone is its own part. Write down the parts first; together they list every file exactly once. Then:
 
 - **With subagents**: one per part, a few at a time, each with the input of Part mode.
 - **Without subagents**: do the parts yourself, one after another. Start each part by opening its files, then diff only those files (step 2.2). Note its `filesReviewed` and findings before the next.

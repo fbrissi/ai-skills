@@ -136,7 +136,7 @@ test("review-changes: partial needs a stated failure, and local use needs no sco
 
 test("review-changes: over the size limit the split is required, with or without subagents", () => {
   const scope = section(skill(), "1. Load scope");
-  assert.match(scope, /Up to 800 changed lines and 20 files\*\*: one pass by yourself, without parts or subagents/);
+  assert.match(scope, /Up to 3000 changed lines and 100 files\*\*: one pass by yourself, without parts or subagents/);
   assert.match(scope, /Over either limit\*\*: you must split/);
   assert.doesNotMatch(skill(), /as a guide/);
   assert.match(parts(), /Without subagents\*\*: do the parts yourself, one after another/);

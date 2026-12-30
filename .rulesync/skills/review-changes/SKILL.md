@@ -32,7 +32,7 @@ Never switch branches or move `HEAD` during a review. If the content you need is
 
 **List before reading.** `git diff --numstat <range>` (plus untracked files when the target is uncommitted), without the files step 2.3 skips, is your list. Do not print the patch of the whole change.
 
-- **Up to 800 changed lines and 20 files**: one pass by yourself, without parts or subagents.
+- **Up to 3000 changed lines and 100 files**: one pass by yourself, without parts or subagents.
 - **Over either limit**: you must split. Load `references/parts.md` and review part by part, before you read anything else. An assigned part is never split again.
 
 For a PR that references exactly one ticket (body, title, or branch name; see `references/tickets.md`), load it with its parent issue as context, and judge whether the PR meets its intent and **each of its acceptance criteria**: a criterion not met, or met only in part, is at least a `medium` finding that quotes it, never a low or a follow-up. A criterion only a person can satisfy (a sign-off) is not a finding: the PR carries `ai:needs-approval` for it, so note it once. Open every image of the ticket yourself, not their description. If no access can load the ticket, skip the intent judgement and add the `Ticket:` line below to the output and to any published review body. Never let it block the review or publishing.
