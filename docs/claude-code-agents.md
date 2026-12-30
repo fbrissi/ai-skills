@@ -25,7 +25,6 @@ The plugin contains every skill too, so you do not need `npx skills add` for Cla
 | `pr-shepherd` | Orchestrator | Takes an open PR to clean: review feedback, CI, review and QA cycle | Commits, push, PR replies |
 | `issue-resolver` | Orchestrator | `intake`: source items (Sentry) to deduplicated GitHub issues with severity and the resolve label; `resolve`: one issue to a hotfix or bugfix PR, then stops | Issues, labels, branches, PRs |
 | `dependency-updater` | Orchestrator | Open dependency-bot PRs (and optionally outdated packages) to a hotfix PR for security fixes and a bugfix PR into the open release branch, with release notes read, code adapted, checks, and a review and QA cycle; supersedes the bot PRs, then stops | Branches, commits, push, PRs |
-| `incident-responder` | Deprecated | Alias of `issue-resolver` for one observability error; no longer merges | Issues, branches, PRs |
 | `inpi-watch` | Orchestrator | RPI analysis to tracked issues with labels, owner, and due dates | Issues, labels, comments |
 | `nfse-compliance` | Orchestrator | Any official NFS-e change (note, version, XSD, annex, cronograma date, API, regulation, news) to one dated issue per obligation, rollout-strategy plan, implementation or delivery handoff, PR, auto-fix, risk rating, optional merge | Issues, branches, PRs, merge when allowed |
 | `business-analyst` | Delivery | Source ticket to a milestone with business issues, or questions on the source, with `business-refinement` | Milestone, issues, labels, source comment |
@@ -59,7 +58,6 @@ flowchart LR
     QA["qa-tester"]
     CI["ci-investigator"]
   end
-  IRD["incident-responder<br/>deprecated alias"] -.-> IR
   DO -->|local run| TI
   DO -->|"CI: implement workflow"| TI
   MD -.->|"and watch the PRs"| PS
@@ -221,10 +219,6 @@ One run per schedule with `dependency-updates`: it collects the open Dependabot 
 claude -p --agent ai-skills:dependency-updater "update dependencies"
 ```
 
-### incident-responder (deprecated)
-
-Kept as an alias so existing callers keep working: it runs `observability-triage` on one error and, for a high-confidence code defect, finds or creates the GitHub issue and resolves it as `issue-resolver` does. It no longer watches the PR or merges. Move callers to `issue-resolver`; the alias will be removed in a later release.
-
 ### inpi-watch
 
 Runs `inpi-trademark-watch` for each RPI, then creates or updates `INPI: RPI <n>` with category and urgency labels, the owner, and the earliest deadline as the due date. Optionally one issue per action. When a new dispatch settles or changes an earlier action, it comments on the earlier issue, and closes it only when the profile allows. Never files anything with INPI.
@@ -277,7 +271,7 @@ The agents read the profiles of the skills they use:
 | --- | --- |
 | `milestone-delivery` | `delivery` (branch templates), plus the cycle profiles |
 | `pr-shepherd` | `quality-cycle`, `review-changes`, `qa-e2e`, `bdd-scenarios` |
-| `issue-resolver`, `incident-responder` | `delivery` (branches and `## Issue resolution`), the source skill's (`sentry-issues`), `observability-triage`, plus the cycle profiles |
+| `issue-resolver` | `delivery` (branches and `## Issue resolution`), the source skill's (`sentry-issues`), `observability-triage`, plus the cycle profiles |
 | `dependency-updater` | `dependency-updates`, `delivery` (branches, `Bugfix release branch`, `## Issue resolution` labels, `## Release notes`), plus the cycle profiles |
 | `inpi-watch` | `inpi-trademark-watch` (Automation section) |
 | `nfse-compliance` | `nfse-technical-note-analysis` (Automation section), `merge-risk`, plus the cycle profiles |

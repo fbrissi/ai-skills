@@ -22,10 +22,15 @@ Automation that reads the last line of a review, or that expects a short review 
 - **Breaking:** `pr-fix`: a non-interactive run lists every finding (`pr-fix-findings:`) and gives each one state: fixed, refused with a reason (new `pr-fix-refused:` line), or open. A missing state is never read as fixed. An environment limit leaves a finding open instead of refusing it. Existing `pr-fix-*` lines and the ledger comment keep their format.
 - `code-reviewer`, `quality-cycle`: an incomplete review is not an approval.
 
+### Removed
+
+- **Breaking:** the `incident-responder` agent, a deprecated alias of `issue-resolver`.
+
 ### Migrating from v1
 
 - With `fbrissi/github-actions`, move to its v4, which installs `v2`. Do not set `v2` on a v3 workflow: its gates still read the stars.
 - Installed with `npx skills` or as a plugin: update as usual; no configuration changes.
+- Replace `incident-responder` with `issue-resolver`.
 
 ## v1.5.0
 
