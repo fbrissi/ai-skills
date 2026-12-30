@@ -3,6 +3,30 @@
 All notable changes to this project are documented here. Release versions follow
 [Semantic Versioning](https://semver.org/).
 
+## v2.0.0
+
+**Breaking: a review covers every file and ends with a verdict line, and `pr-fix` reports a state for every finding.**
+Automation that reads the last line of a review, or that expects a short review of a large change, must be adapted.
+`fbrissi/github-actions` v4 uses this version by default; `v1` stays on the last v1 release, for its v3.
+
+### Added
+
+- `review-changes`: the output ends with `review-verdict: approve | changes | partial` for automation. The line is never published and the `Published:` line is unchanged.
+- `review-changes`: part and consolidation modes (`references/parts.md`), so a change over 3000 lines or 100 files is always split and reviewed in full, by the skill or by a workflow.
+- Evaluation of the `review-changes` skill (`npm run eval:review`): compares two versions with a real agent over repositories with planted defects in PHP, TypeScript, Python, and Java. It is paid, started by hand, and never runs in CI.
+
+### Changed
+
+- **Breaking:** `review-changes`: a review is partial only for a stated failure, never for size, tests, or documentation, and full coverage means every file was read.
+- `review-changes`: reads the definitions, callers, and dependency source (at the resolved version, in any language) that a change depends on, and lists what it cannot confirm instead of assuming.
+- **Breaking:** `pr-fix`: a non-interactive run lists every finding (`pr-fix-findings:`) and gives each one state: fixed, refused with a reason (new `pr-fix-refused:` line), or open. A missing state is never read as fixed. An environment limit leaves a finding open instead of refusing it. Existing `pr-fix-*` lines and the ledger comment keep their format.
+- `code-reviewer`, `quality-cycle`: an incomplete review is not an approval.
+
+### Migrating from v1
+
+- With `fbrissi/github-actions`, move to its v4, which installs `v2`. Do not set `v2` on a v3 workflow: its gates still read the stars.
+- Installed with `npx skills` or as a plugin: update as usual; no configuration changes.
+
 ## v1.5.0
 
 ### Added
