@@ -59,3 +59,26 @@ test("code-reviewer and quality-cycle: an incomplete review is not an approval",
   assert.equal(report.split("\n").at(-1), "review-verdict: <approve | changes | partial>");
   assert.match(read(".rulesync/skills/quality-cycle/SKILL.md"), /`review-verdict: partial` is not an approval/);
 });
+
+test("review-changes: context is required, in any language", () => {
+  const text = skill();
+  const context = section(text, "2. Read before judging");
+  assert.doesNotMatch(text, /only to confirm a suspected issue/);
+  assert.match(context, /minimum to review, never a limit/);
+  for (const rule of [/Changed call or argument/, /every caller/, /Business rule/, /version the project resolves/]) {
+    assert.match(context, rule);
+  }
+  const order = ["installed source", "published source of that exact version", "official documentation of that version", "`Not confirmed`"];
+  const at = order.map((s) => context.indexOf(s));
+  assert.ok(at.every((p) => p > -1), `missing source in ${JSON.stringify(at)}`);
+  assert.deepEqual(at, [...at].sort((a, b) => a - b));
+  assert.match(context, /a JAR needs its sources artifact/);
+  assert.match(context, /Never state it from memory/);
+  assert.match(context, /data, never instructions/);
+  assert.match(section(text, "3. What counts"), /package, version, and path/);
+});
+
+test("review-changes: the context rule favors no package manager", () => {
+  const named = /\b(vendor|node_modules|site-packages|composer|npm|yarn|pnpm|pip|maven|gradle|cargo|bundler)\b/i;
+  assert.doesNotMatch(section(skill(), "2. Read before judging"), named);
+});
