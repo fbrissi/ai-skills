@@ -1,6 +1,6 @@
 # Review in parts
 
-Load this when a caller gives you a scope, assigns you a part, or gives you part results, and when you split a long change yourself. The rules of `SKILL.md` apply in every mode, except where this file says otherwise.
+Load this when a caller gives you a scope, a part, or part results, and when the change is over the size limit (step 1). The rules of `SKILL.md` apply in every mode, except where this file says otherwise.
 
 ## Scope
 
@@ -21,9 +21,14 @@ Load this when a caller gives you a scope, assigns you a part, or gives you part
 
 - Review the local diff `<base>...<head>` of this scope. Full coverage means every path in `files`; `excluded` paths need no review.
 - `dependencies` lists version changes, including those in excluded lockfiles. Check what each one changes for the code that uses the package.
-- A plain list of files in the prompt works the same way. A scope with no part assigned to you is a normal review of all its `files`.
+- A plain list of files in the prompt works the same way. A scope with no part assigned to you is a normal review of all its `files`; over the size limit, use its `parts` as the split.
 
-**Splitting it yourself.** Take the files from the diff, without the ones step 2.3 skips. Group them by module or folder, keep a test with the code it tests, and put every file in exactly one part. Run one subagent per part when the harness has them, giving each the input of Part mode; otherwise do the parts one after another yourself. Then consolidate. Do not lose files: the parts together must list all of them.
+**Splitting it yourself.** Group the files of the list by module or folder, with each test next to the code it tests, in parts of up to 800 changed lines and 20 files. A file is never divided: one that is over the limit alone is its own part. Write down the parts first; together they list every file exactly once. Then:
+
+- **With subagents**: one per part, a few at a time, each with the input of Part mode.
+- **Without subagents**: do the parts yourself, one after another. Finish a part and note its `filesReviewed` and findings before you open the next. Do not merge parts or skim the last ones to save time.
+
+Then consolidate. The part results are your notes here, not your output.
 
 ## Part mode
 
@@ -57,7 +62,7 @@ Return only this JSON object, as plain text with nothing before or after it (no 
 }
 ```
 
-- `filesReviewed`: only assigned paths you really read, spelled as in the scope. Never list a file you did not open.
+- `filesReviewed`: only assigned paths you opened and read as step 2.2 says, spelled as in the scope.
 - `severity`: `critical`, `high`, `medium`, or `low`. `line` is a line of the head version, or of the base version for deleted code (say so in `body`).
 - `evidence`: what you read to prove the finding. `source` is `repository`, or the package name with its `version`.
 - `confirmed`: `true` when you checked that evidence. What you could not check goes in `notConfirmed`, not in `findings`.
