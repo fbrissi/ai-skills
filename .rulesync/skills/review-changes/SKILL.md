@@ -83,7 +83,7 @@ A finding that depends on code outside the diff cites it as evidence: `path:line
 
 `★★★★★` means no material findings (`critical`, `high`, or `medium`). Any lower grade must be justified by at least one of them.
 
-A finding is **open** when it is material or posted on the PR, comes from this pass or an earlier `viewer` review, still holds on the current head, and is not settled (step 4). The verdict is the first row that fits:
+A finding is **open** when it is material, comes from this pass or an earlier `viewer` review, still holds on the current head, and is not settled (step 4). The verdict is the first row that fits:
 
 | Verdict | When |
 | --- | --- |
@@ -93,7 +93,7 @@ A finding is **open** when it is material or posted on the PR, comes from this p
 
 `Coverage: full` has the same condition as `approve`: one unread file rules out both. Size, tests, documentation, a ticket that did not load, and a point that is not confirmed are not reasons for `partial`.
 
-A `low` finding that is only listed in the output does not change the grade or the verdict. If the user asked to post it, it is open: publish it as a `COMMENT` review, do not approve, and the verdict is `changes`.
+A `low` finding that is only listed in the output does not change the grade or the verdict. It is never published, not even when the review is.
 
 ## 6. Publish (PR + explicit request only)
 

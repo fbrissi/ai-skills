@@ -45,6 +45,9 @@ test("review-changes: one rule per verdict, partial first", () => {
   assert.match(rows[1], /nothing new to publish/);
   assert.match(rows[2], /Every file on the list was opened and read.*no finding is open.*re-review with nothing new/);
   assert.match(skill(), /`low` finding that is only listed in the output does not change the grade or the verdict/);
+  assert.match(skill(), /`low` \(non-blocking; mention, never publish\)/);
+  assert.match(skill(), /It is never published, not even when the review is\./);
+  assert.doesNotMatch(skill(), /asked to post it/);
 });
 
 test("review-changes: the verdict is never published", () => {
