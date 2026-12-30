@@ -15,8 +15,9 @@ Report only material defects you can explain with a concrete failure mode. Fewer
 - **Target**: `uncommitted`, a base branch (e.g. `main`), or a PR number/URL. Default: uncommitted changes if there are any, otherwise the current branch against its base.
 - **Publish**: only when the user explicitly asks to post or publish the review (PR targets only).
 - **Focus**: any remaining text sets priority areas.
+- **Scope, part, or part results** (optional): a caller may give the list of files to review, assign you one part of it, or give you the results of every part to consolidate. Then load `references/parts.md` first. Without any of them, build the list yourself from the diff (step 1) and review all of it.
 
-Never switch branches or move `HEAD` during a review. If the content you need is not available locally, report that as a blocker.
+Never switch branches or move `HEAD` during a review. If the content you need is not available locally, report that as a blocker (the verdict is `partial`).
 
 ## 1. Load scope
 
@@ -37,7 +38,7 @@ For a PR that clearly references exactly one ticket (body, title, or branch name
 3. Skip lockfiles, generated output, and bulk formatting unless they hide real changes.
 4. Read the context each change depends on, as **Context before conclusions** below says.
 5. If the change set touches authentication, sessions, tokens, permissions, tenancy, personal data, secrets, storage, or retention, load `references/security-privacy.md` and answer its questions for the touched areas.
-6. If the change set is too big for one pass, split it by area and use subagents if the harness has them, after the file list is known.
+6. Size is a reason to split, never to skip. When the list is too long to read with care in one pass (as a guide, over 800 changed lines or 20 files), split it into parts and consolidate them, as `references/parts.md` says. Tests and documentation are reviewed like any other file.
 
 **Context before conclusions.** The changed files are the minimum to review, never a limit on what you may read. Do not judge a change, or clear it, from what a name suggests:
 
@@ -66,7 +67,7 @@ A finding that depends on code outside the diff cites it as evidence: `path:line
 - Prior reviews by `viewer` are your baseline. Add new findings only for new diff content or a clearly missed material defect, and say which.
 - **Before claiming that a merge (or a later commit) removed, deleted, or reverted code**, prove it locally: find the previously reviewed or approved parent (the last head a `viewer` review covered, or the first parent of the merge) and run `git diff <parent> <head> -- <files>`. An empty diff, or a diff that does not show the removal, means the claim is false: drop the finding. Only a diff that shows the removed lines supports it, and the finding quotes that diff.
 - Verify bot and human claims alike. Do not repeat a claim just because someone made it.
-- **Cumulative coverage.** A PR too large for one pass may be reviewed across several passes. Every partial review you publish lists the changed areas (paths or path groups) it read and those it did not, in `Covered:` and `Not covered:` lines. A later pass may treat an area as covered when an earlier `viewer` review lists it as read, if that review was made on `pr.headSha`, or on an earlier head whose diff to `pr.headSha` a later `viewer` pass reviewed. That pass then reads only the areas no pass has covered. The review is **complete** when, together, the passes cover every changed file except the skipped ones (step 2.3) and no finding from those passes remains unresolved on the current head. Otherwise it stays **partial**. Never count an area as covered from a non-`viewer` review, a prose summary without the area named, or a review on a head whose later changes no pass has read.
+- **Cumulative coverage.** A later pass can finish a review that a failure left partial. Every partial review you publish lists the changed areas (paths or path groups) it read and those it did not, in `Covered:` and `Not covered:` lines. A later pass may treat an area as covered when an earlier `viewer` review lists it as read, if that review was made on `pr.headSha`, or on an earlier head whose diff to `pr.headSha` a later `viewer` pass reviewed. That pass then reads only the areas no pass has covered. The review is **complete** when, together, the passes cover every changed file except the skipped ones (step 2.3); otherwise it stays **partial**. Findings of those passes that remain unresolved on the current head are open findings (step 5), so a complete review with one never approves. Never count an area as covered from a non-`viewer` review, a prose summary without the area named, or a review on a head whose later changes no pass has read.
 
 ## 5. Grade and verdict
 
@@ -76,9 +77,11 @@ A finding is **open** when it is material or posted on the PR, comes from this p
 
 | Verdict | When |
 | --- | --- |
-| `partial` | Some file in scope was not reviewed, whatever the findings so far |
+| `partial` | Some file in scope was not reviewed because of a failure you can name (a timeout, missing access, a diff that cannot be loaded), whatever the findings so far |
 | `changes` | At least one finding is open, new or already published, including when this pass has nothing new to publish |
 | `approve` | Every file in scope was reviewed (in one pass or cumulatively) and no finding is open, including a re-review with nothing new |
+
+`partial` is an exception. Size, tests, documentation, a ticket that did not load, and a point that is not confirmed are not reasons for it: if files are left and nothing failed, go back and review them.
 
 A `low` finding that is only listed in the output does not change the grade or the verdict. If the user asked to post it, it is open: publish it as a `COMMENT` review, do not approve, and the verdict is `changes`.
 
@@ -106,7 +109,7 @@ Grade: <★★★☆☆>   Verdict: <one line>
 Findings: <n> (<c> critical, <h> high, <m> medium, <l> low)
 Coverage: <full | cumulative (passes on <shas>) | partial>
 Covered: <areas read by this pass>   (PR targets, when coverage is not full)
-Not covered: <areas no pass has read yet, or none>
+Not covered: <areas no pass has read yet (the failure that stopped it), or none>
 Ticket: <ref> not loaded (needs <MCP server, tool, or CLI for the tracker>)
 
 1. [high] path:line - failure mode. Smallest fix: ...

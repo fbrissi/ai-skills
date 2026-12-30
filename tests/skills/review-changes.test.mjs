@@ -82,3 +82,47 @@ test("review-changes: the context rule favors no package manager", () => {
   const named = /\b(vendor|node_modules|site-packages|composer|npm|yarn|pnpm|pip|maven|gradle|cargo|bundler)\b/i;
   assert.doesNotMatch(section(skill(), "2. Read before judging"), named);
 });
+
+const parts = () => read(".rulesync/skills/review-changes/references/parts.md");
+
+test("review-changes: the part formats follow schema 1", () => {
+  const [scope, result, ...rest] = fences(parts(), "json").map((s) => JSON.parse(s));
+  assert.equal(rest.length, 0);
+
+  assert.deepEqual(Object.keys(scope), ["schema", "base", "head", "files", "excluded", "dependencies", "parts", "overLimit"]);
+  assert.equal(scope.schema, 1);
+  assert.deepEqual(Object.keys(scope.files[0]).sort(), ["additions", "deletions", "path", "previousPath", "status"]);
+  assert.deepEqual(Object.keys(scope.excluded[0]), ["path", "reason"]);
+  assert.deepEqual(Object.keys(scope.dependencies[0]), ["name", "from", "to", "lockfile"]);
+  assert.deepEqual(Object.keys(scope.parts[0]), ["id", "title", "files", "lines"]);
+
+  assert.deepEqual(Object.keys(result), ["schema", "part", "filesReviewed", "findings", "notConfirmed", "failure"]);
+  assert.equal(result.schema, 1);
+  assert.equal(result.part, scope.parts[0].id);
+  assert.deepEqual(result.filesReviewed, scope.parts[0].files);
+  assert.equal(result.failure, null);
+  const [finding] = result.findings;
+  assert.deepEqual(Object.keys(finding), ["id", "severity", "path", "line", "title", "body", "evidence", "confirmed"]);
+  assert.ok(["critical", "high", "medium", "low"].includes(finding.severity));
+  assert.deepEqual(Object.keys(finding.evidence[0]).sort(), ["line", "path", "source", "version"]);
+});
+
+test("review-changes: a part publishes nothing, the consolidation gives one review", () => {
+  const part = section(parts(), "Part mode");
+  assert.match(part, /Publish nothing/);
+  assert.match(part, /no code fence, `Published:` line, or verdict line/);
+  const all = section(parts(), "Consolidation mode");
+  for (const rule of [/Review the missing files yourself/, /Between parts/, /same root cause/, /one grade, one verdict, and one published review/]) {
+    assert.match(all, rule);
+  }
+  assert.match(read(".rulesync/subagents/code-reviewer.md"), /return only the part result/);
+});
+
+test("review-changes: partial needs a stated failure, and local use needs no scope", () => {
+  const text = skill();
+  assert.match(text, /because of a failure you can name \(a timeout, missing access/);
+  assert.match(text, /Size, tests, documentation, .* are not reasons for it/);
+  assert.match(text, /Size is a reason to split, never to skip/);
+  assert.doesNotMatch(text, /too (big|large) for one pass/);
+  assert.match(section(text, "Inputs"), /Without any of them, build the list yourself from the diff/);
+});

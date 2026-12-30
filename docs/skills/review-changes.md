@@ -10,6 +10,7 @@ High-signal code review with a 1-5 star grade and severity-ranked findings. Work
 | --- | --- | --- |
 | Target | `uncommitted`, a base branch, or a PR number/URL | uncommitted changes if any, otherwise branch vs the default base |
 | Publish | say "publish" / "post the review" (PR targets only) | not published |
+| Scope | a scope file or list of files, one assigned part, or the results of every part | the skill builds the list from the diff |
 | Focus | free text (e.g. "security", "migrations") | none |
 
 ## Examples
@@ -30,7 +31,8 @@ High-signal code review with a 1-5 star grade and severity-ranked findings. Work
 4. On PRs it skips concerns that are already settled (resolved threads, author-declined items, its own earlier reviews) unless new code reopens them. On a re-review it publishes, it resolves its own earlier threads whose finding the current head fixes (with a one-line reply), and never touches threads people started.
 5. Publishing: a 5-star result approves the PR (falling back to a comment with only ★★★★★ if approval fails; any other text there is read as a request for changes). Anything lower is submitted as **one** review with every inline comment anchored to the head SHA.
 6. Security and privacy: when the change touches authentication, tokens, permissions, tenancy, personal data, secrets, storage, or retention, the review also answers the questions in `references/security-privacy.md` (access policy, account enumeration, tenant filters, secrets and PII in logs, LGPD purpose and retention, injection).
-7. Large PRs: a pass that cannot read everything publishes a partial `COMMENT` review with `Covered:` / `Not covered:` lines and never approves. Later passes read only what is still uncovered and count earlier own passes on the same head (or on an earlier head whose diff to the current one was reviewed). When the passes together cover every changed file and no finding remains unresolved, the 5-star result approves.
+7. Large changes are split into parts (as a guide, over 800 changed lines or 20 files), reviewed one by one or by subagents, and consolidated into one review. A workflow can do the split instead: see [Review in parts](#review-in-parts).
+8. A review is partial only when something failed, such as a timeout or missing access; size, tests, and documentation are not reasons. It publishes a partial `COMMENT` review with `Covered:` / `Not covered:` lines and never approves. A later pass reads only what is still uncovered and counts earlier own passes on the same head (or on an earlier head whose diff to the current one was reviewed). When the passes together cover every changed file and no finding remains unresolved, the 5-star result approves.
 
 It never checks out or switches branches.
 
@@ -42,7 +44,16 @@ The last line of the output is always the verdict, so a workflow does not have t
 | --- | --- |
 | `review-verdict: approve` | Everything in scope was reviewed and no finding is open, also on a re-review with nothing new. Low findings that are only listed do not count |
 | `review-verdict: changes` | At least one finding is open, new or from an earlier review |
-| `review-verdict: partial` | Part of the scope was not reviewed |
+| `review-verdict: partial` | Part of the scope was not reviewed because of a stated failure |
+
+## Review in parts
+
+A caller, for example a workflow, can split a change and run one reviewer per part, each in its own context, then one more to consolidate. The formats are in [`references/parts.md`](../../.rulesync/skills/review-changes/references/parts.md):
+
+| Mode | Give the skill | It returns |
+| --- | --- | --- |
+| Part | the scope (or the assigned files and the full list of changed files), the part, the PR summary | one JSON object with the findings and the files read; it publishes nothing and needs no publishing credential |
+| Consolidation | the scope, the result of every part, and whether to publish | the usual output: one review, without duplicates and with the problems between parts, and one verdict |
 
 ## Side effects
 
