@@ -120,10 +120,10 @@ test("review-changes: a part publishes nothing, the consolidation gives one revi
   assert.match(part, /Publish nothing/);
   assert.match(part, /no code fence, `Published:` line, or verdict line/);
   const all = section(parts(), "Consolidation mode");
-  for (const rule of [/Review the missing files yourself/, /Between parts/, /same root cause/, /one grade, one verdict, and one published review/]) {
+  for (const rule of [/review the missing files yourself/, /Between parts/, /same root cause/, /one grade, one verdict, and one published review/]) {
     assert.match(all, rule);
   }
-  assert.match(read(".rulesync/subagents/code-reviewer.md"), /return only the part result/);
+  assert.match(read(".rulesync/subagents/code-reviewer.md"), /deliver only the part result/);
 });
 
 test("review-changes: partial needs a stated failure, and local use needs no scope", () => {
@@ -155,4 +155,19 @@ test("review-changes: dependency source is located without scanning the disk", (
   assert.match(context, /Ask the build tool where it keeps packages, or read its configuration/);
   assert.match(context, /hidden or ignored by git/);
   assert.match(context, /never the whole disk or home directory/);
+});
+
+test("review-changes: the only reviewer writes the part result and concludes the review", () => {
+  const part = section(parts(), "Part mode");
+  assert.match(part, /\*\*Only reviewer\.\*\*.*points 2 and 3 do not apply.*also conclude and publish the review.*verdict line/);
+  assert.match(part, /When the caller names a path, write this JSON object there\. Otherwise return only the object/);
+  assert.match(part, /or `null` when no line fits/);
+  assert.match(read(".rulesync/subagents/code-reviewer.md"), /deliver the part result and the report/);
+});
+
+test("review-changes: missing files make the consolidation partial, and the review agrees with the verdict", () => {
+  assert.match(section(parts(), "Consolidation mode"), /lists files as `missing`, they are not covered: the verdict is `partial`, whatever you find/);
+  const publishing = section(parts(), "Publishing");
+  assert.match(publishing, /at most one review that agrees with it/);
+  assert.match(publishing, /only with `approve`; a `COMMENT` review that is not stars-only with `changes` or `partial`/);
 });

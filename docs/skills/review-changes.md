@@ -55,7 +55,10 @@ A caller, for example a workflow, can split a change and run one reviewer per pa
 | Mode | Give the skill | It returns |
 | --- | --- | --- |
 | Part | the scope (or the assigned files and the full list of changed files), the part, the PR summary | one JSON object with the findings and the files read; it publishes nothing and needs no publishing credential |
-| Consolidation | the scope, the result of every part, and whether to publish | the usual output: one review, without duplicates and with the problems between parts, and one verdict |
+| Only reviewer | the same, saying that the whole change is one part, a path for the part result, and whether to publish | the JSON object at that path, and the usual output with one verdict |
+| Consolidation | the scope, the result of every part, the files no part covered (`missing`), and whether to publish | the usual output: one review, without duplicates and with the problems between parts, and one verdict, `partial` when files are `missing` |
+
+The part result goes to the path the caller names, or is the whole output when it names none. The published review always agrees with the verdict line, so a workflow can refuse one that does not.
 
 ## Side effects
 
