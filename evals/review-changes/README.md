@@ -54,7 +54,7 @@ Run the code of a new case before and after its change to prove the defect, or t
 
 ## Isolation
 
-Each run gets a new temporary repository and the skill as a project skill. User settings, instructions, memory, skills, plugins, and MCP servers are not loaded; the runner checks this in the first message of the CLI and discards the run otherwise. The CLI keeps a few skills of its own in the list, which the agent may not start. The sandbox blocks the network, writes to the repository, and access to the folder that holds this checkout, the results, the home folder, and the repositories of other runs. The agent may run any command inside it, as in the workflows.
+Each run gets a new temporary repository and the skill as a project skill. User settings, instructions, memory, skills, plugins, and MCP servers are not loaded; the runner checks this in the first message of the CLI and discards the run otherwise. The CLI keeps a few skills of its own in the list, which the agent may not start. The sandbox blocks the network, writes to the repository, and access to the folder that holds this checkout, the results, the home folder, and the repositories of other runs. The agent may run any command inside it, as in the workflows. One gap remains: the CLI gives the commands of every run the same temporary folder, so a run can see files that another one left there.
 
 ## Scoring
 

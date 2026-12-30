@@ -71,7 +71,7 @@ function isolationProblems(init) {
 
 function runAgent(built) {
   // The folder of this repository can hold other checkouts, so it is closed as a whole.
-  const closed = [dirname(realpathSync(repoDir)), realpathSync(out), homedir(), realpathSync(tmpdir())];
+  const closed = [dirname(realpathSync(repoDir)), realpathSync(out), homedir(), ...slots.filter((slot) => !built.repo.startsWith(`${slot}/`))];
   const settings = {
     disableBundledSkills: true,
     autoMemoryEnabled: false,
@@ -83,7 +83,7 @@ function runAgent(built) {
       allowUnsandboxedCommands: false,
       network: { allowedDomains: [] },
       // Nothing that shows the answers, a personal file, or the repository of another run.
-      filesystem: { denyRead: closed, allowRead: [built.repo], denyWrite: [...closed, built.repo] },
+      filesystem: { denyRead: closed, denyWrite: [...closed, built.repo] },
     },
   };
   const args = [
@@ -122,8 +122,13 @@ const parseLine = (line) => {
   }
 };
 
+// One folder per parallel run, all known from the start, so that each run can be kept out of the others.
+const slots = [];
+const freeSlots = [];
+
 async function runOne({ id, version, rep }) {
-  const parent = realpathSync(mkdtempSync(join(tmpdir(), "work-")));
+  const slot = freeSlots.pop();
+  const parent = mkdtempSync(join(slot, "run-"));
   const name = `${id}.${version}.${rep}`;
   try {
     const built = buildRepository(id, parent);
@@ -155,11 +160,14 @@ async function runOne({ id, version, rep }) {
     };
   } finally {
     rmSync(parent, { recursive: true, force: true });
+    freeSlots.push(slot);
   }
 }
 
 if (!options["report-only"]) {
   mkdirSync(out, { recursive: true });
+  for (let index = 0; index < Number(options.parallel); index += 1) slots.push(realpathSync(mkdtempSync(join(tmpdir(), "work-"))));
+  freeSlots.push(...slots);
   const queue = [];
   for (let rep = 1; rep <= Number(options.reps); rep += 1) {
     for (const id of cases) {
@@ -186,6 +194,7 @@ if (!options["report-only"]) {
     if (!active.size) break;
     await Promise.race(active);
   }
+  for (const slot of slots) rmSync(slot, { recursive: true, force: true });
   if (queue.length) console.error(`Stopped before the cost limit of $${maxCost}: ${queue.length} runs left. Run the same command again with a higher --max-cost to go on.`);
 }
 
