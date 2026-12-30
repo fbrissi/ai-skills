@@ -14,7 +14,7 @@ npm run eval:review -- --out /tmp/review-eval                               # ev
 npm run eval:review -- --out /tmp/review-eval --report-only                 # score the saved results again
 ```
 
-The whole suite is 92 runs. In December 2026, 60 runs of the first 15 cases took about 8 minutes and the CLI reported about $4.30 in total: $0.07 for most runs and up to $0.20 for a large case. Prices, models, and longer reviews change this, so keep `--max-cost`.
+The whole suite is 92 runs. In December 2026 the CLI reported $7.47 for them: $0.07 for most runs and up to $0.23 for a large case. Prices, models, and longer reviews change this, so keep `--max-cost`.
 
 | Option | Default | |
 | --- | --- | --- |
