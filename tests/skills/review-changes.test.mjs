@@ -19,13 +19,20 @@ function fences(text, lang) {
   return [...text.matchAll(new RegExp("```" + lang + "\\n([\\s\\S]*?)\\n```", "g"))].map((m) => m[1]);
 }
 
-test("review-changes: the output template ends with the verdict, right after Published", () => {
-  const [template] = fences(section(skill(), "Output"), "text");
-  const lines = template.split("\n");
-  assert.equal(lines.at(-1), "review-verdict: <approve | changes | partial>");
+test("review-changes: the verdict is the last line, outside the fenced report", () => {
+  const output = section(skill(), "Output");
+  const [report, ...rest] = fences(output, "text");
+  assert.equal(rest.length, 0);
+  assert.doesNotMatch(report, /review-verdict/);
+  const plain = output.replace(/```[\s\S]*?```/g, "");
+  assert.deepEqual(
+    plain.split("\n").filter((l) => l.startsWith("review-verdict:")),
+    ["review-verdict: approve", "review-verdict: changes", "review-verdict: partial"],
+  );
+  assert.match(plain, /outside any code fence, end your output with the verdict/);
   // Workflows parse this line: its forms must not change.
   assert.equal(
-    lines.at(-2),
+    report.split("\n").at(-1),
     "Published: <review URL | approved | skipped (head already approved) | skipped (no new findings) | not requested>",
   );
 });
@@ -36,7 +43,7 @@ test("review-changes: one rule per verdict, partial first", () => {
     .filter((l) => l.startsWith("| `"));
   assert.deepEqual(rows.map((r) => r.match(/^\| `(\w+)` \|/)[1]), ["partial", "changes", "approve"]);
   assert.match(rows[1], /nothing new to publish/);
-  assert.match(rows[2], /Every file in scope was reviewed.*no finding is open.*re-review with nothing new/);
+  assert.match(rows[2], /Every file on the list was opened and read.*no finding is open.*re-review with nothing new/);
   assert.match(skill(), /`low` finding that is only listed in the output does not change the grade or the verdict/);
 });
 
@@ -56,7 +63,8 @@ test("code-reviewer and quality-cycle: an incomplete review is not an approval",
   const agent = read(".rulesync/subagents/code-reviewer.md");
   assert.match(agent, /APPROVED when the whole scope was reviewed and no finding remains open/);
   const [report] = fences(section(agent, "Report"), "text");
-  assert.equal(report.split("\n").at(-1), "review-verdict: <approve | changes | partial>");
+  assert.doesNotMatch(report, /review-verdict/);
+  assert.match(section(agent, "Report"), /outside any code fence, end with the same decision alone on the last line/);
   assert.match(read(".rulesync/skills/quality-cycle/SKILL.md"), /`review-verdict: partial` is not an approval/);
 });
 
@@ -112,17 +120,67 @@ test("review-changes: a part publishes nothing, the consolidation gives one revi
   assert.match(part, /Publish nothing/);
   assert.match(part, /no code fence, `Published:` line, or verdict line/);
   const all = section(parts(), "Consolidation mode");
-  for (const rule of [/Review the missing files yourself/, /Between parts/, /same root cause/, /one grade, one verdict, and one published review/]) {
+  for (const rule of [/review the missing files yourself/, /Between parts/, /same root cause/, /one grade, one verdict, and one published review/]) {
     assert.match(all, rule);
   }
-  assert.match(read(".rulesync/subagents/code-reviewer.md"), /return only the part result/);
+  assert.match(read(".rulesync/subagents/code-reviewer.md"), /deliver only the part result/);
 });
 
 test("review-changes: partial needs a stated failure, and local use needs no scope", () => {
   const text = skill();
   assert.match(text, /because of a failure you can name \(a timeout, missing access/);
-  assert.match(text, /Size, tests, documentation, .* are not reasons for it/);
-  assert.match(text, /Size is a reason to split, never to skip/);
+  assert.match(text, /Size, tests, documentation, .* are not reasons for `partial`/);
   assert.doesNotMatch(text, /too (big|large) for one pass/);
-  assert.match(section(text, "Inputs"), /Without any of them, build the list yourself from the diff/);
+  assert.match(section(text, "Inputs"), /Otherwise the list is every file of the diff/);
+});
+
+test("review-changes: over the size limit the split is required, with or without subagents", () => {
+  const scope = section(skill(), "1. Load scope");
+  assert.match(scope, /Up to 3000 changed lines and 100 files\*\*: one pass by yourself, without parts or subagents/);
+  assert.match(scope, /Over either limit\*\*: you must split/);
+  assert.doesNotMatch(skill(), /as a guide/);
+  assert.match(parts(), /Without subagents\*\*: do the parts yourself, one after another/);
+  assert.match(parts(), /together they list every file exactly once/);
+});
+
+test("review-changes: full coverage and approve need every file read", () => {
+  const text = skill();
+  assert.match(text, /one unread file rules out both/);
+  assert.match(section(text, "2. Read before judging"), /open any file on the list that you have not opened\. Files you read for context are not on it/);
+  // A count the model reports about itself was rarely right.
+  assert.doesNotMatch(section(text, "Output"), /Files read:/);
+});
+
+test("review-changes: dependency source is located without scanning the disk", () => {
+  const context = section(skill(), "2. Read before judging");
+  assert.match(context, /Ask the build tool where it keeps packages, or read its configuration/);
+  assert.match(context, /hidden or ignored by git/);
+  assert.match(context, /never the whole disk or home directory/);
+});
+
+test("review-changes: the only reviewer writes the part result and concludes the review", () => {
+  const part = section(parts(), "Part mode");
+  assert.match(part, /\*\*Only reviewer\.\*\*.*points 2 and 3 do not apply.*also conclude and publish the review.*verdict line/);
+  assert.match(part, /When the caller names a path, write this JSON object there\. Otherwise return only the object/);
+  assert.match(part, /or `null` when no line fits/);
+  assert.match(read(".rulesync/subagents/code-reviewer.md"), /deliver the part result and the report/);
+});
+
+test("review-changes: missing files make the consolidation partial, and the review agrees with the verdict", () => {
+  assert.match(section(parts(), "Consolidation mode"), /lists files as `missing`, they are not covered: the verdict is `partial`, whatever you find/);
+  const publishing = section(parts(), "Publishing");
+  assert.match(publishing, /at most one review that agrees with it/);
+  assert.match(publishing, /only with `approve`; a `COMMENT` review that is not stars-only with `changes` or `partial`/);
+});
+
+test("review-changes: files are opened before their diff, and no step prints the whole patch", () => {
+  const scope = section(skill(), "1. Load scope");
+  assert.match(scope, /`git diff --numstat <range>`.* is your list\. Do not print the patch of the whole change/);
+  assert.doesNotMatch(scope, /git diff HEAD -- <path>|--stat\b/);
+  const reading = section(skill(), "2. Read before judging");
+  const open = reading.indexOf("**Open the files first**");
+  const diff = reading.indexOf("`git diff -U0 <range> -- <paths>`");
+  assert.ok(open > -1 && diff > open, "opening the files must come before the diff");
+  assert.match(parts(), /Start each part by opening its files, then diff only those files/);
+  assert.match(section(parts(), "Part mode"), /1\. Open every assigned file, then diff only those files/);
 });
