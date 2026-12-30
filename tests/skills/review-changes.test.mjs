@@ -1,0 +1,61 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+
+const root = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
+const read = (p) => readFileSync(join(root, p), "utf8");
+const skill = () => read(".rulesync/skills/review-changes/SKILL.md");
+
+function section(text, heading) {
+  const start = text.indexOf(`\n## ${heading}`);
+  assert.ok(start > -1, `missing section "${heading}"`);
+  const end = text.indexOf("\n## ", start + 1);
+  return text.slice(start, end === -1 ? undefined : end);
+}
+
+function fences(text, lang) {
+  return [...text.matchAll(new RegExp("```" + lang + "\\n([\\s\\S]*?)\\n```", "g"))].map((m) => m[1]);
+}
+
+test("review-changes: the output template ends with the verdict, right after Published", () => {
+  const [template] = fences(section(skill(), "Output"), "text");
+  const lines = template.split("\n");
+  assert.equal(lines.at(-1), "review-verdict: <approve | changes | partial>");
+  // Workflows parse this line: its forms must not change.
+  assert.equal(
+    lines.at(-2),
+    "Published: <review URL | approved | skipped (head already approved) | skipped (no new findings) | not requested>",
+  );
+});
+
+test("review-changes: one rule per verdict, partial first", () => {
+  const rows = section(skill(), "5. Grade and verdict")
+    .split("\n")
+    .filter((l) => l.startsWith("| `"));
+  assert.deepEqual(rows.map((r) => r.match(/^\| `(\w+)` \|/)[1]), ["partial", "changes", "approve"]);
+  assert.match(rows[1], /nothing new to publish/);
+  assert.match(rows[2], /Every file in scope was reviewed.*no finding is open.*re-review with nothing new/);
+  assert.match(skill(), /`low` finding that is only listed in the output does not change the grade or the verdict/);
+});
+
+test("review-changes: the verdict is never published", () => {
+  const publish = section(skill(), "6. Publish");
+  assert.doesNotMatch(publish, /review-verdict/);
+  assert.match(section(skill(), "Output"), /never write it in a review body, a comment, or a thread reply/);
+});
+
+test("review-changes: the stars-only fallback carries no other text", () => {
+  const publish = section(skill(), "6. Publish");
+  assert.match(publish, /--comment --body "★★★★★"/);
+  assert.match(publish, /automation reads any other text.* as a request for changes/);
+});
+
+test("code-reviewer and quality-cycle: an incomplete review is not an approval", () => {
+  const agent = read(".rulesync/subagents/code-reviewer.md");
+  assert.match(agent, /APPROVED when the whole scope was reviewed and no finding remains open/);
+  const [report] = fences(section(agent, "Report"), "text");
+  assert.equal(report.split("\n").at(-1), "review-verdict: <approve | changes | partial>");
+  assert.match(read(".rulesync/skills/quality-cycle/SKILL.md"), /`review-verdict: partial` is not an approval/);
+});

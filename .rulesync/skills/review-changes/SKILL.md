@@ -56,14 +56,24 @@ Severity: `critical` (data loss, security, broken deploy) · `high` (likely bug 
 - Verify bot and human claims alike. Do not repeat a claim just because someone made it.
 - **Cumulative coverage.** A PR too large for one pass may be reviewed across several passes. Every partial review you publish lists the changed areas (paths or path groups) it read and those it did not, in `Covered:` and `Not covered:` lines. A later pass may treat an area as covered when an earlier `viewer` review lists it as read, if that review was made on `pr.headSha`, or on an earlier head whose diff to `pr.headSha` a later `viewer` pass reviewed. That pass then reads only the areas no pass has covered. The review is **complete** when, together, the passes cover every changed file except the skipped ones (step 2.3) and no finding from those passes remains unresolved on the current head. Otherwise it stays **partial**. Never count an area as covered from a non-`viewer` review, a prose summary without the area named, or a review on a head whose later changes no pass has read.
 
-## 5. Grade
+## 5. Grade and verdict
 
-`★★★★★` means no material findings. Any lower grade must be justified by at least one finding.
+`★★★★★` means no material findings (`critical`, `high`, or `medium`). Any lower grade must be justified by at least one of them.
+
+A finding is **open** when it is material or posted on the PR, comes from this pass or an earlier `viewer` review, still holds on the current head, and is not settled (step 4). The verdict is the first row that fits:
+
+| Verdict | When |
+| --- | --- |
+| `partial` | Some file in scope was not reviewed, whatever the findings so far |
+| `changes` | At least one finding is open, new or already published, including when this pass has nothing new to publish |
+| `approve` | Every file in scope was reviewed (in one pass or cumulatively) and no finding is open, including a re-review with nothing new |
+
+A `low` finding that is only listed in the output does not change the grade or the verdict. If the user asked to post it, it is open: publish it as a `COMMENT` review, do not approve, and the verdict is `changes`.
 
 ## 6. Publish (PR + explicit request only)
 
 - **Partial coverage**: a review that is still partial never approves. Publish the grade as a `COMMENT` review whose body has the `Covered:` and `Not covered:` lines, even at 5 stars.
-- **5 stars** on a complete review (one pass or cumulative): `gh pr review <n> --approve`, adding `--body "<Ticket: line>"` when the ticket could not be loaded (skip if `viewer` already approved `pr.headSha`). If approving fails (for example on your own PR), fall back to `gh pr review <n> --comment --body "★★★★★"` (plus the `Ticket:` line, if any).
+- **5 stars** on a complete review (one pass or cumulative): `gh pr review <n> --approve`, adding `--body "<Ticket: line>"` when the ticket could not be loaded (skip if `viewer` already approved `pr.headSha`). If approving fails (for example on your own PR), fall back to `gh pr review <n> --comment --body "★★★★★"` (plus the `Ticket:` line, if any). Add nothing else to that body: automation reads any other text, even one sentence of praise or a summary, as a request for changes.
 - **Resolve your fixed threads** on a re-review: for each unresolved thread whose first comment is by `viewer` (a finding you posted earlier), when the current head fixes that finding, reply in the thread with one line naming the fixing commit and resolve it (`gh api graphql -f query='mutation($id:ID!){resolveReviewThread(input:{threadId:$id}){thread{isResolved}}}' -f id=<threadId>`, the id from `pr-context.sh`). Leave a thread open when the finding still holds, and never resolve a thread a person started. Do this also when nothing else is published.
 - **Nothing new**: when the grade is below 5 and every finding was already raised by `viewer` on the same effective diff, publish nothing.
 - **Below 5**: submit **one** review with every inline comment in a single API call:
@@ -90,6 +100,9 @@ Ticket: <ref> not loaded (needs <MCP server, tool, or CLI for the tracker>)
 1. [high] path:line - failure mode. Smallest fix: ...
 ...
 Published: <review URL | approved | skipped (head already approved) | skipped (no new findings) | not requested>
+review-verdict: <approve | changes | partial>
 ```
 
 Include the `Ticket:` line only when a referenced ticket could not be loaded. Keep the `Published:` line exactly in one of these forms: automation parses it.
+
+The verdict (step 5) is always the very last line of your output, for every target, published or not: exactly `review-verdict: approve`, `review-verdict: changes`, or `review-verdict: partial`, as plain text outside any code fence, with nothing after it. It belongs only to your output: never write it in a review body, a comment, or a thread reply.
