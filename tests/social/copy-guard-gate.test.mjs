@@ -176,6 +176,10 @@ test("--restore needs a new gate before the review, and marker --out starts a ne
   await reviewMain(["marker", body, "--out", b.path], { out: sink() });
   assert.deepEqual([read(b.report).status, read(b.report).attempts], ["correcting", {}]);
   for (const command of ["upload", "issue-body", "revision-comment"]) await assert.rejects(review(b, command), /copy guard gate is correcting/, command);
+  const waiting = readFileSync(b.report);
+  rmSync(b.report); // The documented way out when the copy-guard skill is not installed.
+  await review(b, "issue-body");
+  writeFileSync(b.report, waiting);
   const both = read(b.path);
   writeFileSync(b.path, JSON.stringify({ ...both, items: both.items.filter(({ id }) => id === "a") }));
   assert.equal(run(b, "--gate").code, 0);
