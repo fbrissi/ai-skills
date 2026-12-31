@@ -21,7 +21,7 @@
 // another headline of the batch is an error.
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { GUARD_REPORT, TEXT_LIMITS, UNSCHEDULED_PLATFORMS, composeText, failedItemErrors, guardedCopyHash, isMain, loadManifest, readProfileConfig, replyText, resolveMediaPath, saveManifest, textLength } from "./social-manifest.mjs";
+import { GUARD_REPORT, TEXT_LIMITS, UNSCHEDULED_PLATFORMS, composeText, failedItemErrors, guardedCopyHash, isMain, loadManifest, readGuardReport, readProfileConfig, replyText, resolveMediaPath, saveManifest, textLength } from "./social-manifest.mjs";
 
 const EMOJI = "\\p{Extended_Pictographic}";
 
@@ -300,7 +300,7 @@ function itemSpecFields(item, manifestDir) {
   if (!item.spec || !manifestDir) return [];
   const path = resolveMediaPath(manifestDir, item.spec);
   if (!path || !existsSync(path)) return [["spec", null]];
-  return specFields(JSON.parse(readFileSync(path, "utf8")));
+  return specFields(loadManifest(path));
 }
 
 
@@ -647,7 +647,8 @@ const emptyFlag = (value) => value === undefined || !value.trim() || value.start
 
 /**
  * After an operational error the last report no longer describes the batch: keeps its counts, but as "correcting" and
- * with the error, so nothing reads an earlier "passed" as current. A report that cannot be read is left for a person.
+ * with the error, so nothing reads an earlier "passed" as current. A "failed" batch stays "failed". A report that cannot
+ * be read is left for a person.
  */
 function recordGateError(argv, message) {
   const path = flagValue(argv, "manifest");
@@ -660,11 +661,10 @@ function recordGateError(argv, message) {
       return null;
     }
   };
-  const earlier = existsSync(reportPath) ? read(reportPath) : {};
-  if (!earlier) return;
+  const earlier = existsSync(reportPath) ? readGuardReport(reportPath) : {};
   const manifest = read(path);
   const { content_sha256, ...report } = { schema: GUARD_REPORT_SCHEMA, status: "correcting", platform: manifest?.platform ?? null, batch_id: manifest?.batch_id ?? null, max_corrections: MAX_CORRECTIONS, rejected: [], failed_items: [], attempts: {}, ...earlier };
-  saveManifest(reportPath, { ...report, status: "correcting", passed: [], error: message });
+  saveManifest(reportPath, { ...report, status: earlier.status === "failed" ? "failed" : "correcting", passed: [], error: message });
 }
 
 export function main(argv, io = {}) {
@@ -711,7 +711,7 @@ function run(argv, { out = process.stdout, readStdin = () => readFileSync(0, "ut
     const check = (batch) => checkManifest(batch, { ...options, manifestDir, examples, history, headlineOverlap: guard.headline_overlap ?? HEADLINE_OVERLAP });
     if (argv.includes("--gate")) {
       const reportPath = join(manifestDir, GUARD_REPORT);
-      const earlier = existsSync(reportPath) ? loadManifest(reportPath) : {};
+      const earlier = existsSync(reportPath) ? readGuardReport(reportPath) : {};
       assertItemIds(manifest);
       const review = value("review") ? reviewFindings(loadManifest(value("review")), manifest) : [];
       const gate = gateManifest(manifest, { check, review, attempts: earlier.batch_id === manifest.batch_id ? earlier.attempts : {}, maxCorrections: correctionLimit(value("max-corrections"), config) });

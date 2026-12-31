@@ -49,8 +49,15 @@ node <skill-dir>/scripts/copy-guard.mjs --manifest <batch-dir>/manifest.json --p
 |---|---|---|
 | 0 | every item left in `items` passes | do step 2, then the review |
 | 1 | the `CORRECT` items were rejected | correct all of them now (step 3), then run the gate again |
-| 2 | operational error: manifest, profile, findings file, flag, or an error that names no item | stop and report the message; do not retry |
+| 2 | operational error: manifest, profile, findings file, flag, or an error that names no item | see Errors below; never retry without a fix |
 | 3 | every item failed | stop: report a failure, open no review |
+
+Errors (exit 2): the message says what is wrong.
+
+- It names a file or value you wrote (the manifest, a spec, the findings file, an item id, a flag): fix it and run the gate again, at most twice in the run, then stop and report.
+- The profile, the environment, or an unreadable `copy-guard.json`: stop and report. Only a person deletes an unreadable `copy-guard.json`, because the counts of corrections go with it, and then runs the gate again.
+
+Rules:
 
 - Each run uses one attempt of every item it rejects, so correct before running it again; use step 1 without `--gate` to look without counting.
 - An item gets `max_corrections` corrections. Rejected again after the last one, it moves from `items` to `failed_items` in the manifest, and the gate goes on with the others.
@@ -58,9 +65,10 @@ node <skill-dir>/scripts/copy-guard.mjs --manifest <batch-dir>/manifest.json --p
 - Never raise the limit, disable a rule, or edit `failed_items` or `copy-guard.json` to get an item through.
 - An adjust run can bring a failed item back: `copy-guard.mjs --manifest <manifest> --restore <id>` returns its draft to `items`. The batch's approval returns to pending. Correct the item, render its media when missing, and run the gate; the review is refused until the gate passes.
 - Copy or specs changed after the gate passed need a new gate: the review compares them with `content_sha256`.
+- Recover a batch that stopped with items and no review issue: fix the cause, run `--gate` again (the counts are kept), finish the corrections, and go on to validation and the review.
 - Recover a batch in which every item failed (`items: []`): `--restore` the items to work on and run the gate, or, when it has no review issue, delete or move its directory and generate it again.
 
-The result is in `<batch-dir>/copy-guard.json`, for automation: `{schema: "social-copy-guard-report/v1", status: "passed" | "correcting" | "failed", platform, batch_id, max_corrections, passed: [<id>], rejected: [{id, corrections_left, failures}], failed_items: [{id, type, date, corrections, at, failures}], attempts, content_sha256, error}`, where `failures` is `[{where, rule, reason, excerpt}]` and `rule` is a stable id for the checker's rules. `content_sha256` identifies the checked copy. `error` is there only after an exit 2, with `status: "correcting"`.
+The result is in `<batch-dir>/copy-guard.json`, for automation: `{schema: "social-copy-guard-report/v1", status: "passed" | "correcting" | "failed", platform, batch_id, max_corrections, passed: [<id>], rejected: [{id, corrections_left, failures}], failed_items: [{id, type, date, corrections, at, failures}], attempts, content_sha256, error}`, where `failures` is `[{where, rule, reason, excerpt}]` and `rule` is a stable id for the checker's rules. `content_sha256` identifies the checked copy. `error` is there only after an exit 2; `status` is then `correcting`, or stays `failed`. `platform` and `batch_id` are `null` when the manifest could not be read and there was no earlier report.
 
 ## Output
 

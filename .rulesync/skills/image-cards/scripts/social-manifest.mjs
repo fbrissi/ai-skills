@@ -556,6 +556,18 @@ export function validateManifest(manifest, { manifestDir = ".", checkFiles = tru
 /** Result of the copy guard's gate, written next to the manifest. */
 export const GUARD_REPORT = "copy-guard.json";
 
+/** The gate's report. One that cannot be read stops everything: its counts are lost, so a person decides to start over. */
+export function readGuardReport(path) {
+  let report = null;
+  try {
+    report = JSON.parse(readFileSync(path, "utf8"));
+  } catch {
+    // Same message as a report that is not an object.
+  }
+  if (!report || typeof report !== "object" || Array.isArray(report)) throw new ManifestError(`${path}: unreadable copy guard report; a person must delete this file and run copy-guard.mjs --gate again`);
+  return report;
+}
+
 /**
  * Items the copy guard rejected for good live in failed_items, never in items, so nothing that walks the items can
  * approve or publish them. An id in both lists is refused. The messages do not start with the id: publishers drop
