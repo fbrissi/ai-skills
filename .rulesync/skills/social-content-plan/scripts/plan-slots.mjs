@@ -3,7 +3,7 @@
 // publication slots of the next batch, and optionally writes a skeleton manifest for the agent to fill.
 // Usage: plan-slots.mjs --profile <profile.md> --platform <facebook|instagram|youtube|linkedin|x|threads>
 //        [--start YYYY-MM-DD] [--days N] [--now ISO] [--init <batch-dir>] [--previous <manifest.json> ...]
-//        [--themes-from <manifest.json of another platform's batch>]
+//        [--themes-from <manifest.json of another platform's batch>] [--learnings <learnings.json>]
 // YouTube long-form: platforms.youtube.long_form {days, times, per_batch} adds "video" slots at their own cadence
 // besides the Shorts slots. X: platforms.x.link_in_reply sets options.link_in_reply on every item.
 // Default start: the Monday after --now in the profile's time zone; default window: 7 days.
@@ -12,9 +12,12 @@
 // --previous takes one or more manifests (a list, or repeated). With several, the voice continues from the latest one
 // of this platform, and all of them, of any platform, are the history of the pains and structures already used.
 // With story or pains in the Parameters, each slot also gets a pain, the strength that answers it, and a structure.
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+// --learnings (from social-memory.mjs learnings) ranks them by result when story.selection.order is "performance"; a
+// missing or unreadable file is a warning, and the plan goes on without it.
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { assignVoices, isMain, lastVoice, loadManifest, localIso, PLATFORM_TYPES, profileScreens, publishingMode, readProfileConfig, readProfileFacts, storyProfile, ttsConfig, UNSCHEDULED_PLATFORMS, zoneOffset } from "./social-manifest.mjs";
+import { activeLearnings, cleanLearnings, isoWeek, learningsErrors, memoryConfig } from "./social-memory.mjs";
 import { planStory } from "./story-plan.mjs";
 
 const WEEKDAYS = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
@@ -107,18 +110,22 @@ export function slotTypes(slots, formats) {
 }
 
 /** Pain, strength, and structure of each slot when the profile has story or pains, or null. Profile errors stop the plan. */
-function storyFor(config, settings, slots, { facts, previous, warnings }) {
+function storyFor(config, settings, slots, { facts, previous, warnings, learnings }) {
   const story = storyProfile(config, { facts });
   if (story.errors.length) throw new PlanError(`invalid story parameters in the profile:\n- ${story.errors.join("\n- ")}`);
+  if (learnings && !story.declared) warnings.push("learnings ignored: the profile has no story or pains");
+  else if (learnings && story.selection.order !== "performance") warnings.push(`learnings ignored: story.selection.order is ${JSON.stringify(story.selection.order)}, not "performance"`);
   if (!story.declared) return null;
   if (settings.audiences !== null && (!Array.isArray(settings.audiences) || !settings.audiences.length || settings.audiences.some((name) => typeof name !== "string" || !name.trim()))) throw new PlanError("platforms.<platform>.audiences must be a list of segments");
   const types = slotTypes(slots, settings.formats);
-  const result = planStory(slots.map((slot, index) => ({ ...slot, type: types[index] })), story, { audiences: settings.audiences, previous, facts });
+  const memory = memoryConfig(config);
+  const active = learnings && slots.length ? activeLearnings(learnings, { week: isoWeek(slots[0].date), config: memory, known: { pain: story.pains.map((pain) => pain.id), structure: Object.keys(story.structures) } }) : null;
+  const result = planStory(slots.map((slot, index) => ({ ...slot, type: types[index] })), story, { audiences: settings.audiences, previous, facts, learnings: active, exploreShare: memory.explore_share });
   warnings.push(...result.warnings);
   return result;
 }
 
-export function planSlots(config, platform, { now = new Date(), start = null, days = 7, previousVoice = null, previous = [], facts = null } = {}) {
+export function planSlots(config, platform, { now = new Date(), start = null, days = 7, previousVoice = null, previous = [], facts = null, learnings = null } = {}) {
   const settings = platformSettings(config, platform);
   const first = start ?? nextMonday(now, settings.timezone);
   const skipped = [];
@@ -133,7 +140,7 @@ export function planSlots(config, platform, { now = new Date(), start = null, da
   const hooks = settings.hooks.filter((hook) => hook.date >= first && hook.date <= end);
   const warnings = [];
   if (platform === "facebook" && limited.some((slot) => Date.parse(slot.publish_at) - now.getTime() > 30 * 24 * 3600 * 1000)) warnings.push("some slots are more than 30 days ahead; Facebook cannot schedule them yet");
-  const story = storyFor(config, settings, limited, { facts, previous, warnings });
+  const story = storyFor(config, settings, limited, { facts, previous, warnings, learnings });
   return {
     platform,
     timezone: settings.timezone,
@@ -203,7 +210,7 @@ export function skeletonManifest(plan, { profile = null, generator = null, now =
     credits: null,
     synthetic_media: false,
     sources: [],
-    ...Object.fromEntries(["pain", "strength", "structure"].filter((key) => slot[key]).map((key) => [key, slot[key]])),
+    ...Object.fromEntries(["pain", "strength", "structure", "selection"].filter((key) => slot[key]).map((key) => [key, slot[key]])),
     ...(plan.defaults.link_in_reply ? { options: { link_in_reply: true } } : {}),
   }));
   return {
@@ -221,6 +228,19 @@ export function skeletonManifest(plan, { profile = null, generator = null, now =
     review: { issue_number: null, issue_url: null, revision: 1, drive_root_id: null, drive_run_folder: null, history: [] },
     state: {},
   };
+}
+
+/** The learnings file, or null with a warning when it is missing or unreadable: the plan never stops for it. */
+export function readLearnings(path, warnings) {
+  try {
+    const doc = JSON.parse(readFileSync(path, "utf8"));
+    const errors = learningsErrors(doc);
+    if (!errors.length) return cleanLearnings(doc);
+    warnings.push(`planned without learnings: ${path}: ${errors.join("; ")}`);
+  } catch (error) {
+    warnings.push(`planned without learnings: ${error.message}`);
+  }
+  return null;
 }
 
 /** Every value of a flag: a list after it, and each time it is repeated. */
@@ -246,14 +266,17 @@ export function main(argv, { out = process.stdout } = {}) {
     return index >= 0 ? argv[index + 1] : undefined;
   };
   if (!value("profile") || !value("platform")) {
-    process.stderr.write("usage: plan-slots.mjs --profile <profile.md> --platform <name> [--start YYYY-MM-DD] [--days N] [--now ISO] [--init <batch-dir>] [--previous <manifest.json> ...] [--themes-from <manifest.json>]\n");
+    process.stderr.write("usage: plan-slots.mjs --profile <profile.md> --platform <name> [--start YYYY-MM-DD] [--days N] [--now ISO] [--init <batch-dir>] [--previous <manifest.json> ...] [--themes-from <manifest.json>] [--learnings <learnings.json>]\n");
     return 2;
   }
   try {
     const config = readProfileConfig(value("profile"));
     const now = value("now") ? new Date(value("now")) : new Date();
     const previous = flagValues(argv, "previous").map(loadManifest);
-    const plan = planSlots(config, value("platform"), { now, start: value("start") ?? null, days: Number(value("days") ?? 7), previousVoice: previousVoiceOf(previous, value("platform")), previous, facts: readProfileFacts(value("profile")) });
+    const notes = [];
+    const learnings = value("learnings") ? readLearnings(value("learnings"), notes) : null;
+    const plan = planSlots(config, value("platform"), { now, start: value("start") ?? null, days: Number(value("days") ?? 7), previousVoice: previousVoiceOf(previous, value("platform")), previous, facts: readProfileFacts(value("profile")), learnings });
+    plan.warnings.unshift(...notes);
     if (value("themes-from")) plan.themes = batchThemes(loadManifest(value("themes-from")));
     if (value("init")) {
       const dir = value("init");

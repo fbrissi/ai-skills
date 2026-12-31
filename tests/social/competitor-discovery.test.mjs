@@ -25,6 +25,7 @@ import {
   updateRegistry,
   webCandidates,
 } from "../../.rulesync/skills/competitor-watch/scripts/discover.mjs";
+import { registryErrors } from "../../shared/scripts/social-memory.mjs";
 import { fakeFetch, json, NOW, sink, tempDir } from "./helpers.mjs";
 
 const raw = (name) => readFileSync(new URL(`./fixtures/competitor-watch/discovery/${name}`, import.meta.url), "utf8");
@@ -266,6 +267,7 @@ test("registry: joins above the threshold, keeps evidence and first seen, decays
   assert.equal(first.registry.competitors.find((c) => c.name === "Viajante").status, "candidate");
 
   const later = new Date(NOW.getTime() + 10 * 86400000);
+  assert.deepEqual(registryErrors(JSON.parse(JSON.stringify(first.registry))), [], "the memory accepts what discovery writes");
   const again = updateRegistry(first.registry, [strongCandidate({ evidence: [{ source: "x", url: "https://x.com/acmenotas/status/9", at: later.toISOString(), text: "nfs-e" }] })], { config: cfg, claims: CLAIMS, now: later });
   const acme2 = again.registry.competitors.find((c) => c.name === "Acme Notas");
   assert.equal(acme2.first_seen, NOW.toISOString());
