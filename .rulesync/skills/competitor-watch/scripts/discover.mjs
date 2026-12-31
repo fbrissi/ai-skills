@@ -12,7 +12,7 @@ import { lookup } from "node:dns/promises";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { BlockList, isIP } from "node:net";
 import { dirname, join } from "node:path";
-import { cleanEntry, cleanName } from "./competitive-brief.mjs";
+import { cleanEntry, cleanName, nameKey } from "./competitive-brief.mjs";
 import { excerpt, getJson, hostOf, isMain, listMatches, localDate, norm, qs, readProfile, watchConfig, DEFAULT_GRAPH_VERSION } from "./competitor-watch.mjs";
 
 const DAY = 86400000;
@@ -483,6 +483,9 @@ export function updateRegistry(previous, found, { config, claims, now }) {
   const seenKeys = new Set(found.flatMap((c) => c.keys));
   const old = (previous?.competitors ?? []).map((entry) => ({ ...entry, keys: [...entry.keys], handles: { ...entry.handles }, evidence: [...entry.evidence] }));
   const entries = mergeCandidates([...old, ...found.map((c) => ({ ...c, first_seen: at }))].map(cleanEntry).filter((entry) => entry.keys.length));
+  // The strict form may hold nothing of a name made of symbols only: a pin is also recognized in what was found.
+  const pinnedNames = new Set(config.competitors.map((c) => nameKey(c.name)));
+  const pinnedKeys = new Set(found.filter((c) => c.name && pinnedNames.has(nameKey(c.name))).flatMap((c) => c.keys));
   const terms = nicheTerms(config, claims);
   const horizon = now.getTime() - d.stale_days * DAY;
   const added = [];
@@ -497,7 +500,7 @@ export function updateRegistry(previous, found, { config, claims, now }) {
     Object.assign(entry, scoreCandidate(entry, { config, terms, now }));
     entry.confidence = entry.score;
     const lastSeen = new Date(entry.last_seen ?? entry.first_seen).getTime();
-    const pinned = config.competitors.some((c) => norm(c.name) === norm(entry.name) || (c.site && entry.domain && hostOf(c.site) === entry.domain) || Object.entries(c.handles ?? {}).some(([n, h]) => entry.keys.includes(`${n}:${norm(String(h).replace(/^@/, ""))}`)));
+    const pinned = entry.keys.some((k) => pinnedKeys.has(k)) || config.competitors.some((c) => nameKey(c.name) === nameKey(entry.name) || (c.site && entry.domain && hostOf(c.site) === entry.domain) || Object.entries(c.handles ?? {}).some(([n, h]) => entry.keys.includes(`${n}:${norm(String(h).replace(/^@/, ""))}`)));
     let status;
     let reason = null;
     if (listMatches(config.deny, entry)) [status, reason] = ["denied", "deny list"];

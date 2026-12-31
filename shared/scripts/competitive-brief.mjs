@@ -110,7 +110,7 @@ const size = (text) => Array.from(text).length;
 const cut = (value, max) => (typeof value === "string" ? Array.from(plain(value)).slice(0, max).join("").trim() || null : null);
 const within = (value, max) => typeof value === "string" && plain(value).length > 0 && size(plain(value)) <= max;
 
-const DOMAIN = /^(?=.{4,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{1,62}$/;
+const DOMAIN = /^(?=.{4,253}$)([a-z0-9_]([a-z0-9_-]{0,61}[a-z0-9_])?\.)+[a-z][a-z0-9-]{1,62}$/;
 const FORMAT = /^[a-z][a-z0-9_-]{0,29}$/;
 const SLUG = /^[\w.-]{1,40}$/;
 const TOKEN = /^inbox:[^\s`"'|<>()[\]\\]{1,500}$/;
@@ -121,6 +121,9 @@ export function cleanName(text) {
   const words = plain(text).replace(/[^\p{L}\p{M}\p{N} .,&'’+!/:@°ºª®™·–—-]+/gu, " ").replace(/^[^\p{L}\p{N}]+/u, "").split(/\s+/).slice(0, 8).join(" ");
   return cut(words, 60);
 }
+
+/** The form in which two names are compared: the profile writes "Acme (BR)" and the registry keeps "Acme BR". */
+export const nameKey = (name) => norm(cleanName(name) ?? name);
 
 /** A handle of a network, or null. */
 export function cleanHandle(network, handle) {

@@ -412,3 +412,23 @@ test("Q3: cleaning a name twice changes nothing, and long styled text never spoi
   assert.equal(registry.competitors.length, 6);
   assert.deepEqual(registryErrors(JSON.parse(JSON.stringify(registry)), NOW), []);
 });
+
+test("Q1: denied and pinned names match whatever punctuation the registry leaves out, with and without social_memory", () => {
+  for (const social_memory of [undefined, { drive_folder: "Acme/memory" }]) for (const name of ["Acme (BR)", "Acme?", "Acme_Notas", "Acme | Notas #1", "🚀 Acme", "Ácme [oficial]"]) {
+    const denied = watchConfig({ ...params({ deny: [name] }), social_memory });
+    const first = updateRegistry(null, [page(name, 1)], { config: denied, claims: CLAIMS, now: NOW }).registry;
+    assert.deepEqual(first.competitors.map((entry) => entry.status), ["denied"], name);
+    const again = updateRegistry(first, [], { config: denied, claims: CLAIMS, now: NOW }).registry;
+    assert.deepEqual(again.competitors.map((entry) => entry.status), ["denied"], name);
+    assert.deepEqual(effectiveCompetitors(denied, { competitors: [{ ...first.competitors[0], status: "active" }] }).filter((entry) => entry.origin === "discovered"), [], name);
+
+    const pinned = watchConfig({ ...params({ competitors: [{ name }] }), social_memory });
+    const watched = updateRegistry(null, [page(name, 1)], { config: pinned, claims: CLAIMS, now: NOW }).registry;
+    assert.deepEqual(watched.competitors.map((entry) => entry.status), ["pinned"], name);
+    assert.deepEqual(effectiveCompetitors(pinned, { competitors: [{ ...watched.competitors[0], status: "active" }] }).map((entry) => entry.name), [name]);
+  }
+  const symbols = watchConfig(params({ competitors: [{ name: "???" }] }));
+  assert.equal(updateRegistry(null, [page("???", 1)], { config: symbols, claims: CLAIMS, now: NOW }).registry.competitors[0].status, "pinned");
+  const odd = watchConfig(params({ deny: ["my_shop.example"] }));
+  assert.equal(updateRegistry(null, [page("Shop", 1, { domain: "my_shop.example" })], { config: odd, claims: CLAIMS, now: NOW }).registry.competitors[0].status, "denied");
+});
