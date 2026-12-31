@@ -12,7 +12,7 @@
 // 3 the review issues or the memory could not be read, or the memory could not be written.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
-import { missingCredentials, PLATFORMS, ReadError, secretsOf } from "./platform-metrics.mjs";
+import { missingCredentials, PLATFORMS, ReadError, scopesOf, secretsOf } from "./platform-metrics.mjs";
 import { itemLearnings } from "./social-learned.mjs";
 import { isMain, isPublished, loadManifest, readProfileConfig } from "./social-manifest.mjs";
 import { decodeMarker } from "./social-marker.mjs";
@@ -172,21 +172,30 @@ export async function issueManifests({ repo, token, label, now, fetchImpl, api =
 
 // ---------- reading ----------
 
-/** Results by post id, and why the platform was skipped, when it was. */
+/**
+ * Results by post id, and why posts were skipped with the platform: no credential, a refused token, or no permission
+ * for anything. A permission error on some posts only is a failure of those posts.
+ */
 async function readPlatform(platform, posts, { env, fetchImpl, now, paidReads }) {
-  const { read, scopes, paid } = PLATFORMS[platform];
-  const skip = (reason, needs) => ({ results: new Map(), warnings: [], skipped: { platform, posts: posts.length, reason, needs } });
-  if (paid && !paidReads.includes(platform)) return skip("this platform charges for each post read; it is off unless the profile allows it", [`social_results.paid_reads: ["${platform}"]`]);
+  const { read, paid } = PLATFORMS[platform];
+  const scopes = scopesOf(platform, posts);
+  const skip = (reason, needs, count = posts.length) => ({ platform, posts: count, reason, needs });
+  const none = (skipped) => ({ results: new Map(), warnings: [], skipped });
+  if (paid && !paidReads.includes(platform)) return none(skip("this platform charges for each post read; it is off unless the profile allows it", [`social_results.paid_reads: ["${platform}"]`]));
   const missing = missingCredentials(platform, env);
-  if (missing.length) return skip(`not set: ${missing.join(", ")}`, [...missing, ...scopes]);
-  const ctx = { env, fetchImpl, now, secrets: secretsOf(env), warnings: [], paid: {} };
+  if (missing.length) return none(skip(`not set: ${missing.join(", ")}`, [...missing, ...scopes]));
+  const ctx = { env, fetchImpl, now, secrets: secretsOf(env), warnings: [], paid: {}, stop: null };
+  let results;
   try {
-    return { results: await read(posts, ctx), warnings: ctx.warnings, paid: ctx.paid };
+    results = await read(posts, ctx);
   } catch (error) {
     if (!(error instanceof ReadError)) throw error;
-    if (error.kind === "auth") return { ...skip(`credential or scope refused: ${error.message}`, scopes), paid: ctx.paid };
-    return { results: new Map(posts.map((post) => [post.id, { error: error.message }])), warnings: ctx.warnings, paid: ctx.paid };
+    results = new Map(posts.map((post) => [post.id, { error: error.message, kind: error.kind }]));
   }
+  const anyRead = [...results.values()].some((result) => result.metrics);
+  const refused = [...results].filter(([, { kind }]) => kind === "token" || (kind === "scope" && !anyRead));
+  for (const [id] of refused) results.delete(id);
+  return { results, scopes, warnings: ctx.warnings, paid: ctx.paid, skipped: refused.length ? skip(`credential or scope refused: ${refused[0][1].error}`, scopes, refused.length) : null };
 }
 
 /** Lift over the median of the same platform and format, among readings of the same age. */
@@ -231,7 +240,7 @@ export async function collect(posts, { recorded, conversions, env, fetchImpl, no
   for (const platform of Object.keys(PLATFORMS)) {
     const group = readable.filter((post) => post.platform === platform);
     if (!group.length) continue;
-    const { results, skipped, warnings, paid } = await readPlatform(platform, group, { env, fetchImpl, now, paidReads });
+    const { results, scopes, skipped, warnings, paid } = await readPlatform(platform, group, { env, fetchImpl, now, paidReads });
     if (skipped) report.skipped_platforms.push(skipped);
     if (paid && Object.keys(paid).length) report.paid[platform] = paid;
     report.warnings.push(...warnings);
@@ -239,7 +248,7 @@ export async function collect(posts, { recorded, conversions, env, fetchImpl, no
       const result = results.get(post.id);
       if (!result) continue;
       if (result.error) {
-        report.failed.push({ id: post.id, reading_days: post.reading_days, reason: result.error });
+        report.failed.push({ id: post.id, reading_days: post.reading_days, reason: result.error, ...(result.kind === "scope" ? { needs: scopes } : {}) });
         continue;
       }
       const { platform: network, status, post_id, week: publishedWeek, campaign, source, ...kept } = post;

@@ -325,3 +325,31 @@ test("the plan records the learnings of each item, and the review issue says wha
   assert.doesNotMatch(issueBody(before), /O que aprendemos/);
   assert.deepEqual(validateManifest(before, { ...options, now: new Date("2026-11-27T15:00:00Z") }), []);
 });
+
+const igFull = (views) => metaData({ views, likes: 1, comments: 1, shares: 1, saved: 1 });
+const metaError = (code, status = 400) => () => json({ error: { message: `(#${code}) refused`, code } }, status);
+
+test("a refused post or type fails alone; a refused token skips what is left and keeps what was read", async () => {
+  const photos = batch("instagram", ["1", "2", "3"].map((id) => post(`p${id}`, "photo", id)));
+  const answer = (answers) => [["/insights", (url) => answers[url.pathname.split("/")[2]]()]];
+  const good = () => igFull(5);
+  const scope = await run([photos], { env: TOKENS, routes: answer({ 1: good, 2: metaError(10, 403), 3: good }) });
+  assert.deepEqual(scope.result.results.map(({ id }) => id), ["instagram:p1", "instagram:p3"]);
+  assert.deepEqual(scope.result.failed.map(({ id, needs }) => [id, needs.includes("instagram_manage_insights")]), [["instagram:p2", true]]);
+  assert.deepEqual(scope.result.skipped_platforms, []);
+  const token = await run([photos], { env: TOKENS, routes: answer({ 1: good, 2: metaError(190) }) });
+  assert.deepEqual(token.result.results.map(({ id }) => id), ["instagram:p1"]);
+  assert.deepEqual(token.result.skipped_platforms.map(({ platform, posts }) => [platform, posts]), [["instagram", 2]]);
+  assert.deepEqual([token.calls.length, token.result.failed], [2, []], "nothing is called with a refused token again");
+  const none = await run([photos], { env: TOKENS, routes: answer({ 1: metaError(10), 2: metaError(200), 3: metaError(10) }) });
+  assert.deepEqual([none.result.skipped_platforms[0].posts, none.result.failed], [3, []]);
+
+  const linkedin = batch("linkedin", [post("a", "post", "urn:li:share:1"), post("b", "video", "urn:li:ugcPost:2")]);
+  const stats = { impressionCount: 1, likeCount: 0, commentCount: 0, shareCount: 0, clickCount: 0 };
+  const types = await run([linkedin], { env: TOKENS, routes: [["ugcPosts=", () => json({ message: "no access" }, 403)], ["shares=", { elements: [{ share: "urn:li:share:1", totalShareStatistics: stats }] }]] });
+  assert.deepEqual([types.result.results.map(({ id }) => id), types.result.failed.map(({ id }) => id)], [["linkedin:a"], ["linkedin:b"]]);
+
+  const facebook = (...posts) => run([batch("facebook", posts)], { env: { ...TOKENS, FACEBOOK_PAGE_ACCESS_TOKEN: undefined } });
+  const needs = async (...posts) => (await facebook(...posts)).result.skipped_platforms[0].needs.includes("pages_manage_engagement");
+  assert.deepEqual([await needs(post("r", "reel", "9")), await needs(post("p", "photo", "1_9"))], [true, false]);
+});
