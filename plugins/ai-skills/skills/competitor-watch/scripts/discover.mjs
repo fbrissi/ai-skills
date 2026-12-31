@@ -12,6 +12,7 @@ import { lookup } from "node:dns/promises";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { BlockList, isIP } from "node:net";
 import { dirname, join } from "node:path";
+import { cleanEntry, cleanName } from "./competitive-brief.mjs";
 import { excerpt, getJson, hostOf, isMain, listMatches, localDate, norm, qs, readProfile, watchConfig, DEFAULT_GRAPH_VERSION } from "./competitor-watch.mjs";
 
 const DAY = 86400000;
@@ -481,7 +482,7 @@ export function updateRegistry(previous, found, { config, claims, now }) {
   const at = now.toISOString();
   const seenKeys = new Set(found.flatMap((c) => c.keys));
   const old = (previous?.competitors ?? []).map((entry) => ({ ...entry, keys: [...entry.keys], handles: { ...entry.handles }, evidence: [...entry.evidence] }));
-  const entries = mergeCandidates([...old, ...found.map((c) => ({ ...c, first_seen: at }))]);
+  const entries = mergeCandidates([...old, ...found.map((c) => ({ ...c, first_seen: at }))].map(cleanEntry).filter((entry) => entry.keys.length));
   const terms = nicheTerms(config, claims);
   const horizon = now.getTime() - d.stale_days * DAY;
   const added = [];
@@ -490,9 +491,9 @@ export function updateRegistry(previous, found, { config, claims, now }) {
     const wasActive = entry.status === "active";
     if (entry.keys.some((k) => seenKeys.has(k))) entry.last_seen = at;
     entry.first_seen = entry.first_seen ?? at;
-    entry.evidence = entry.evidence.filter((e) => new Date(e.at).getTime() >= horizon).sort((a, b) => String(b.at).localeCompare(String(a.at))).slice(0, EVIDENCE_CAP);
+    entry.evidence = entry.evidence.filter((e) => new Date(e.at).getTime() >= horizon && new Date(e.at).getTime() <= now.getTime() + DAY).sort((a, b) => String(b.at).localeCompare(String(a.at))).slice(0, EVIDENCE_CAP);
     entry.id = entry.id ?? entry.keys.find((k) => k.startsWith("domain:")) ?? entry.keys[0];
-    entry.name = entry.name ?? entry.id;
+    entry.name = entry.name ?? cleanName(entry.id) ?? "unknown";
     Object.assign(entry, scoreCandidate(entry, { config, terms, now }));
     entry.confidence = entry.score;
     const lastSeen = new Date(entry.last_seen ?? entry.first_seen).getTime();
@@ -526,7 +527,8 @@ export function updateRegistry(previous, found, { config, claims, now }) {
   const keep = entries.filter((e) => e.status === "active" || e.status === "pinned" || e.status === "denied" || new Date(e.last_seen ?? e.first_seen).getTime() >= now.getTime() - 2 * d.stale_days * DAY);
   keep.sort((a, b) => (a.status === "active" ? 0 : 1) - (b.status === "active" ? 0 : 1) || b.score - a.score);
   const change = { at, added: added.map((e) => ({ name: e.name, confidence: e.confidence })), dropped: dropped.map(({ entry, reason }) => ({ name: entry.name, reason })) };
-  const history = [...(previous?.history ?? []), change].slice(-20);
+  const named = (list) => (list ?? []).map((item) => ({ ...item, name: cleanName(item.name) })).filter((item) => item.name);
+  const history = [...(previous?.history ?? []).map((entry) => ({ ...entry, added: named(entry.added), dropped: named(entry.dropped) })), change].slice(-20);
   return { registry: { schema_version: 1, updated_at: at, competitors: keep, history }, added: change.added, dropped: change.dropped };
 }
 

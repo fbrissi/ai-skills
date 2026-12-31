@@ -8,7 +8,7 @@
 //   social-manifest.mjs text <manifest.json> [--item <id>]
 //   social-manifest.mjs config <profile.md> [--platform <name>] [--key <dotted.path>]
 import { execFileSync } from "node:child_process";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, realpathSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { dirname, extname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -535,6 +535,7 @@ export function validateManifest(manifest, { manifestDir = ".", checkFiles = tru
   const ids = new Map();
   for (const item of manifest.items) ids.set(item.id, (ids.get(item.id) ?? 0) + 1);
   for (const [id, count] of ids) if (count > 1) errors.push(`duplicate item id: ${id}`);
+  errors.push(...failedItemErrors(manifest));
   for (const item of manifest.items) errors.push(...itemRuleErrors(item, platform, { manifestDir, checkFiles, now, forPublish, language: manifest.language }));
   for (const item of manifest.items) {
     for (const story of item.with_stories ?? []) {
@@ -550,6 +551,44 @@ export function validateManifest(manifest, { manifestDir = ".", checkFiles = tru
   }
   if (forPublish) errors.push(...approvalErrors(manifest));
   return errors;
+}
+
+/** Result of the copy guard's gate, written next to the manifest. */
+export const GUARD_REPORT = "copy-guard.json";
+
+/** The gate's report. One that cannot be read stops everything: its counts are lost, so a person decides to start over. */
+export function readGuardReport(path) {
+  let report = null;
+  try {
+    report = JSON.parse(readFileSync(path, "utf8"));
+  } catch {
+    // Same message as a report that is not an object.
+  }
+  if (!report || typeof report !== "object" || Array.isArray(report)) throw new ManifestError(`${path}: unreadable copy guard report; a person must delete this file and run copy-guard.mjs --gate again`);
+  return report;
+}
+
+/**
+ * Items the copy guard rejected for good live in failed_items, never in items, so nothing that walks the items can
+ * approve or publish them. An id in both lists is refused. The messages do not start with the id: publishers drop
+ * `<id>: ...` errors of items they are not publishing.
+ */
+export function failedItemErrors(manifest) {
+  const ids = new Set((manifest.items ?? []).map((item) => item.id));
+  return (manifest.failed_items ?? []).filter((entry) => ids.has(entry.id)).map((entry) => `failed_items: ${entry.id} failed the copy guard and is also in items`);
+}
+
+/**
+ * SHA-256 of what the copy guard checks: every item's texts, the flags its rules depend on, and its spec file. Leaves
+ * out what later steps write (drive, media sizes, review, usage, state), so only a change of the copy changes it.
+ */
+export function guardedCopyHash(manifest, manifestDir) {
+  const specHash = (item) => {
+    const path = item.spec ? resolveMediaPath(manifestDir, item.spec) : null;
+    return path && existsSync(path) ? createHash("sha256").update(readFileSync(path)).digest("hex") : null;
+  };
+  const items = manifest.items.map((item) => [item.id, item.type, item.scheduled === true, item.title ?? null, composeText(item, manifest.platform, manifest.language), replyText(item, manifest.platform), item.options?.first_comment ?? null, item.credits ?? null, (item.media ?? []).map((media) => media.alt ?? null), item.spec ?? null, specHash(item)]);
+  return createHash("sha256").update(JSON.stringify([manifest.platform, manifest.language, items])).digest("hex");
 }
 
 /** Errors when the batch is not approved at its current revision. */
@@ -608,6 +647,9 @@ export function utmErrors(manifest, config) {
 
 export function approveManifest(manifest, { by, at = new Date() }) {
   if (!by) throw new ManifestError("approve needs --by <login>");
+  if (!manifest.items?.length) throw new ManifestError("the batch has no items to approve");
+  const errors = failedItemErrors(manifest);
+  if (errors.length) throw new ManifestError(errors.join("; "));
   manifest.approval = { status: "approved", by, at: at.toISOString(), revision: manifest.review?.revision ?? 1 };
   return manifest;
 }
@@ -668,6 +710,7 @@ export function itemFlags(argv, aliases = []) {
 /** The item named by --item, or an error when the batch has no such item. */
 export function findItem(manifest, id) {
   const item = manifest.items.find((entry) => entry.id === id);
+  if (!item && manifest.failed_items?.some((entry) => entry.id === id)) throw new ManifestError(`${id} failed the copy guard and is not part of batch ${manifest.batch_id}`);
   if (!item) throw new ManifestError(`unknown item: ${id} is not in batch ${manifest.batch_id}`);
   return item;
 }
