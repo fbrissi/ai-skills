@@ -25,7 +25,7 @@ import { dirname, join, resolve } from "node:path";
 import { gzipSync } from "node:zlib";
 import { learnedLines } from "./social-learned.mjs";
 import { Drive, fileUrl, folderUrl, md5 } from "./drive.mjs";
-import { GUARD_REPORT, GUARD_REPORT_SCHEMA, approveManifest, composeText, costSummary, failedItemErrors, guardedCopyHash, isMain, linkPlacement, loadManifest, priceErrors, readGuardReport, readProfileConfig, readUsage, replyText, resolveMediaPath, saveManifest } from "./social-manifest.mjs";
+import { GUARD_REPORT, GUARD_REPORT_SCHEMA, approvalErrors, approveManifest, composeText, costSummary, failedItemErrors, guardedCopyHash, isMain, linkPlacement, loadManifest, priceErrors, readGuardReport, readProfileConfig, readUsage, replyText, resolveMediaPath, saveManifest } from "./social-manifest.mjs";
 
 export const PLATFORM_NAMES = { facebook: "Facebook", instagram: "Instagram", youtube: "YouTube", linkedin: "LinkedIn", x: "X", threads: "Threads" };
 import { MARKER, decodeMarker } from "./social-marker.mjs";
@@ -143,8 +143,17 @@ function assertReviewable(manifest) {
   if (errors.length) throw new ReviewError(errors.join("; "));
 }
 
-/** Refuses a batch whose last copy guard gate did not pass, or whose copy changed since. Without --gate there is no report. */
-function assertGatePassed(manifest, manifestDir) {
+/**
+ * A batch restored from its issue whose copy is the one the reviewer approved: a publisher run, which changes only
+ * `state`, renders the body again to save it. An adjust bumps the revision, which takes the approval back.
+ */
+const isApprovedRestore = (report, manifest, manifestDir) => report.status === "correcting" && Boolean(report.restored_sha256) && report.batch_id === manifest.batch_id && !approvalErrors(manifest).length && report.restored_sha256 === guardedCopyHash(manifest, manifestDir, { specs: false });
+
+/**
+ * Refuses a batch whose last copy guard gate did not pass, or whose copy changed since. Without --gate there is no
+ * report. `allowRestored` lets an approved batch through right after its restore.
+ */
+function assertGatePassed(manifest, manifestDir, { allowRestored = false } = {}) {
   const path = join(manifestDir, GUARD_REPORT);
   if (!existsSync(path)) return;
   let report;
@@ -153,6 +162,7 @@ function assertGatePassed(manifest, manifestDir) {
   } catch (error) {
     throw new GateRefusal(error.message);
   }
+  if (allowRestored && isApprovedRestore(report, manifest, manifestDir)) return;
   if (report.status !== "passed") throw new GateRefusal(`the copy guard gate is ${report.status} (${path}); run copy-guard.mjs --gate until it passes`);
   if (report.batch_id !== manifest.batch_id) throw new GateRefusal(`${path} belongs to another batch (${report.batch_id}); run copy-guard.mjs --gate`);
   if (report.content_sha256 !== guardedCopyHash(manifest, manifestDir)) throw new GateRefusal(`the copy changed after the copy guard gate (${path}); run copy-guard.mjs --gate again`);
@@ -695,7 +705,8 @@ export async function main(argv, { env = process.env, fetchImpl = fetch, out = p
     if (flags.out) {
       writeFileSync(flags.out, json);
       // A restored batch starts a new run: earlier corrections do not count, and the review waits for a new gate.
-      const report = { schema: GUARD_REPORT_SCHEMA, status: "correcting", platform: manifest.platform, batch_id: manifest.batch_id, passed: [], rejected: [], failed_items: [], attempts: {} };
+      // The hash of the restored copy lets a publisher save the state of an approved batch it did not change.
+      const report = { schema: GUARD_REPORT_SCHEMA, status: "correcting", platform: manifest.platform, batch_id: manifest.batch_id, passed: [], rejected: [], failed_items: [], attempts: {}, restored_sha256: guardedCopyHash(manifest, dirname(resolve(flags.out)), { specs: false }) };
       writeFileSync(join(dirname(resolve(flags.out)), GUARD_REPORT), `${JSON.stringify(report, null, 2)}\n`);
     }
     else out.write(json);
@@ -736,7 +747,7 @@ export async function main(argv, { env = process.env, fetchImpl = fetch, out = p
       return null;
     }
   };
-  if (["upload", "issue-body", "revision-comment"].includes(command)) assertGatePassed(manifest, manifestDir);
+  if (["upload", "issue-body", "revision-comment"].includes(command)) assertGatePassed(manifest, manifestDir, { allowRestored: command === "issue-body" });
   if (command === "issue-body") return void out.write(issueBody(manifest, { review, readSpec }));
   if (command === "revision-comment") return void out.write(revisionComment(manifest, changed, { review, note: flags.note ?? null }));
   if (command === "set-issue") {

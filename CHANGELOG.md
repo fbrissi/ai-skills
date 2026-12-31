@@ -3,6 +3,12 @@
 All notable changes to this project are documented here. Release versions follow
 [Semantic Versioning](https://semver.org/).
 
+## v2.1.2
+
+### Fixed
+
+- `social-review`: a publisher run saves the state of its batch again. Since v2.1.0, `marker --out` left a copy guard report that made `issue-body` refuse every restored batch, so posts went live but the review issue still showed them as pending and a later run could publish them again. `issue-body` now accepts a restored batch that is still approved and whose copy did not change; `upload`, `revision-comment`, and any changed batch still need the gate.
+
 ## v2.1.1
 
 The skills and agents do not change.

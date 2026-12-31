@@ -582,10 +582,11 @@ export function failedItemErrors(manifest) {
 /**
  * SHA-256 of what the copy guard checks: every item's texts, the flags its rules depend on, and its spec file. Leaves
  * out what later steps write (drive, media sizes, review, usage, state), so only a change of the copy changes it.
+ * With `specs: false` the spec files' contents do not count, for a batch whose files are not downloaded yet.
  */
-export function guardedCopyHash(manifest, manifestDir) {
+export function guardedCopyHash(manifest, manifestDir, { specs = true } = {}) {
   const specHash = (item) => {
-    const path = item.spec ? resolveMediaPath(manifestDir, item.spec) : null;
+    const path = specs && item.spec ? resolveMediaPath(manifestDir, item.spec) : null;
     return path && existsSync(path) ? createHash("sha256").update(readFileSync(path)).digest("hex") : null;
   };
   const items = manifest.items.map((item) => [item.id, item.type, item.scheduled === true, item.title ?? null, composeText(item, manifest.platform, manifest.language), replyText(item, manifest.platform), item.options?.first_comment ?? null, item.credits ?? null, (item.media ?? []).map((media) => media.alt ?? null), item.spec ?? null, specHash(item)]);
