@@ -44,13 +44,13 @@ With the `fbrissi/github-actions` `ai-harness` action, install the agent and the
 
 ## Script reference
 
-All scripts are Node.js 22+ ES modules without dependencies, run from the consumer repository root as `node <skill-dir>/scripts/<script>`. Exit code 0 is success, 1 an error or failed check, 2 a usage error.
+All scripts are Node.js 22+ ES modules without dependencies, run from the consumer repository root as `node <skill-dir>/scripts/<script>`. Exit code 0 is success, 1 an error or failed check, 2 a usage error; `copy-guard.mjs --gate` and `review-batch.mjs` add the codes below.
 
 | Script (skill) | Command |
 | --- | --- |
 | `social-manifest.mjs` (every social skill) | `validate <manifest> [--profile <md>] [--no-files] [--for-publish] [--now ISO]`; `probe <manifest>`; `approve <manifest> --by <login> [--at ISO]`; `text <manifest> [--item <id>]`; `config <profile> [--platform <p>] [--key <dotted.path>]` |
 | `plan-slots.mjs` (social-content-plan) | `--profile <md> --platform <p> [--start YYYY-MM-DD] [--days N] [--now ISO] [--init <batch-dir>] [--previous <manifest> ...] [--themes-from <manifest>]` |
-| `copy-guard.mjs` (copy-guard) | `--manifest <file> | --text <file|->` `[--profile <md>] [--lang <code>] [--platform <p>] [--cron] [--json]`; `--manifest <file> --gate [--review <findings.json>] [--max-corrections <n>] [--profile <md>] [--json]` (exit 1: correct and run again; 2: operational error, do not retry; 3: every item failed); `--manifest <file> --restore <id>` |
+| `copy-guard.mjs` (copy-guard) | `--manifest <file> | --text <file|->` `[--profile <md>] [--lang <code>] [--platform <p>] [--cron] [--json]`; `--manifest <file> --gate [--review <findings.json>] [--max-corrections <n>] [--profile <md>] [--json]` (exit 1: correct and run again; 2: error, fix it before running again; 3: every item failed); `--manifest <file> --restore <id>` |
 | `render.sh` / `render-cards.mjs` (image-cards) | `--spec <cards.json> --out <dir> [--profile <md>] [--only <id>] [--type png|jpeg] [--quality N] [--html <dir>] [--allow-warnings] [--assets <brief>]` |
 | `voice.mjs` (video-shorts) | `--spec <video.json> [--profile <md>] [--work <dir>] [--usage <batch-dir>/usage.jsonl] [--item <id>] [--revision <n>]` |
 | `render.mjs` (video-shorts) | `--spec <video.json> --out <mp4> [--profile <md>] [--work <dir>] [--studio <dir>] [--no-music] [--allow-cut-edges] [--assets <brief>]` |
@@ -127,7 +127,11 @@ A workflow reads `<batch-dir>/copy-guard.json` after the agent, for example to n
 }
 ```
 
-`status` is `passed` (review what is left), `correcting` (the run stopped before the corrections ended; the pending items are in `rejected`; an `error` field means the guard itself could not run), or `failed` (every item failed). `reason` and `excerpt` are text for people: never interpolate them into a shell command. `content_sha256` lets the review refuse copy changed after the gate. Later, the same `failed_items` are in the issue marker (`review-batch.mjs marker`).
+`platform` and `batch_id` are `null` when the manifest could not be read and there was no earlier report. `status` is `passed` (review what is left), `correcting` (the run stopped before the corrections ended; the pending items are in `rejected`; an `error` field means the guard itself could not run; a batch already `failed` stays `failed` and gets the `error`), or `failed` (every item failed). `reason` and `excerpt` are text for people: never interpolate them into a shell command. `content_sha256` lets the review refuse copy changed after the gate. Later, the same `failed_items` are in the issue marker (`review-batch.mjs marker`).
+
+`review-batch.mjs upload`, `issue-body`, and `revision-comment` exit 4 when the gate refuses the batch: it did not pass, its copy changed after the gate, or the report is unreadable or of another batch. Other errors exit 1. In a pipe (`issue-body … | gh issue edit …`) the code is lost without `set -o pipefail`; write the body to a file first.
+
+The gate's exit 2 is an error, not a rejection. The agent fixes a file or value it wrote (manifest, spec, findings file, item id, flag) and runs the gate again, at most twice; for the profile, the environment, or an unreadable report, it stops and reports. To recover a batch that stopped with items and no review issue, fix the cause, run `--gate` again (the counts are kept), and go on to the review. When the message says `copy-guard.json` is unreadable, a person deletes that file and runs the gate again.
 
 A batch in which every item failed keeps its directory with `items: []`, and a new run for the same date stops on it. Restore the items to work on (`copy-guard.mjs --restore <id>`), or delete or move the directory and generate again.
 

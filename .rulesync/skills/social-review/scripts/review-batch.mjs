@@ -16,6 +16,7 @@
 //   review-batch.mjs approve --issue <n> --comment-id <id> --out <manifest.json> [--repo owner/name] [--profile <md>]
 //   review-batch.mjs fetch <manifest.json>
 //   review-batch.mjs visual-qa-checks --profile <md> [--lang pt-BR|en]
+// Exits 1 on an error, and 4 when upload, issue-body, or revision-comment is refused by the copy guard gate.
 // Env: GOOGLE_DRIVE_CLIENT_ID, GOOGLE_DRIVE_CLIENT_SECRET, GOOGLE_DRIVE_REFRESH_TOKEN (upload, fetch);
 //      GH_TOKEN or GITHUB_TOKEN and GH_REPO or GITHUB_REPOSITORY (adjust-requests).
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -23,13 +24,18 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { gunzipSync, gzipSync } from "node:zlib";
 import { Drive, fileUrl, folderUrl, md5 } from "./drive.mjs";
-import { GUARD_REPORT, approveManifest, composeText, costSummary, failedItemErrors, guardedCopyHash, isMain, linkPlacement, loadManifest, priceErrors, readProfileConfig, readUsage, replyText, resolveMediaPath, saveManifest } from "./social-manifest.mjs";
+import { GUARD_REPORT, approveManifest, composeText, costSummary, failedItemErrors, guardedCopyHash, isMain, linkPlacement, loadManifest, priceErrors, readGuardReport, readProfileConfig, readUsage, replyText, resolveMediaPath, saveManifest } from "./social-manifest.mjs";
 
 export const PLATFORM_NAMES = { facebook: "Facebook", instagram: "Instagram", youtube: "YouTube", linkedin: "LinkedIn", x: "X", threads: "Threads" };
 export const MARKER = /<!-- social-content-manifest:v1:([A-Za-z0-9+/=]+) -->/g;
 export const MAX_BODY = 65000;
 
 export class ReviewError extends Error {}
+
+/** The copy guard gate refuses the batch. The CLI exits with this code, so a workflow can tell it from other errors. */
+export class GateRefusal extends ReviewError {
+  exitCode = 4;
+}
 
 const LABELS = {
   pt: { music: "Música", license: "licença", evidence: "evidência", ai: (item, platform) => `IA: ${[item.ai_audio ? "narração sintética" : null, item.synthetic_media ? "imagens geradas por IA" : null].filter(Boolean).join(" e ")} (${platform === "x" ? "made_with_ai no post do X" : platform === "threads" ? "rótulo de IA do Threads (is_made_with_ai)" : `rótulo de IA na Meta${item.synthetic_media ? ", containsSyntheticMedia no YouTube" : ""}, aviso no texto do LinkedIn`})`, title: (p, d, n) => `${p}: lote de ${d} (${n} ${n === 1 ? "item" : "itens"})`, date: "Data", type: "Tipo", text: "Texto", drive: "Drive", folder: "pasta", how: "Como revisar", howText: (adjust, approve) => `Comente \`${adjust} <id>: <o que mudar>\` (um ou mais itens) para refazer só o que pedir, ou \`${approve}\` para aprovar e publicar o lote. Só comentários de quem tem permissão de escrita contam.`, full: "Textos completos", sources: "Fontes", credits: "Créditos", next: "próxima execução", revision: (n) => `Revisão ${n}`, changed: "Itens refeitos", synthetic: "contém mídia sintética (IA)", link: "Link", sent: { preview: "prévia do link", text: "no fim do texto", inText: "no texto", reply: "numa resposta ao próprio post (o X cobra mais por post com link)", none: "não enviado: o Instagram não tem link clicável; use o link na bio" }, reply: "Resposta ao próprio post", noUtm: "nenhuma", inMedia: "Texto na mídia (do spec; revise como a legenda)", fields: { kicker: "Chamada", headline: "Título", title: "Título", lead: "Texto", body: "Texto", badge: "Selo", voice: "Narração", offer: "Oferta", illustration: "Ilustração" }, readme: { batch: "Lote", platform: "Plataforma", created: "Criado em", issue: "Issue de revisão", noIssue: "ainda não aberta", revision: "Revisão", approval: "Aprovação", schedule: "Agenda", time: "Horário", files: "Arquivos", status: "Situação", notes: "Créditos e avisos de IA", none: "Nenhum item com créditos, música ou IA.", generated: "Gerado a partir do manifest.json do lote a cada envio ou revisão. Não edite: a próxima atualização substitui este arquivo.", cost: "Custo de geração (campanha)", approvalStatus: { pending: "pendente", approved: "aprovado", rejected: "rejeitado" }, itemStatus: { review: "em revisão", approved: "aprovado", scheduled: "agendado", published: "publicado", failed: "falhou", unknown: "a verificar", skipped: "ignorado", manual: "publicação manual" } }, costs: { heading: "Custos de geração", thisRun: (n) => `Revisão ${n} (esta execução)`, tool: "Ferramenta", detail: "Detalhe", quantity: "Quantidade", cost: "Custo estimado (USD)", total: "Total", noPrice: "preço não configurado", unpriced: "sem os itens sem preço", none: "Nenhuma ferramenta paga usada nesta execução.", campaign: (n) => `Campanha até agora (revisões 1 a ${n})`, campaignNone: "nenhuma ferramenta paga", note: "Estimativas com os preços do perfil (`costs.prices`). Só ferramentas pagas usadas para gerar o conteúdo; sem tokens de IA, assinaturas ou infraestrutura.", units: { characters: "caracteres" } } },
@@ -138,10 +144,15 @@ function assertReviewable(manifest) {
 function assertGatePassed(manifest, manifestDir) {
   const path = join(manifestDir, GUARD_REPORT);
   if (!existsSync(path)) return;
-  const report = loadManifest(path);
-  if (report.status !== "passed") throw new ReviewError(`the copy guard gate is ${report.status} (${path}); run copy-guard.mjs --gate until it passes`);
-  if (report.batch_id !== manifest.batch_id) throw new ReviewError(`${path} belongs to another batch (${report.batch_id}); run copy-guard.mjs --gate`);
-  if (report.content_sha256 !== guardedCopyHash(manifest, manifestDir)) throw new ReviewError(`the copy changed after the copy guard gate (${path}); run copy-guard.mjs --gate again`);
+  let report;
+  try {
+    report = readGuardReport(path);
+  } catch (error) {
+    throw new GateRefusal(error.message);
+  }
+  if (report.status !== "passed") throw new GateRefusal(`the copy guard gate is ${report.status} (${path}); run copy-guard.mjs --gate until it passes`);
+  if (report.batch_id !== manifest.batch_id) throw new GateRefusal(`${path} belongs to another batch (${report.batch_id}); run copy-guard.mjs --gate`);
+  if (report.content_sha256 !== guardedCopyHash(manifest, manifestDir)) throw new GateRefusal(`the copy changed after the copy guard gate (${path}); run copy-guard.mjs --gate again`);
 }
 
 const labelsFor = (manifest) => (String(manifest.language).toLowerCase().startsWith("pt") ? LABELS.pt : LABELS.en);
@@ -777,6 +788,6 @@ export async function main(argv, { env = process.env, fetchImpl = fetch, out = p
 if (isMain(import.meta.url)) {
   main(process.argv.slice(2)).catch((error) => {
     process.stderr.write(`${error.message}\n`);
-    process.exitCode = 1;
+    process.exitCode = error.exitCode ?? 1;
   });
 }

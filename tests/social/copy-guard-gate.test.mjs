@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { spawnSync } from "node:child_process";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
 import { correctionLimit, gateManifest, historyHeadlines, main as guardMain, restoreItem, reviewFindings } from "../../.rulesync/skills/copy-guard/scripts/copy-guard.mjs";
 import { decodeMarker, encodeMarker, issueBody, main as reviewMain, revisionComment, upload } from "../../.rulesync/skills/social-review/scripts/review-batch.mjs";
 import { main as facebookMain, publish as facebookPublish } from "../../.rulesync/skills/facebook-publish/scripts/publish-facebook.mjs";
@@ -270,7 +272,7 @@ test("an operational error exits 2 in gate and restore mode, and an earlier pass
     assert.equal(guardMain(["--gate"], { out: sink() }), 2);
     writeFileSync(first.report, "{");
     assert.equal(run(first, "--gate").code, 2, "a broken report is not a fresh start");
-    await assert.rejects(review(first, "issue-body"), /invalid JSON/);
+    await assert.rejects(review(first, "issue-body"), /a person must delete this file/);
   });
 });
 
@@ -378,4 +380,79 @@ test("a batch with no items takes no slot in the headline history", () => {
   const old = JSON.stringify({ items: [{ id: "o", title: "Um título antigo" }] });
   const dir = tempDir({ "facebook/2026-11-01/manifest.json": old, "facebook/2026-11-08/manifest.json": JSON.stringify({ items: [] }) });
   assert.deepEqual(historyHeadlines(dir, { perPlatform: 1 }).map((entry) => entry.text), ["Um título antigo"]);
+});
+
+test("an unreadable or non-object report says how to get out, and deleting it does", async () => {
+  await quiet(async () => {
+    for (const text of ["{", "null", "[]", "3"]) {
+      const b = batch({ a: "Emita as notas do mês em lote." });
+      writeFileSync(b.report, text);
+      assert.equal(run(b, "--gate").code, 2, text);
+      assert.equal(readFileSync(b.report, "utf8"), text, "left for a person");
+      await assert.rejects(review(b, "issue-body"), /a person must delete this file and run copy-guard\.mjs --gate again/, text);
+      rmSync(b.report);
+      assert.equal(run(b, "--gate").code, 0);
+    }
+  });
+});
+
+test("an error never downgrades a failed batch", async () => {
+  const b = batch({ a: BAD });
+  assert.equal(run(b, "--gate", "--max-corrections", "0").code, 3);
+  await quiet(() => assert.equal(run(b, "--restore", "typo").code, 2));
+  const report = read(b.report);
+  assert.deepEqual([report.status, report.error], ["failed", "typo is not in failed_items"]);
+  assert.deepEqual(report.failed_items.map((entry) => entry.id), ["a"]);
+});
+
+test("a batch stopped by a broken spec names the file, and the gate resumes with its counts", async () => {
+  const b = batch({ a: BAD });
+  const data = read(b.path);
+  data.items[0].spec = "a.json";
+  writeFileSync(b.path, JSON.stringify(data));
+  writeFileSync(join(b.dir, "a.json"), "{}");
+  assert.equal(run(b, "--gate").code, 1);
+  writeFileSync(join(b.dir, "a.json"), "{");
+  await quiet(() => assert.equal(run(b, "--gate").code, 2));
+  assert.match(read(b.report).error, /a\.json: invalid JSON/);
+  writeFileSync(join(b.dir, "a.json"), "{}");
+  assert.equal(run(b, "--gate").code, 1);
+  assert.deepEqual(read(b.report).attempts, { a: 2 });
+  b.edit("a", "Emita em lote.");
+  assert.equal(run(b, "--gate").code, 0);
+  assert.match(await review(b, "issue-body"), /social-content:batch/);
+});
+
+test("platform and batch_id are null when neither the manifest nor an earlier report can tell them", async () => {
+  const b = batch({ a: BAD });
+  writeFileSync(b.path, "{");
+  await quiet(() => assert.equal(run(b, "--gate").code, 2));
+  assert.deepEqual([read(b.report).platform, read(b.report).batch_id], [null, null]);
+});
+
+test("the review CLI exits 4 when the gate refuses the batch, and 1 on other errors", () => {
+  const script = fileURLToPath(new URL("../../.rulesync/skills/social-review/scripts/review-batch.mjs", import.meta.url));
+  const cli = (command, path, ...flags) => spawnSync(process.execPath, [script, command, path, ...flags], { encoding: "utf8", env: { PATH: process.env.PATH } });
+  const refusals = {
+    "did not pass": (b) => { b.edit("a", BAD); run(b, "--gate"); },
+    "copy changed": (b) => b.edit("a", "Outro texto."),
+    "another batch": (b) => writeFileSync(b.report, JSON.stringify({ ...read(b.report), batch_id: "other" })),
+    unreadable: (b) => writeFileSync(b.report, "null"),
+  };
+  const commands = [["upload", "--root", "R"], ["issue-body"], ["revision-comment", "--changed", "a"]];
+  for (const [name, refuse] of Object.entries(refusals)) {
+    const b = batch({ a: "Emita as notas do mês em lote." });
+    assert.equal(run(b, "--gate").code, 0);
+    assert.equal(cli("issue-body", b.path).status, 0);
+    refuse(b);
+    for (const [command, ...flags] of commands) {
+      const result = cli(command, b.path, ...flags);
+      assert.equal(result.status, 4, `${name}: ${command}: ${result.stderr}`);
+      assert.equal(result.stdout, "");
+    }
+  }
+  const b = batch({ a: "Emita em lote." });
+  assert.equal(cli("upload", b.path, "--root", "R").status, 1, "missing Drive credentials");
+  assert.equal(cli("issue-body", join(b.dir, "none.json")).status, 1);
+  assert.equal(cli("nope", b.path).status, 1);
 });
