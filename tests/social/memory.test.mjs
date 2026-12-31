@@ -1025,6 +1025,10 @@ test("P5: a push that loses most of the registry is refused", async () => {
   assert.match(wiped.err, /keeps 1 of the 5 saved competitors/);
   assert.equal((await push(["Acme", "Bolt", "Cube"])).code, 0);
   assert.equal((await push([])).code, 3);
+  const one = registry("2026-11-20T10:00:00.000Z", ["Acme"]);
+  const emptied = await pushed(local(brief(), registry("2026-11-27T10:00:00.000Z", [], [one.updated_at])), { drive: fakeDrive({ "Acme/memory/registry.json": one }) });
+  assert.deepEqual([emptied.code, emptied.drive.json("Acme/memory/registry.json")], [3, one]);
+  assert.match(emptied.err, /it is empty/);
 });
 
 test("registry: names, handles, sites, and every other text are strict in both directions", async () => {

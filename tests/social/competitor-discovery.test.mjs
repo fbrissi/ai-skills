@@ -25,7 +25,7 @@ import {
   updateRegistry,
   webCandidates,
 } from "../../.rulesync/skills/competitor-watch/scripts/discover.mjs";
-import { cleanName, registryErrors } from "../../shared/scripts/competitive-brief.mjs";
+import { cleanName, dropsMost, registryErrors } from "../../shared/scripts/competitive-brief.mjs";
 import { fakeFetch, json, NOW, sink, tempDir } from "./helpers.mjs";
 
 const raw = (name) => readFileSync(new URL(`./fixtures/competitor-watch/discovery/${name}`, import.meta.url), "utf8");
@@ -397,22 +397,6 @@ const page = (name, id, extra = {}) => ({ keys: [`meta:${id}`], name, domain: nu
   { source: "site", at: NOW.toISOString(), text: "nfse" },
 ], ...extra });
 
-test("Q3: cleaning a name twice changes nothing, and long styled text never spoils the registry", () => {
-  const pool = [..."aé Z9.,&'+!/:@°-_()?|*\\", "𝓐", "𝕏", "🚀", "👩‍💻", "e\u0301", "\u0301", "\u202E", "\u00a0", "ﬁ", "한", "\u1100\u1161", "\ud835", "\udc00", "İ", "ß"];
-  let seed = 7;
-  const next = (max) => { seed = (seed * 48271) % 2147483647; return seed % max; };
-  const names = ["𝓐".repeat(80), `a${"𝓐".repeat(80)}`, `${"𝓐".repeat(59)} b c`, "e\u0301".repeat(70), `${"x".repeat(59)}e\u0301`, "🚀".repeat(70), ...Array.from({ length: 3000 }, () => Array.from({ length: 1 + next(90) }, () => pool[next(pool.length)]).join(""))];
-  for (const name of names) {
-    const once = cleanName(name);
-    assert.equal(cleanName(once), once, JSON.stringify(name));
-    assert.ok(once === null || ([...once].length <= 60 && !/\p{Cs}/u.test(once)));
-  }
-  const found = names.slice(0, 6).map((name, index) => page(name, index + 1, { evidence: [{ source: "web", at: NOW.toISOString(), query: "𝓐".repeat(400), text: `${"𝓐".repeat(400)}\ud835` }] }));
-  const { registry } = updateRegistry(null, found, { config: config(), claims: CLAIMS, now: NOW });
-  assert.equal(registry.competitors.length, 6);
-  assert.deepEqual(registryErrors(JSON.parse(JSON.stringify(registry)), NOW), []);
-});
-
 test("Q1: denied and pinned names match whatever punctuation the registry leaves out, with and without social_memory", () => {
   for (const social_memory of [undefined, { drive_folder: "Acme/memory" }]) for (const name of ["Acme (BR)", "Acme?", "Acme_Notas", "Acme | Notas #1", "🚀 Acme", "Ácme [oficial]"]) {
     const denied = watchConfig({ ...params({ deny: [name] }), social_memory });
@@ -431,6 +415,49 @@ test("Q1: denied and pinned names match whatever punctuation the registry leaves
   assert.equal(updateRegistry(null, [page("???", 1)], { config: symbols, claims: CLAIMS, now: NOW }).registry.competitors[0].status, "pinned");
   const odd = watchConfig(params({ deny: ["my_shop.example"] }));
   assert.equal(updateRegistry(null, [page("Shop", 1, { domain: "my_shop.example" })], { config: odd, claims: CLAIMS, now: NOW }).registry.competitors[0].status, "denied");
+});
+
+test("Q2: 40 weekly runs never look like a loss, nor does a watch paused for 18 weeks; a real loss still does", () => {
+  const cfg = config();
+  const week = 7 * 86400000;
+  const candidateAt = (id, now) => ({ ...page(`Shop ${id}`, id), evidence: [{ source: "web", at: now.toISOString(), text: "x" }] });
+  const run = (saved, ids, now) => updateRegistry(saved, ids.map((id) => candidateAt(id, now)), { config: cfg, claims: CLAIMS, now }).registry;
+  const stale = cfg.discovery.stale_days;
+  const forty = Array.from({ length: 40 }, (_, index) => index + 1);
+  let saved = run(null, forty, NOW);
+  for (let index = 1; index <= 40; index += 1) {
+    const now = new Date(NOW.getTime() + index * week);
+    const next = run(saved, [100 + index], now);
+    assert.equal(dropsMost(next, saved, stale), null, `week ${index}`);
+    assert.deepEqual(registryErrors(next, now), []);
+    saved = next;
+  }
+  const first = run(null, forty, NOW);
+  first.competitors.slice(0, 10).forEach((entry) => { entry.status = "active"; });
+  const later = new Date(NOW.getTime() + 18 * week);
+  assert.equal(dropsMost(run(first, [500], later), first, stale), null);
+  const soon = run(null, [500], new Date(NOW.getTime() + week));
+  assert.match(dropsMost(soon, first, stale), /keeps 0 of the 40/);
+  const protectedOnes = { ...first, competitors: first.competitors.map((entry) => ({ ...entry, status: "denied" })) };
+  assert.match(dropsMost(run(null, [500], later), protectedOnes, stale), /keeps 0 of the 40/);
+  assert.match(dropsMost({ ...soon, competitors: [] }, { ...first, competitors: first.competitors.slice(0, 1) }, stale), /empty/);
+  assert.equal(dropsMost({ ...soon, competitors: [] }, { ...first, competitors: [] }, stale), null);
+});
+
+test("Q3: cleaning a name twice changes nothing, and long styled text never spoils the registry", () => {
+  const pool = [..."aé Z9.,&'+!/:@°-_()?|*\\", "𝓐", "𝕏", "🚀", "👩‍💻", "e\u0301", "\u0301", "\u202E", "\u00a0", "ﬁ", "한", "\u1100\u1161", "\ud835", "\udc00", "İ", "ß"];
+  let seed = 7;
+  const next = (max) => { seed = (seed * 48271) % 2147483647; return seed % max; };
+  const names = ["𝓐".repeat(80), `a${"𝓐".repeat(80)}`, `${"𝓐".repeat(59)} b c`, "e\u0301".repeat(70), `${"x".repeat(59)}e\u0301`, "🚀".repeat(70), ...Array.from({ length: 3000 }, () => Array.from({ length: 1 + next(90) }, () => pool[next(pool.length)]).join(""))];
+  for (const name of names) {
+    const once = cleanName(name);
+    assert.equal(cleanName(once), once, JSON.stringify(name));
+    assert.ok(once === null || ([...once].length <= 60 && !/\p{Cs}/u.test(once)));
+  }
+  const found = names.slice(0, 6).map((name, index) => page(name, index + 1, { evidence: [{ source: "web", at: NOW.toISOString(), query: "𝓐".repeat(400), text: `${"𝓐".repeat(400)}\ud835` }] }));
+  const { registry } = updateRegistry(null, found, { config: config(), claims: CLAIMS, now: NOW });
+  assert.equal(registry.competitors.length, 6);
+  assert.deepEqual(registryErrors(JSON.parse(JSON.stringify(registry)), NOW), []);
 });
 
 test("one bad entry is repaired or left out with its position, never the whole registry; ids are reset", () => {

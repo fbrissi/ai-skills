@@ -402,11 +402,17 @@ export function registryErrors(doc, now = null) {
 /** Whether a registry is a later state of another: its own date or its history names that one. */
 export const continues = (registry, earlier) => [registry.updated_at, ...registry.history.map((entry) => entry.at)].includes(earlier.updated_at);
 
-/** Why a registry cannot be the next state of the saved one, or null: no run loses most of what was known at once. */
-export function dropsMost(registry, saved) {
+/**
+ * Why a registry cannot be the next state of the saved one, or null: no run loses most of what was known at once. An
+ * entry the discovery drops by itself, unseen for twice `staleDays`, is no loss unless it is pinned or denied.
+ */
+export function dropsMost(registry, saved, staleDays) {
+  if (!registry.competitors.length && saved.competitors.length) return `it is empty and the saved one has ${saved.competitors.length} competitors`;
+  const horizon = Date.parse(registry.updated_at) - 2 * staleDays * DAY;
+  const expected = saved.competitors.filter((entry) => ["pinned", "denied"].includes(entry.status) || Date.parse(entry.last_seen ?? entry.first_seen ?? saved.updated_at) >= horizon);
   const keys = new Set(registry.competitors.flatMap((entry) => entry.keys));
-  const kept = saved.competitors.filter((entry) => entry.keys.some((key) => keys.has(key))).length;
-  return saved.competitors.length >= 4 && kept < saved.competitors.length / 2 ? `it keeps ${kept} of the ${saved.competitors.length} saved competitors` : null;
+  const kept = expected.filter((entry) => entry.keys.some((key) => keys.has(key))).length;
+  return expected.length >= 4 && kept < expected.length / 2 ? `it keeps ${kept} of the ${expected.length} saved competitors that should still be there` : null;
 }
 
 // ---------- Markdown ----------
