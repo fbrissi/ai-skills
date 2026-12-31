@@ -32,7 +32,7 @@ When the profile sets `social_memory`, get the learnings first and pass them to 
 node <skill-dir>/scripts/social-memory.mjs learnings --profile docs/ai/social-content.md --out .cache/social-memory/learnings.json
 ```
 
-Any status but `ok` (`missing`, `unavailable`) and every warning goes on the report, and the plan goes on without `--learnings`. Read no other file of the memory.
+With status `ok`, pass the file with `--learnings`, also when there are `warnings`: those only go on the report. With any other status (`missing`, `unavailable`), report it and plan without `--learnings`. Read no other file of the memory.
 
 ```bash
 node <skill-dir>/scripts/plan-slots.mjs --profile docs/ai/social-content.md --platform <platform> [--start YYYY-MM-DD] [--days 7] --init <batch-dir> [--previous <previous batch>/manifest.json ...] [--themes-from <other batch>/manifest.json] [--learnings .cache/social-memory/learnings.json]

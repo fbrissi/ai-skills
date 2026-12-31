@@ -539,3 +539,89 @@ test("--learnings that the profile does not use is a warning", () => {
   assert.ok(story && pains);
   assert.match(order(plain).warnings.join("\n"), /learnings ignored: the profile has no story or pains/);
 });
+
+/** Weeks of posts: in each, a crowd at the median and one item per entry of `lifts` ({week offset: lift}). */
+const start = weekIndex("2026-W10");
+const weekAt = (offset) => isoWeek(new Date(((start + offset) * 7 + 4) * DAY).toISOString().slice(0, 10));
+const history = (lifts) => Object.entries(lifts).map(([offset, lift]) => weekly(weekAt(Number(offset)), [...crowd(weekAt(Number(offset))), entry(`instagram:p${offset}`, weekAt(Number(offset)), 100 * lift, { pain: "month-end" })]));
+const every = (from, to, step, lift) => Object.fromEntries(Array.from({ length: Math.floor((to - from) / step) + 1 }, (_, index) => [from + index * step, lift]));
+const learnedAt = (lifts, offset) => { const [found] = learn(history(lifts), weekAt(offset)).learnings; return found && [found.status, found.sample]; };
+
+test("learnings accumulate: one post every two weeks confirms, and only a real gap restarts the count", () => {
+  const steady = every(0, 20, 2, 2);
+  assert.deepEqual(learnedAt(steady, 6), ["candidate", 4]);
+  assert.deepEqual(learnedAt(steady, 8), ["confirmed", 5]);
+  assert.deepEqual(learnedAt(steady, 20), ["confirmed", 11]);
+  assert.deepEqual(learnedAt(steady, 28), ["expired", 11]);
+  assert.deepEqual(learnedAt({ ...steady, 27: 2 }, 27), ["confirmed", 12], "7 weeks are not a gap");
+  assert.deepEqual(learnedAt({ ...steady, 28: 2 }, 28), ["candidate", 1], "8 weeks are");
+  assert.deepEqual(learnedAt({ ...steady, 24: 0.5, 28: 2 }, 28), ["candidate", 1], "a losing week does not bridge a gap");
+});
+
+test("learnings can lose: recent posts below the median end a long history within the window", () => {
+  const steady = every(0, 30, 2, 2);
+  const losing = { ...steady, ...every(32, 38, 2, 0.5) };
+  assert.equal(learnedAt(losing, 30)[0], "confirmed");
+  assert.notEqual(learnedAt(losing, 37)[0], "confirmed");
+  assert.equal(learnedAt(losing, 38)[0], "expired");
+  const lucky = { ...steady, ...every(31, 45, 1, 0.5), 35: 2, 41: 2 };
+  assert.notEqual(learnedAt(lucky, 38)[0], "confirmed", "one good week in eight does not keep it");
+  assert.notEqual(learnedAt(lucky, 45)[0], "confirmed");
+});
+
+test("40 weeks of real plans: with 12 pains and 5 posts a week, the pain that works is confirmed and stays", () => {
+  const catalog = Array.from({ length: 12 }, (_, index) => ({ id: `pain-${index + 1}`, statement: `Pain ${index + 1}`, strengths: ["export"], priority: index + 1, source: "docs/interviews.md" }));
+  const config = params({ ...MEMORY, pains: catalog });
+  const noise = (id) => 0.8 + (createHash("md5").update(id).digest().readUInt16BE(0) / 65535) * 0.4;
+  const manifests = [];
+  const files = [];
+  const statuses = [];
+  for (let offset = 0; offset < 40; offset += 1) {
+    const week = weekAt(offset);
+    const learnings = learn(files, week);
+    const first = new Date(monday(week)).toISOString().slice(0, 10);
+    const plan = planSlots(config, "facebook", { now: new Date(monday(week) - DAY), start: first, previous: manifests.slice(-4), learnings });
+    const manifest = skeletonManifest(plan, { now: new Date(monday(week)) });
+    manifests.push(manifest);
+    files.push(weekly(week, manifest.items.map((item) => ({ ...entry(`facebook:${item.id}`, week, Math.round(1000 * noise(item.id) * (item.pain === "pain-7" ? 1.6 : 1))), account: undefined, network: "facebook", format: "photo", pain: item.pain })), "own-results"));
+    statuses.push(learn(files, week).learnings.find(({ key }) => key === "pain-7")?.status ?? "none");
+  }
+  const first = statuses.indexOf("confirmed");
+  assert.ok(first > 0 && first <= 20, statuses.join());
+  assert.ok(statuses.slice(first).every((status) => status === "confirmed"), statuses.join());
+  const [best] = learn(files, weekAt(39)).learnings;
+  assert.equal(best.key, "pain-7");
+});
+
+test("cli: a damaged weekly file older than two expiry windows is skipped with a warning; a newer one still stops the rebuild", async () => {
+  const { profile } = project();
+  const good = weekly("2026-W48", [...crowd("2026-W48"), entry("instagram:w", "2026-W48", 300, { pain: "month-end" })]);
+  const rebuildWith = (name) => run(["rebuild", "--profile", profile, "--week", "2026-W48"], fakeDrive({ "Acme/memory/competitors/2026-W48.json": good, [`Acme/memory/competitors/${name}.json`]: "{ half" }));
+  const old = await rebuildWith("2026-W31");
+  assert.deepEqual([old.code, old.result.status, old.result.candidate], [0, "ok", 1]);
+  assert.match(old.result.warnings.join(), /skipped competitors\/2026-W31\.json: invalid JSON/);
+  assert.match(old.err, /2026-W31/);
+  const newer = await rebuildWith("2026-W32");
+  assert.deepEqual([newer.code, newer.result.status], [3, "incomplete"]);
+});
+
+test("learnings: a later measurement with fewer metrics does not replace a fuller one", () => {
+  const full = weekly("2026-W47", [...crowd("2026-W47").map((item) => ({ ...item, metrics: { likes: 100, comments: 10 } })), entry("instagram:w", "2026-W47", 300, { metrics: { likes: 300, comments: 30 }, pain: "month-end" })]);
+  const later = (metrics) => learn([full, weekly("2026-W48", [entry("instagram:w", "2026-W47", 0, { measured_at: at("2026-W48", 4), metrics })])], "2026-W48").learnings.map(({ lift }) => lift);
+  const before = learn([full], "2026-W48").learnings.map(({ lift }) => lift);
+  assert.deepEqual(later({ likes: null, comments: 0 }), before);
+  assert.ok(later({ likes: 900, comments: 90, shares: 4 })[0] > before[0], "a fuller one does");
+});
+
+test("performance order: an old backlog is not repaid over many small batches", () => {
+  const old = { items: Array.from({ length: 40 }, () => ({ date: "2026-01-05", selection: "learned" })) };
+  const batches = [];
+  for (let index = 0; index < 30; index += 1) {
+    const date = new Date(Date.parse("2026-11-30") + index * DAY).toISOString().slice(0, 10);
+    const [slot] = planSlots(params({ ...MEMORY, platforms: { facebook: { days: ["mon", "tue", "wed", "thu", "fri", "sat", "sun"], times: ["12:00"], formats: ["photo"] } } }), "facebook", { now: NOW, start: date, days: 1, learnings: { ...DOC, learnings: DOC.learnings.map((entry) => ({ ...entry, last_confirmed: "2026-W53" })) }, previous: [...batches, old] }).slots;
+    batches.push({ items: [{ date: slot.date, selection: slot.selection }] });
+  }
+  const explored = batches.map(({ items }) => items[0].selection === "explore");
+  assert.ok(explored.slice(0, 10).filter(Boolean).length <= 4, explored.join());
+  assert.ok(explored.slice(10).filter(Boolean).length >= 5 && explored.slice(10).filter(Boolean).length <= 7, explored.join());
+});

@@ -31,7 +31,7 @@ Each prints one JSON object with `command`, `status`, and, when something was no
 | `disabled` | the profile sets no `social_memory` |
 | `missing` | the memory has no such file yet |
 | `unavailable` | it could not be read or updated (credentials, network, permissions, a file that is not valid, or two files or folders with one name); nothing was overwritten |
-| `incomplete` | `rebuild` only: a weekly file could not be used (named in `warnings`), so the existing `learnings.json` was kept. Fix or remove that file and rebuild |
+| `incomplete` | `rebuild` only: a weekly file could not be used (named in `warnings`), so the existing `learnings.json` was kept. Fix or remove that file and rebuild. A damaged file older than twice `expire_weeks` cannot change an active learning: it is skipped with a warning, and the status stays `ok` or `unchanged` |
 
 | Exit code | When |
 | --- | --- |
@@ -68,7 +68,7 @@ Run one writer at a time (for example a `concurrency` group): two runs writing t
 ```
 
 - `kind` is `competitors` or `own-results`. `id`, `network`, `format`, `measured_at`, and `metrics` are required; `account` too for competitors. Other properties are kept as they are.
-- `week` is the ISO week of the measurement. The same post may be in several weeks (measured again later); the learnings count it once, with its latest measurement that has a metric.
+- `week` is the ISO week of the measurement. The same post may be in several weeks (measured again later); the learnings count it once, with its latest measurement, unless that one lacks a metric the one before had.
 - A metric the source does not return is absent or `null`, never `0`.
 - `pain` and `structure` are ids of the profile's `pains` and `story.structures`, or `null`.
 - For our own posts, use `<platform>:<manifest item id>` as `id`, the same id `experiments.json` uses. Only ids of the form `<source>:<native id>` (letters, digits, `.`, `_`, `-`) are listed as evidence.
@@ -103,10 +103,11 @@ The learnings compare items across weeks, with the ones published less than `exp
 ```
 
 - One learning per `source`, `type` (`pain` or `structure`), and `key`. `source` tells what worked for competitors from what worked for us.
-- `lift` is the median lift of the pattern's ranked items published in the last `expire_weeks` weeks, `sample` how many there are, and `evidence` the ids of the latest 20. An expired learning without recent items keeps its older numbers; one that comes back starts again as a candidate.
+- `sample` counts the pattern's ranked items since the last gap of `expire_weeks` weeks without a confirming week: a learning that keeps being confirmed accumulates, and one that expired and comes back starts again. `evidence` is the ids of the latest 20.
+- `lift` is the lower of two medians: of all those items, and of the ones published in the last `expire_weeks` weeks. A learning whose recent items do worse than the median stops being confirmed, whatever its history.
 - A week confirms a learning when the median lift of the items published in it is above 1 (an item without a date counts in the week that first recorded it). Measuring an old post again changes its lift, never the week it confirms. A pattern no week confirmed is not listed.
 - `status`: `expired` after `expire_weeks` weeks without a confirming week; else `confirmed` with at least `confirm_items` items and a lift above 1; else `candidate`.
-- Same weekly files, thresholds, and week, same learnings. While a weekly file is not valid, nothing is rebuilt.
+- Same weekly files, thresholds, and week, same learnings. While a weekly file is not valid, nothing is rebuilt (except for one older than twice `expire_weeks`, which is skipped).
 - `id` is always `<source>:<type>:<key>`. A file with anything else in a known field is refused, and `learnings` returns only the fields above without `thresholds` and `sources`, so no text in the file reaches a prompt.
 
 A learning holds ids and numbers only. It changes angle, structure, format, and timing; it never adds or changes a claim, the offer, the brand, or a copy guard rule.
