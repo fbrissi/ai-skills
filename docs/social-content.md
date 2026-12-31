@@ -50,7 +50,7 @@ All scripts are Node.js 22+ ES modules without dependencies, run from the consum
 | --- | --- |
 | `social-manifest.mjs` (every social skill) | `validate <manifest> [--profile <md>] [--no-files] [--for-publish] [--now ISO]`; `probe <manifest>`; `approve <manifest> --by <login> [--at ISO]`; `text <manifest> [--item <id>]`; `config <profile> [--platform <p>] [--key <dotted.path>]` |
 | `plan-slots.mjs` (social-content-plan) | `--profile <md> --platform <p> [--start YYYY-MM-DD] [--days N] [--now ISO] [--init <batch-dir>] [--previous <manifest> ...] [--themes-from <manifest>]` |
-| `copy-guard.mjs` (copy-guard) | `--manifest <file> | --text <file|->` `[--profile <md>] [--lang <code>] [--platform <p>] [--cron] [--json]` |
+| `copy-guard.mjs` (copy-guard) | `--manifest <file> | --text <file|->` `[--profile <md>] [--lang <code>] [--platform <p>] [--cron] [--json]`; `--manifest <file> --gate [--review <findings.json>] [--max-corrections <n>] [--profile <md>] [--json]` (exit 3: every item failed); `--manifest <file> --restore <id>` |
 | `render.sh` / `render-cards.mjs` (image-cards) | `--spec <cards.json> --out <dir> [--profile <md>] [--only <id>] [--type png|jpeg] [--quality N] [--html <dir>] [--allow-warnings] [--assets <brief>]` |
 | `voice.mjs` (video-shorts) | `--spec <video.json> [--profile <md>] [--work <dir>] [--usage <batch-dir>/usage.jsonl] [--item <id>] [--revision <n>]` |
 | `render.mjs` (video-shorts) | `--spec <video.json> --out <mp4> [--profile <md>] [--work <dir>] [--studio <dir>] [--no-music] [--allow-cut-edges] [--assets <brief>]` |
@@ -100,6 +100,35 @@ Every publisher also takes `--profile <md>` (reads `platforms.<p>.publishing`), 
 | `music` | copyright check read after upload, warnings in state | | Shorts with music at most 60 s | | | |
 
 YouTube uploads always declare `paidProductPlacementDetails` (`options.paid_product_placement`, default false).
+
+## Items the copy guard left out
+
+The content agents correct a rejected item in the same run, at most `copy_guard.max_corrections` times (default 3). What still fails moves to `failed_items`, is listed in the review issue, and is never uploaded, approved, or published. When every item fails, no review is opened.
+
+A workflow reads `<batch-dir>/copy-guard.json` after the agent, for example to notify a channel. The agent's own exit code does not tell a failed batch, so check `status`:
+
+```json
+{
+  "schema": "social-copy-guard-report/v1",
+  "status": "passed",
+  "platform": "facebook",
+  "batch_id": "2026-11-30-facebook",
+  "max_corrections": 3,
+  "passed": ["2026-11-30-item-a"],
+  "rejected": [],
+  "failed_items": [
+    {
+      "id": "2026-12-01-item-b", "type": "photo", "date": "2026-12-01", "corrections": 3, "at": "2026-11-27T12:00:00.000Z",
+      "failures": [{ "where": "2026-12-01-item-b.text", "rule": "em-dash", "reason": "<message>", "excerpt": "<quote>" }]
+    }
+  ],
+  "attempts": { "2026-12-01-item-b": 4 }
+}
+```
+
+`status` is `passed` (review what is left), `correcting` (the run stopped before the corrections ended; the pending items are in `rejected`), or `failed` (every item failed). `reason` and `excerpt` are text for people: never interpolate them into a shell command. Later, the same `failed_items` are in the issue marker (`review-batch.mjs marker`).
+
+A publisher from a version without `failed_items` refuses such a manifest, so approve and publish with the same version that generated the batch, or a newer one.
 
 ## Approve and publish (for workflows)
 

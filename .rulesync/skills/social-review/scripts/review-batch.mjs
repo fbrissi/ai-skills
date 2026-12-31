@@ -23,7 +23,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { gunzipSync, gzipSync } from "node:zlib";
 import { Drive, fileUrl, folderUrl, md5 } from "./drive.mjs";
-import { approveManifest, composeText, costSummary, isMain, linkPlacement, loadManifest, priceErrors, readProfileConfig, readUsage, replyText, resolveMediaPath, saveManifest } from "./social-manifest.mjs";
+import { GUARD_REPORT, approveManifest, composeText, costSummary, failedItemErrors, isMain, linkPlacement, loadManifest, priceErrors, readProfileConfig, readUsage, replyText, resolveMediaPath, saveManifest } from "./social-manifest.mjs";
 
 export const PLATFORM_NAMES = { facebook: "Facebook", instagram: "Instagram", youtube: "YouTube", linkedin: "LinkedIn", x: "X", threads: "Threads" };
 export const MARKER = /<!-- social-content-manifest:v1:([A-Za-z0-9+/=]+) -->/g;
@@ -96,6 +96,43 @@ const counterLine = (item, manifest) => {
   const counters = String(item.notes ?? "").split("\n").map((line) => line.match(/^\s*Counters:\s*(.+)$/i)?.[1]?.trim()).filter(Boolean);
   return counters.length ? `${String(manifest.language).toLowerCase().startsWith("pt") ? COUNTERS.pt : COUNTERS.en}: ${counters.map(cell).join("; ")}` : null;
 };
+
+const FAILED = {
+  pt: { heading: "Itens fora do lote (não passaram no copy guard)", note: (adjust) => `Não entram na aprovação nem na publicação. Para tentar de novo, comente \`${adjust} <id>: <o que mudar>\`.`, corrections: "Correções", reason: "Motivo" },
+  en: { heading: "Items left out of the batch (failed the copy guard)", note: (adjust) => `They are not part of the approval and are never published. To try again, comment \`${adjust} <id>: <what to change>\`.`, corrections: "Corrections", reason: "Reason" },
+};
+
+/** The failed_items section of the review issue and of a revision comment, or [] without any. */
+export function failedLines(manifest, { adjust, labels }) {
+  if (!manifest.failed_items?.length) return [];
+  const f = String(manifest.language).toLowerCase().startsWith("pt") ? FAILED.pt : FAILED.en;
+  const why = ({ rule, reason, excerpt }) => `${cell(rule)}: ${cell(reason)}${excerpt ? ` \`${cell(excerpt).replace(/`/g, "'")}\`` : ""}`;
+  return [
+    `### ${f.heading}`,
+    "",
+    `| ${labels.date} | ${labels.type} | id | ${f.corrections} | ${f.reason} |`,
+    "|---|---|---|---:|---|",
+    ...manifest.failed_items.map((entry) => `| ${entry.date} | ${cell(entry.type)} | \`${entry.id}\` | ${entry.corrections} | ${entry.failures.map(why).join("<br>")} |`),
+    "",
+    f.note(adjust),
+    "",
+  ];
+}
+
+/** Refuses a batch with nothing to review, or that lists a failed item among its items. */
+function assertReviewable(manifest) {
+  if (!manifest.items?.length) throw new ReviewError(`nothing to review: ${manifest.failed_items?.length ? "every item failed the copy guard" : "the batch has no items"}`);
+  const errors = failedItemErrors(manifest);
+  if (errors.length) throw new ReviewError(errors.join("; "));
+}
+
+/** Refuses a batch whose last copy guard gate did not pass. Batches checked without --gate have no report. */
+function assertGatePassed(manifest, manifestDir) {
+  const path = join(manifestDir, GUARD_REPORT);
+  if (!existsSync(path)) return;
+  const report = loadManifest(path);
+  if (report.batch_id === manifest.batch_id && report.status !== "passed") throw new ReviewError(`the copy guard gate is ${report.status} (${path}); run copy-guard.mjs --gate until it passes`);
+}
 
 const labelsFor = (manifest) => (String(manifest.language).toLowerCase().startsWith("pt") ? LABELS.pt : LABELS.en);
 /** Review-issue commands from the profile (review.commands); publish and republish drive the publishers' --item and --item --repeat. */
@@ -210,6 +247,7 @@ function mediaTextBlock(entries, labels) {
 }
 
 export function issueBody(manifest, { review = {}, readSpec = () => null } = {}) {
+  assertReviewable(manifest);
   const labels = labelsFor(manifest);
   const platform = PLATFORM_NAMES[manifest.platform];
   const { adjust, approve } = commands(review);
@@ -222,6 +260,7 @@ export function issueBody(manifest, { review = {}, readSpec = () => null } = {})
     "|---|---|---|---|---|",
     ...manifest.items.map((item) => `| ${when(item, labels)} | ${item.type}${item.synthetic_media ? " ⚠" : ""} | \`${item.id}\` | ${firstLine(item.title ? `${item.title}: ${composeText(item, manifest.platform, manifest.language)}` : composeText(item, manifest.platform, manifest.language))} | ${driveLinks(item, labels)} |`),
     "",
+    ...failedLines(manifest, { adjust, labels }),
     `### ${labels.how}`,
     "",
     labels.howText(adjust, approve),
@@ -250,12 +289,14 @@ export function issueBody(manifest, { review = {}, readSpec = () => null } = {})
 
 export function revisionComment(manifest, changed, { review = {}, note = null } = {}) {
   const labels = labelsFor(manifest);
-  const { approve } = commands(review);
+  const { adjust, approve } = commands(review);
   const items = manifest.items.filter((item) => changed.includes(item.id));
   const lines = [`<!-- social-content:revision ${manifest.review?.revision ?? 1} -->`, `### ${labels.revision(manifest.review?.revision ?? 1)}`, ""];
   if (note) lines.push(note, "");
-  lines.push(`${labels.changed}:`, "");
+  if (items.length || !manifest.failed_items?.length) lines.push(`${labels.changed}:`, "");
   for (const item of items) lines.push(`- \`${item.id}\` (${item.type}, ${when(item, labels)}): ${firstLine(composeText(item, manifest.platform, manifest.language), 140)} ${driveLinks(item, labels)}`.trimEnd());
+  const failed = failedLines(manifest, { adjust, labels });
+  if (failed.length) lines.push("", ...failed.slice(0, -1));
   lines.push("", labels === LABELS.pt ? `O corpo da issue tem o lote atualizado. \`${approve}\` aprova esta revisão.` : `The issue body has the updated batch. \`${approve}\` approves this revision.`, "");
   return lines.join("\n");
 }
@@ -481,6 +522,7 @@ export async function uploadReadme(manifest, { drive, config = null }) {
 
 export async function upload(manifest, { manifestDir, drive, root, share = true, now = new Date(), config = null, usage = [] }) {
   if (!root) throw new ReviewError("set review.drive_root in the profile or pass --root");
+  assertReviewable(manifest);
   snapshotPrices(manifest, config);
   mergeUsage(manifest, usage);
   const rootFolder = await drive.ensurePath(root);
@@ -632,7 +674,11 @@ export async function main(argv, { env = process.env, fetchImpl = fetch, out = p
     const manifest = decodeMarker(target === "-" || !target ? readStdin() : readFileSync(target, "utf8"));
     if (!manifest) throw new ReviewError("no social-content-manifest marker found");
     const json = `${JSON.stringify(manifest, null, 2)}\n`;
-    if (flags.out) writeFileSync(flags.out, json);
+    if (flags.out) {
+      writeFileSync(flags.out, json);
+      // A restored batch starts a new run: the corrections counted by an earlier one do not apply.
+      rmSync(join(dirname(resolve(flags.out)), GUARD_REPORT), { force: true });
+    }
     else out.write(json);
     return;
   }
@@ -671,6 +717,7 @@ export async function main(argv, { env = process.env, fetchImpl = fetch, out = p
       return null;
     }
   };
+  if (["upload", "issue-body", "revision-comment"].includes(command)) assertGatePassed(manifest, manifestDir);
   if (command === "issue-body") return void out.write(issueBody(manifest, { review, readSpec }));
   if (command === "revision-comment") return void out.write(revisionComment(manifest, changed, { review, note: flags.note ?? null }));
   if (command === "set-issue") {
