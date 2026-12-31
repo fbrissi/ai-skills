@@ -91,7 +91,7 @@ export const ageShare = (days) => 1 - 2 ** (-Math.max(days, MIN_AGE_DAYS) / HALF
  * Lift of each item over the median of the same account, network, and format, in item order: {id, lift, sample,
  * small_sample, metrics} or {id, lift: null, reason}. Each metric is divided by the share expected at the item's age
  * and compared only among the items that have it; the lift is the median of those ratios. Items without metrics, a
- * publication date, or an account are never ranked. Items with a `week` are compared with those less than `weeks` away.
+ * publication date, or an account are never ranked. Items with a `week` (of publication) are compared with those less than `weeks` away.
  */
 export function rankItems(items, { weeks = Infinity } = {}) {
   const reasonOf = (item) => {
@@ -177,12 +177,20 @@ const statusOf = ({ sample, lift, last_confirmed: last }, week, config) => {
   return sample >= config.confirm_items && lift > 1 ? "confirmed" : "candidate";
 };
 
+/** Week an item was published; the week that recorded it when it has no date, or one after it. */
+function publishedWeek(item, recorded, timeZone) {
+  const at = Date.parse(item.published_at ?? "");
+  const published = Number.isFinite(at) ? weekOf(new Date(at), timeZone) : recorded;
+  return weekIndex(published) < weekIndex(recorded) ? published : recorded;
+}
+
 /**
  * The learnings of every weekly file up to `week`. For each pain and structure, per kind: the lift is the median lift
  * of its ranked items (small samples left out), and a week confirms it when that week's median is above 1. A pattern no
- * week confirmed is not a learning. An item measured in several weeks counts once, with its latest measurement that has a metric.
+ * week confirmed is not a learning. An item belongs to the week it was published, or first recorded without a date, so
+ * measuring an old post again never renews a learning. An item measured in several weeks counts once, with its latest measurement that has a metric.
  */
-export function buildLearnings(files, { week, config, warnings = [] }) {
+export function buildLearnings(files, { week, config, timeZone = "UTC", warnings = [] }) {
   const learnings = [];
   const sources = {};
   for (const kind of MEMORY_KINDS) {
@@ -190,8 +198,10 @@ export function buildLearnings(files, { week, config, warnings = [] }) {
     const latest = new Map();
     for (const file of weekly) for (const item of file.items) {
       const before = latest.get(item.id);
-      const measured = before && hasMetrics(before) && !hasMetrics(item) ? before : { ...item, account: item.account ?? kind, week: file.week };
-      latest.set(item.id, { ...measured, pain: item.pain ?? before?.pain ?? null, structure: item.structure ?? before?.structure ?? null });
+      const measured = before && hasMetrics(before) && !hasMetrics(item) ? before : item;
+      const merged = { ...measured, account: item.account ?? kind, recorded: before?.recorded ?? file.week };
+      for (const key of ["published_at", ...LEARNING_TYPES]) merged[key] = item[key] ?? before?.[key] ?? null;
+      latest.set(item.id, { ...merged, week: publishedWeek(merged, merged.recorded, timeZone) });
     }
     const items = [...latest.values()].sort((a, b) => b.week.localeCompare(a.week) || a.id.localeCompare(b.id));
     const lifts = rankItems(items, { weeks: config.expire_weeks });
@@ -327,7 +337,7 @@ export async function record(store, incoming) {
 }
 
 /** Rebuilds learnings.json from every weekly file. A file with invalid content is left out and reported. */
-export async function rebuild(store, { week, config }) {
+export async function rebuild(store, { week, config, timeZone }) {
   const files = [];
   const warnings = [];
   let found = false;
@@ -348,7 +358,7 @@ export async function rebuild(store, { week, config }) {
     }
   }
   if (!found) return { status: "missing", reason: "the memory has no weekly file yet", warnings };
-  const doc = buildLearnings(files, { week, config, warnings });
+  const doc = buildLearnings(files, { week, config, timeZone, warnings });
   const changed = await store.write("", "learnings.json", doc);
   const count = (status) => doc.learnings.filter((entry) => entry.status === status).length;
   return { status: written(changed), week, sources: doc.sources, confirmed: count("confirmed"), candidate: count("candidate"), expired: count("expired"), warnings };
@@ -381,11 +391,12 @@ export async function main(argv, { out = process.stdout, err = process.stderr, e
     out.write(`${JSON.stringify({ command, ...result }, null, 2)}\n`);
     return 0;
   };
+  let params;
   let config;
   let week;
   let doc = null;
   try {
-    const params = readProfileConfig(value("profile"));
+    params = readProfileConfig(value("profile"));
     config = memoryConfig(params);
     const now = value("now") ? new Date(value("now")) : new Date();
     if (Number.isNaN(now.getTime())) throw new MemoryError("--now must be an ISO date");
@@ -402,7 +413,7 @@ export async function main(argv, { out = process.stdout, err = process.stderr, e
   try {
     const store = await MemoryStore.open(config, { env, fetchImpl });
     if (command === "record") return print(await record(store, doc));
-    if (command === "rebuild") return print(await rebuild(store, { week, config }));
+    if (command === "rebuild") return print(await rebuild(store, { week, config, timeZone: params.timezone }));
     if (command === "experiments") return print(await recordExperiments(store, doc));
     const learnings = await store.read("", "learnings.json", learningsErrors);
     if (!learnings) return print({ status: "missing", reason: "the memory has no learnings.json yet: plan without it" });

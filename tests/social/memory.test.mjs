@@ -174,7 +174,7 @@ test("learnings: small samples are no evidence, a post measured twice counts onc
   assert.deepEqual(learn([weekly("2026-W48", [entry("a", "2026-W48", 1), entry("b", "2026-W48", 900, { pain: "month-end" })])], "2026-W48").learnings, []);
   const again = [weekly("2026-W47", [...crowd("2026-W47"), entry("w", "2026-W47", 300, { pain: "month-end" })]), weekly("2026-W48", [entry("w", "2026-W47", 400, { measured_at: at("2026-W48", 4) })])];
   const [learning] = learn(again, "2026-W48").learnings;
-  assert.deepEqual([learning.sample, learning.key, learning.last_confirmed], [1, "month-end", "2026-W48"]);
+  assert.deepEqual([learning.sample, learning.key, learning.last_confirmed], [1, "month-end", "2026-W47"]);
   const own = weekly("2026-W48", [...crowd("2026-W48", { account: undefined }), entry("facebook:1", "2026-W48", 300, { account: undefined, structure: "problem-first" })], "own-results");
   assert.deepEqual(learn([...again, own], "2026-W48").learnings.map(({ id, source }) => [id, source]), [["competitors:pain:month-end", "competitors"], ["own-results:structure:problem-first", "own-results"]]);
   const grown = [weekly("2026-W10", crowd("2026-W10")), weekly("2026-W48", crowd("2026-W48").map((item) => ({ ...item, metrics: { likes: 1000 }, pain: "month-end" })))];
@@ -186,6 +186,16 @@ test("learnings: a later measurement without metrics keeps the earlier evidence 
   const later = weekly("2026-W48", Array.from({ length: 5 }, (_, index) => entry(`w${index}`, "2026-W47", null, { measured_at: at("2026-W48", 4), structure: "problem-first" })));
   assert.equal(learn(files, "2026-W48").learnings[0].status, "confirmed");
   assert.deepEqual(learn([...files, later], "2026-W48").learnings.map(({ key, status, sample }) => [key, status, sample]), [["month-end", "confirmed", 5], ["problem-first", "confirmed", 5]]);
+});
+
+test("learnings: a confirmation is dated by the publication, not by the last measurement", () => {
+  const winners = (measured, likes, extra = {}) => Array.from({ length: 5 }, (_, index) => entry(`w${index}`, "2026-W40", likes, { measured_at: at(measured, 4), pain: "month-end", ...extra }));
+  const files = [weekly("2026-W40", [...crowd("2026-W40"), ...winners("2026-W40", 300)]), weekly("2026-W48", winners("2026-W48", 400))];
+  const [learning] = learn(files, "2026-W48").learnings;
+  assert.deepEqual([learning.status, learning.first_confirmed, learning.last_confirmed], ["expired", "2026-W40", "2026-W40"]);
+  assert.ok(learning.lift > learn(files.slice(0, 1), "2026-W40").learnings[0].lift * 0.9, "the lift follows the latest metrics");
+  const future = learn([weekly("2026-W40", [...crowd("2026-W40"), ...winners("2026-W40", 300, { published_at: at("2026-W50", 0) })])], "2026-W40").learnings[0];
+  assert.equal(future.last_confirmed, "2026-W40", "never after the week that recorded it");
 });
 
 const learning = (source, type, key, status, lift, last = "2026-W48") => ({ id: `${source}:${type}:${key}`, source, type, key, status, sample: 6, lift, first_confirmed: "2026-W40", last_confirmed: last, evidence: ["instagram:1"] });

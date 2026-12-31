@@ -76,7 +76,7 @@ Each item is compared with the median of the same account, network, and format:
 3. A group with fewer than 5 items for a metric is a small sample: marked `small_sample` in the brief and never used as evidence of a learning.
 4. An item without metrics, publication date, or account has no lift (`lift: null` with the reason). It is never ranked as zero.
 
-The learnings compare items across weeks, with the ones measured less than `expire_weeks` weeks apart, so small weekly groups add up and an account's growth does not count as a result.
+The learnings compare items across weeks, with the ones published less than `expire_weeks` weeks apart, so small weekly groups add up and an account's growth does not count as a result.
 
 ## Learnings
 
@@ -95,7 +95,7 @@ The learnings compare items across weeks, with the ones measured less than `expi
 
 - One learning per `source`, `type` (`pain` or `structure`), and `key`. `source` tells what worked for competitors from what worked for us.
 - `lift` is the median lift of the pattern's ranked items, `sample` how many there are, and `evidence` the ids of the latest 20.
-- A week confirms a learning when the median lift of that week's items is above 1. A pattern no week confirmed is not listed.
+- A week confirms a learning when the median lift of the items published in it is above 1 (an item without a date counts in the week that first recorded it). Measuring an old post again changes its lift, never the week it confirms. A pattern no week confirmed is not listed.
 - `status`: `expired` after `expire_weeks` weeks without a confirming week; else `confirmed` with at least `confirm_items` items and a lift above 1; else `candidate`.
 - Same weekly files, thresholds, and week, same learnings. A weekly file that is not valid is left out and named in `warnings`.
 
