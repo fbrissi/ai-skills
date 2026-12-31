@@ -93,8 +93,8 @@ test("every platform: documented requests, metrics by name, and null for what th
     "x:x-post": { ...nulls, impressions: 300, likes: 9, comments: 1, reposts: 2, quotes: 0, saves: 4 },
     "threads:th-post": { ...nulls, views: 60, likes: 5, comments: 2, shares: 3, reposts: 1, quotes: 0 },
   });
-  assert.equal(result.status, "partial");
-  assert.match(result.warnings.join(), /facebook:fb-photo: the answer has no shares/);
+  assert.deepEqual([result.status, result.warnings], ["partial", []]);
+  assert.match(result.notes.join(), /linkedin:li-video: likes is negative/);
   assert.deepEqual(result.paid, { x: { posts_read: 1 } });
   assert.ok(calls.every(({ method, url }) => method === "GET" && !/oauth|refresh_token|refresh_access/.test(url)), "platforms get GET requests only, and no token is refreshed");
   assert.ok(calls.some(({ url }) => url.includes("shares=List(urn%3Ali%3Ashare%3A1,urn%3Ali%3Ashare%3A3)")));
@@ -170,12 +170,12 @@ test("a missing credential, a refused scope, and an unaccepted price skip only t
   });
   assert.equal(code, 0);
   assert.equal(result.status, "partial");
-  assert.match(err, /4 platform\(s\) skipped/);
+  assert.match(err, /3 platform\(s\) skipped/);
   const skipped = Object.fromEntries(result.skipped_platforms.map((entry) => [entry.platform, entry]));
-  assert.deepEqual(Object.keys(skipped), ["facebook", "linkedin", "x", "threads"]);
+  assert.deepEqual(Object.keys(skipped), ["facebook", "linkedin", "threads"]);
   assert.ok(skipped.facebook.needs.includes("read_insights"));
   assert.deepEqual(skipped.linkedin.needs, ["LINKEDIN_ACCESS_TOKEN", "rw_organization_admin"]);
-  assert.match(skipped.x.reason, /charges/);
+  assert.match(result.notes.join(), /x: 1 post.*charges/);
   assert.ok(skipped.threads.needs.includes("threads_manage_insights"));
   assert.match(skipped.threads.reason, /\[redacted\]/);
   assert.deepEqual(result.results.map(({ id }) => id), ["instagram:b"]);
@@ -227,7 +227,7 @@ test("published items come from the review issues of people of the project, clos
   assert.equal(code, 0);
   assert.match(calls[0].url, /repos\/acme\/site\/issues\?labels=marketing-content&state=all/);
   assert.deepEqual(result.results.map(({ id }) => id), ["instagram:a"]);
-  assert.deepEqual(result.warnings.map((text) => text.split(":")[0]), ["issue 3", "issue 4", "issue 2", "issue 5"]);
+  assert.deepEqual(result.notes.map((text) => text.split(":")[0]), ["issue 3", "issue 4", "issue 2", "issue 5"]);
 
   const pages = await run([], { env, args: ["--dry-run"], routes: [["&page=1", Array.from({ length: 100 }, () => issue(6, { body: "" }))], ["&page=2", [issue(1)]]] });
   assert.deepEqual([pages.result.dry_run, pages.result.due.length, pages.drive.writes.length], [true, 1, 0]);
@@ -357,11 +357,11 @@ test("an answer without any metric is not a reading, and a missing metric is rep
   const { result, drive } = await run([data], { env: TOKENS, routes: [["/1/insights", { data: [] }], ["/2/insights", metaData({ views: 3, likes: 1 })]] });
   assert.deepEqual(result.failed.map(({ id }) => id), ["instagram:empty"]);
   assert.deepEqual(drive.json("Acme/memory/own-results/2026-W46.json").items.map(({ id }) => id), ["instagram:part"]);
-  assert.match(result.warnings.join(), /instagram:part: the answer has no comments, shares, saves/);
+  assert.match(result.notes.join(), /instagram:part: the answer has no comments, shares, saves/);
   const again = await run([data], { drive, env: TOKENS, now: after(14), routes: [["/1/insights", igFull(4)]] });
   assert.deepEqual([again.result.results.map(({ id }) => id), again.result.status], [["instagram:empty"], "ok"], "only the empty one is read again");
   const analytics = await run([batch("youtube", [post("v", "short", "abcdefghijk")])], { env: { YOUTUBE_API_KEY: "SECRET-YT", YOUTUBE_ANALYTICS_ACCESS_TOKEN: "SECRET-YA" }, routes: [["/videos", { items: [{ id: "abcdefghijk", statistics: { viewCount: "1", likeCount: "1", commentCount: "1" } }] }], ["youtubeanalytics", { rows: [] }]] });
-  assert.match(analytics.result.warnings.join(), /has no shares/);
+  assert.match(analytics.result.notes.join(), /has no shares/);
 });
 
 test("a reading whose window closed is reported as missed for two weeks, then no more", async () => {
@@ -383,8 +383,8 @@ test("a marker in an issue opened by somebody without write access is ignored wi
   const env = { ...TOKENS, GH_TOKEN: "SECRET-GH", GH_REPO: "acme/site" };
   const { result, calls } = await run([], { env, routes: [["collaborators/reader/", { permission: "read" }], ["collaborators/writer/", { permission: "write", role_name: "maintain" }], ["collaborators/", () => json({}, 404)], ["/issues?", issues], ["/insights", igFull(2)]] });
   assert.deepEqual(result.results.map(({ id }) => id), ["instagram:b"]);
-  assert.deepEqual(result.warnings.map((text) => text.split(":")[0]), ["issue 1", "issue 4", "issue 5", "issue 6"]);
-  assert.doesNotMatch(result.warnings.join(), /reader|unknown/);
+  assert.deepEqual(result.notes.map((text) => text.split(":")[0]), ["issue 1", "issue 4", "issue 5", "issue 6"]);
+  assert.doesNotMatch(result.notes.join(), /reader|unknown/);
   assert.equal(calls.filter(({ url }) => url.includes("collaborators/reader/")).length, 1);
 });
 
@@ -435,4 +435,19 @@ test("write access: custom roles count, 404 is a no, and a check that fails stop
     assert.deepEqual([code, result.status], [3, "unavailable"]);
     assert.match(err, /review issues were not read/);
   }
+});
+
+test("notes hold what nobody has to act on; only actionable problems make a run partial", async () => {
+  const stats = { impressionCount: 9, likeCount: -2, commentCount: 0, shareCount: 0, clickCount: 2 };
+  const manifests = [batch("x", [post("off", "post", "1")]), batch("instagram", [post("part", "photo", "2")]), batch("linkedin", [post("neg", "post", "urn:li:share:1")]), batch("facebook", [post("fb", "photo", "100_1")])];
+  const facebook = [["/v24.0/100?", { id: "100" }], ["/100_1/insights", metaData({ post_media_view: 9, post_clicks: 1 })], ["/100_1?", { reactions: { summary: { total_count: 1 } }, comments: { summary: { total_count: 0 } } }]];
+  const { result, err } = await run(manifests, { env: TOKENS, routes: [...facebook, ["/2/insights", metaData({ views: 3, likes: 1 })], ["organizationalEntity", { elements: [{ share: "urn:li:share:1", totalShareStatistics: stats }] }]] });
+  assert.deepEqual([result.status, result.warnings, result.skipped_platforms, err], ["ok", [], [], ""]);
+  assert.equal(result.notes.length, 3, "a Facebook post without shares gets no note");
+  assert.match(result.notes[0], /instagram:part: the answer has no comments, shares, saves/);
+  assert.match(result.notes[1], /linkedin:neg: likes is negative/);
+  assert.match(result.notes[2], /^x: 1 post.*social_results\.paid_reads: \["x"\]/);
+  const main = await run([manifests[1]], { env: TOKENS, routes: [["/insights", metaData({ likes: 1, comments: 1, shares: 1, saved: 1 })]] });
+  assert.deepEqual([main.result.status, main.result.notes, main.result.warnings.length], ["partial", [], 1]);
+  assert.match(main.result.warnings[0], /no views/);
 });

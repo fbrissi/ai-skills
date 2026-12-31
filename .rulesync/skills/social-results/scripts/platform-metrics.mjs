@@ -23,15 +23,24 @@ export function count(value) {
   return Number.isFinite(Number(value)) && Number(value) >= 0 ? Number(value) : null;
 }
 
+/** The metrics a comparison rests on; a reading without one deserves attention. */
+const MAIN_METRICS = ["views", "impressions"];
+
 /**
  * A post's result from the metrics that were asked for. Without any of them it is not a reading, so the next run tries
- * again; with some missing it is one, with nulls and a warning.
+ * again; with some missing it is one, with nulls and a warning for a main metric or a note for the others. `optional`
+ * names metrics whose absence says nothing.
  */
-function reading(ctx, label, values) {
+function reading(ctx, label, values, { optional = [] } = {}) {
   const metrics = Object.fromEntries(METRICS.map((name) => [name, count(values[name])]));
   const missing = Object.keys(values).filter((name) => metrics[name] === null);
   if (missing.length === Object.keys(values).length) return { error: `${label}: the answer has no metrics` };
-  if (missing.length) ctx.warnings.push(`${label}: the answer has no ${missing.join(", ")}; stored as null`);
+  const main = missing.filter((name) => MAIN_METRICS.includes(name));
+  const negative = missing.filter((name) => values[name] < 0);
+  const others = missing.filter((name) => ![...main, ...negative, ...optional].includes(name));
+  if (main.length) ctx.warnings.push(`${label}: the answer has no ${main.join(", ")}; stored as null`);
+  if (negative.length) ctx.notes.push(`${label}: ${negative.join(", ")} is negative in the answer; stored as null`);
+  if (others.length) ctx.notes.push(`${label}: the answer has no ${others.join(", ")}; stored as null`);
   return { metrics };
 }
 
@@ -131,7 +140,7 @@ async function readFacebook(posts, ctx) {
     }
     const fields = await get(post, post.post_id, { fields: `shares,reactions.summary(total_count).limit(0),${comments}` });
     const data = insights(await get(post, `${post.post_id}/insights`, { metric: "post_media_view,post_clicks" }));
-    return reading(ctx, post.id, { views: data.post_media_view, likes: fields.reactions?.summary?.total_count, comments: fields.comments?.summary?.total_count, shares: fields.shares?.count, clicks: data.post_clicks });
+    return reading(ctx, post.id, { views: data.post_media_view, likes: fields.reactions?.summary?.total_count, comments: fields.comments?.summary?.total_count, shares: fields.shares?.count, clicks: data.post_clicks }, { optional: ["shares"] });
   });
 }
 
@@ -152,12 +161,12 @@ async function readThreads(posts, ctx) {
   });
 }
 
-/** Lifetime shares of one video (YouTube Analytics API), or null with a warning: this token is optional. */
+/** Lifetime shares of one video (YouTube Analytics API), or null with a note or a warning: this token is optional. */
 async function youtubeShares(post, ctx) {
   const url = withQuery("https://youtubeanalytics.googleapis.com/v2/reports", { ids: "channel==MINE", metrics: "shares", filters: `video==${post.post_id}`, startDate: post.published_at.slice(0, 10), endDate: ctx.now.toISOString().slice(0, 10) });
   try {
     const shares = count((await getJson(ctx, url, { token: ctx.env.YOUTUBE_ANALYTICS_ACCESS_TOKEN, label: `youtube analytics ${post.id}` })).rows?.[0]?.[0]);
-    if (shares === null) ctx.warnings.push(`youtube analytics ${post.id}: the answer has no shares; stored as null`);
+    if (shares === null) ctx.notes.push(`youtube analytics ${post.id}: the answer has no shares; stored as null`);
     return shares;
   } catch (error) {
     if (!(error instanceof ReadError)) throw error;
