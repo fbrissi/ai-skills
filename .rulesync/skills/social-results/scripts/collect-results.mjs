@@ -33,7 +33,6 @@ const ISSUE_LOOKBACK_DAYS = 120;
 const KIND = "own-results";
 const ITEM_ID = /^[a-z0-9][a-z0-9-]{0,80}$/;
 const KEBAB = /^[a-z0-9][a-z0-9-]{0,63}$/;
-const TRUSTED = ["OWNER", "MEMBER", "COLLABORATOR"];
 const RESULTS_DEFAULTS = { paid_reads: [], conversions: null };
 
 export class ResultsError extends Error {}
@@ -156,23 +155,47 @@ function unreadable(post) {
   return PLATFORMS[post.platform].post.test(post.post_id) ? null : "the recorded post id is not one of this platform";
 }
 
-/** Manifests in the markers of the review issues, newest first. An issue somebody outside the project opened is ignored. */
+/** Whether a user can write to the repository, asked once each. A check that fails counts as no. */
+function writerCheck({ repo, headers, fetchImpl, api }) {
+  const known = new Map();
+  const ask = async (login) => {
+    try {
+      const response = await fetchImpl(`${api}/repos/${repo}/collaborators/${encodeURIComponent(login)}/permission`, { headers });
+      const { role_name, permission } = response.ok ? await response.json() : {};
+      return ["admin", "maintain", "write"].includes(role_name ?? permission);
+    } catch {
+      return false;
+    }
+  };
+  return async (login) => {
+    if (!login) return false;
+    if (!known.has(login)) known.set(login, await ask(login));
+    return known.get(login);
+  };
+}
+
+/** Manifests in the markers of the review issues, newest first. Only issues opened by a bot or a writer count. */
 export async function issueManifests({ repo, token, label, now, fetchImpl, api = "https://api.github.com" }) {
   const manifests = [];
   const warnings = [];
+  const headers = { authorization: `Bearer ${token}`, accept: "application/vnd.github+json", "x-github-api-version": "2022-11-28" };
+  const isWriter = writerCheck({ repo, headers, fetchImpl, api });
   const oldest = now.getTime() - ISSUE_LOOKBACK_DAYS * DAY;
   for (let page = 1; ; page += 1) {
-    const response = await fetchImpl(`${api}/repos/${repo}/issues?labels=${encodeURIComponent(label)}&state=all&sort=created&direction=desc&per_page=100&page=${page}`, { headers: { authorization: `Bearer ${token}`, accept: "application/vnd.github+json", "x-github-api-version": "2022-11-28" } });
+    const response = await fetchImpl(`${api}/repos/${repo}/issues?labels=${encodeURIComponent(label)}&state=all&sort=created&direction=desc&per_page=100&page=${page}`, { headers });
     if (!response.ok) throw new ResultsError(`GitHub API ${response.status} listing the issues of ${repo}`);
     const issues = await response.json();
     for (const issue of issues) {
-      if (issue.pull_request || Date.parse(issue.created_at) < oldest || !(issue.user?.type === "Bot" || TRUSTED.includes(issue.author_association))) continue;
+      if (issue.pull_request || Date.parse(issue.created_at) < oldest) continue;
+      let manifest = null;
       try {
-        const manifest = decodeMarker(issue.body ?? "");
-        if (manifest) manifests.push({ where: `issue ${issue.number}`, manifest });
+        manifest = decodeMarker(issue.body ?? "");
       } catch {
         warnings.push(`issue ${issue.number}: its manifest marker could not be read`);
       }
+      if (!manifest) continue;
+      if (issue.user?.type === "Bot" || (await isWriter(issue.user?.login))) manifests.push({ where: `issue ${issue.number}`, manifest });
+      else warnings.push(`issue ${issue.number}: ignored, because its author is not known to have write access`);
     }
     if (issues.length < 100 || Date.parse(issues.at(-1).created_at) < oldest) return { manifests, warnings };
   }

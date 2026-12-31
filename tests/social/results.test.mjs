@@ -229,7 +229,7 @@ test("published items come from the review issues of people of the project, clos
   assert.equal(code, 0);
   assert.match(calls[0].url, /repos\/acme\/site\/issues\?labels=marketing-content&state=all/);
   assert.deepEqual(result.results.map(({ id }) => id), ["instagram:a"]);
-  assert.deepEqual(result.warnings.map((text) => text.split(":")[0]), ["issue 4", "issue 2", "issue 5"]);
+  assert.deepEqual(result.warnings.map((text) => text.split(":")[0]), ["issue 3", "issue 4", "issue 2", "issue 5"]);
 
   const pages = await run([], { env, args: ["--dry-run"], routes: [["&page=1", Array.from({ length: 100 }, () => issue(6, { body: "" }))], ["&page=2", [issue(1)]]] });
   assert.deepEqual([pages.result.dry_run, pages.result.due.length, pages.drive.writes.length], [true, 1, 0]);
@@ -386,4 +386,16 @@ test("a reading whose window closed is reported as missed for two weeks, then no
   assert.match(err, /1 reading\(s\) missed/);
   const read = await run([data], { env: TOKENS, routes: [["/insights", igFull(4)]] });
   assert.deepEqual([read.result.missed, await at(22, read.drive)], [[], []]);
+});
+
+test("a marker in an issue opened by somebody without write access is ignored with a warning", async () => {
+  const marker = (id) => `<!-- social-content-manifest:v1:${gzipSync(JSON.stringify(batch("instagram", [post(id, "photo", "1")]))).toString("base64")} -->`;
+  const issue = (number, login, body) => ({ number, created_at: "2026-11-01T00:00:00Z", author_association: "MEMBER", user: { type: "User", login }, body });
+  const issues = [issue(1, "reader", marker("a")), issue(2, "writer", marker("b")), issue(3, "reader", "no marker"), issue(4, "unknown", marker("d")), issue(5, "reader", marker("e")), issue(6, undefined, marker("f"))];
+  const env = { ...TOKENS, GH_TOKEN: "SECRET-GH", GH_REPO: "acme/site" };
+  const { result, calls } = await run([], { env, routes: [["collaborators/reader/", { permission: "read" }], ["collaborators/writer/", { permission: "write", role_name: "maintain" }], ["collaborators/", () => json({}, 404)], ["/issues?", issues], ["/insights", igFull(2)]] });
+  assert.deepEqual(result.results.map(({ id }) => id), ["instagram:b"]);
+  assert.deepEqual(result.warnings.map((text) => text.split(":")[0]), ["issue 1", "issue 4", "issue 5", "issue 6"]);
+  assert.doesNotMatch(result.warnings.join(), /reader|unknown/);
+  assert.equal(calls.filter(({ url }) => url.includes("collaborators/reader/")).length, 1);
 });
