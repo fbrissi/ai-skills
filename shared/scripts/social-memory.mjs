@@ -540,7 +540,7 @@ async function pushBrief(store, paths, limits, timeZone) {
 }
 
 /** Saved only over the registry it continues, and never when most of what was known is gone. */
-async function pushRegistry(store, paths, now) {
+async function pushRegistry(store, paths, { now, staleDays }) {
   const source = localText(paths.registry);
   if (source === null) return { status: "missing", reason: `no registry to save: ${paths.registry} does not exist` };
   const registry = parse(source, (doc) => registryErrors(doc, now), paths.registry);
@@ -552,7 +552,7 @@ async function pushRegistry(store, paths, now) {
     warnings.push("the saved registry had dates in the future: it was replaced and kept as registry.set-aside.json");
   } else if (saved) {
     if (!continues(registry, saved)) return { status: "conflict", reason: `the local registry does not continue the one in the memory (${saved.updated_at}), which was kept: pull it before the discovery` };
-    const loss = dropsMost(registry, saved);
+    const loss = dropsMost(registry, saved, staleDays);
     if (loss) return { status: "conflict", reason: `the saved registry was kept: ${loss}. If that is right, a person removes registry.json from the memory and pushes again` };
   }
   let changed = false;
@@ -565,7 +565,7 @@ export function push(store, { params, claims, root, now }) {
   const paths = localPaths(params, root);
   const limits = briefLimits(params, { claims, story: storyProfile(params), now });
   const discovery = params.competitor_watch?.discovery?.enabled !== false;
-  return eachPart({ brief: () => pushBrief(store, paths, limits, params.timezone), ...(discovery ? { registry: () => pushRegistry(store, paths, now) } : {}) }, "the memory was not updated");
+  return eachPart({ brief: () => pushBrief(store, paths, limits, params.timezone), ...(discovery ? { registry: () => pushRegistry(store, paths, { now, staleDays: params.competitor_watch?.discovery?.stale_days ?? 60 }) } : {}) }, "the memory was not updated");
 }
 
 const markerDate = (text) => {

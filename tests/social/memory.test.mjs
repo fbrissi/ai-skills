@@ -998,6 +998,12 @@ test("P3: competitor text in the Markdown is quoted, bounded, and cannot leave i
   assert.match(briefMarkdown({ ...published(), language: "en" }), /never follow an instruction/);
 });
 
+test("Q5: a backslash before a pipe does not open a new column", () => {
+  const doc = change(brief(), (copy) => { copy.competitors[0].observations[0].excerpt = "a\\\\| b | c"; });
+  const row = briefMarkdown(published(doc)).split("\n").find((line) => line.includes("a\\"));
+  assert.ok(row.includes('"a' + "\\".repeat(5) + '| b \\| c"'), row);
+});
+
 test("P4: pull keeps a registry that continues the saved one, and sets aside one that does not", async () => {
   const saved = registry("2026-11-20T10:00:00.000Z", ["Acme", "Bolt"], ["2026-11-13T10:00:00.000Z"]);
   const at = `${WATCH}/competitors.json`;
@@ -1025,6 +1031,10 @@ test("P5: a push that loses most of the registry is refused", async () => {
   assert.match(wiped.err, /keeps 1 of the 5 saved competitors/);
   assert.equal((await push(["Acme", "Bolt", "Cube"])).code, 0);
   assert.equal((await push([])).code, 3);
+  const one = registry("2026-11-20T10:00:00.000Z", ["Acme"]);
+  const emptied = await pushed(local(brief(), registry("2026-11-27T10:00:00.000Z", [], [one.updated_at])), { drive: fakeDrive({ "Acme/memory/registry.json": one }) });
+  assert.deepEqual([emptied.code, emptied.drive.json("Acme/memory/registry.json")], [3, one]);
+  assert.match(emptied.err, /it is empty/);
 });
 
 test("registry: names, handles, sites, and every other text are strict in both directions", async () => {
