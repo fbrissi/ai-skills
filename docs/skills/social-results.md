@@ -28,7 +28,7 @@ Reads the results of our own published social posts, 7 and 28 days after publica
 3. Stores metrics (`null` for what the API does not return; an answer without any metric is not stored and is read again), theme, format, slot, pain, structure, the learnings the item followed, the comparison, and the campaign's conversions.
 4. Rebuilds the learnings the planner reads.
 
-It never refreshes or writes a platform token. A refused credential, a failed or missed reading, and a missing file are all in the JSON output; exit code 3 means the review issues or the memory could not be used.
+It never refreshes or writes a platform token. A refused credential, a failed or missed reading, and a missing file are all in the JSON output and make the status `partial`; what nobody has to act on is in `notes`; exit code 3 means the review issues or the memory could not be used.
 
 ## Side effects
 

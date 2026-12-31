@@ -9,13 +9,13 @@ What the collector reads, checked against each platform's official documentation
 | Instagram photo, carousel, Reel | `GET /{media-id}/insights?metric=views,likes,comments,shares,saved` | `views`, `likes`, `comments`, `shares`, `saves` | `instagram_basic`, `instagram_manage_insights`, `pages_read_engagement` | `FACEBOOK_PAGE_ACCESS_TOKEN` | no charge documented |
 | YouTube | `GET youtube/v3/videos?part=statistics&id=` (up to 50), with the key in the `x-goog-api-key` header | `views`, `likes`, `comments` | none: an API key reads videos that are not private | `YOUTUBE_API_KEY` or `GOOGLE_API_KEY` | 1 unit of the daily quota a call |
 | YouTube, optional | `GET youtubeanalytics.googleapis.com/v2/reports?metrics=shares&filters=video==` | `shares` | `yt-analytics.readonly` and `youtube.readonly` | `YOUTUBE_ANALYTICS_ACCESS_TOKEN` | no charge documented |
-| LinkedIn | `GET /rest/organizationalEntityShareStatistics?q=organizationalEntity&shares=List()` or `ugcPosts=List()` | `impressions`, `likes`, `comments`, `shares`, `clicks` (all clicks) | `rw_organization_admin`, as a Page administrator | `LINKEDIN_ACCESS_TOKEN`, `LINKEDIN_ORGANIZATION_ID` | no charge documented |
+| LinkedIn | `GET /rest/organizationalEntityShareStatistics?q=organizationalEntity&shares=List()` or `ugcPosts=List()` (up to 10) | `impressions`, `likes`, `comments`, `shares`, `clicks` (all clicks) | `rw_organization_admin`, as a Page administrator | `LINKEDIN_ACCESS_TOKEN`, `LINKEDIN_ORGANIZATION_ID` | no charge documented |
 | X | `GET /2/tweets?ids=&tweet.fields=public_metrics` (up to 100); with a user token, also `non_public_metrics` in a post's first 30 days | `impressions`, `likes`, `comments` (replies), `reposts`, `quotes`, `saves` (bookmarks), `link_clicks` (user token only) | app-only bearer token, or a user token with `tweet.read` and `users.read` | `X_BEARER_TOKEN` or `X_ACCESS_TOKEN` | **paid**: US$ 0.005 a post read; off by default |
 | Threads | `GET /{media-id}/insights?metric=views,likes,replies,reposts,quotes,shares` | `views`, `likes`, `comments` (replies), `reposts`, `quotes`, `shares` | `threads_basic`, `threads_manage_insights` | `THREADS_ACCESS_TOKEN` | no charge documented |
 
 Optional: `FACEBOOK_GRAPH_VERSION` (default `v24.0`), `LINKEDIN_API_VERSION` (default `202610`), `THREADS_GRAPH_URL`.
 
-Every metric not listed for a platform is `null` in its results. A listed one that is missing from an answer is `null` with a warning, and an answer without any is a failed reading, tried again by the next run.
+Every metric not listed for a platform is `null` in its results. A listed one that is missing from an answer is `null` too, with a warning for `views` or `impressions` and a note for the others (none for `shares` of a Facebook post). An answer without any metric, or with empty Facebook insights, is a failed reading, tried again by the next run.
 
 ## Tokens
 
