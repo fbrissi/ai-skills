@@ -101,11 +101,16 @@ test("a profile without social_memory gets the same brief, plan, and manifest as
 });
 
 test("social_memory: defaults, and every error at once", () => {
-  assert.deepEqual(CONFIG, { enabled: true, drive_folder: "Acme/memory", confirm_items: 5, expire_weeks: 8, explore_share: 0.3 });
+  assert.deepEqual(CONFIG, { enabled: true, drive_folder: "Acme/memory", confirm_items: 5, confirm_lift: 1.1, expire_weeks: 8, explore_share: 0.3 });
   assert.equal(memoryConfig({}).enabled, false);
   assert.equal(memoryConfig(null).enabled, false);
   assert.throws(() => memoryConfig({ social_memory: "x" }), /must be \{drive_folder/);
   assert.throws(() => memoryConfig({ social_memory: { drive_folder: "/", confirm_items: 0, expire_weeks: 1.5, explore_share: 2, other: 1 } }), (error) => [/drive_folder is required/, /confirm_items must be/, /expire_weeks must be/, /explore_share must be/, /unknown property other/].every((pattern) => pattern.test(error.message)));
+});
+
+test("social_memory: confirm_lift is a number above 1", () => {
+  assert.equal(memoryConfig({ social_memory: { drive_folder: "Acme", confirm_lift: 1.5 } }).confirm_lift, 1.5);
+  for (const confirm_lift of [1, 0.9, "1.2", null, Infinity]) assert.throws(() => memoryConfig({ social_memory: { drive_folder: "Acme", confirm_lift } }), /confirm_lift must be a number above 1/);
 });
 
 test("ISO weeks across years, and in the profile's time zone", () => {
@@ -575,28 +580,51 @@ test("learnings can lose: recent posts below the median end a long history withi
   assert.notEqual(learnedAt(lucky, 45)[0], "confirmed");
 });
 
-test("40 weeks of real plans: with 12 pains and 5 posts a week, the pain that works is confirmed and stays", () => {
+test("learnings need a minimum lift: below it none is confirmed, a confirmed one stops, and expiry does not change", () => {
+  const steady = every(0, 8, 2, 1.1);
+  assert.deepEqual(learnedAt(steady, 8), ["confirmed", 5], "reaching it is enough");
+  assert.deepEqual(learnedAt(every(0, 8, 2, 1.09), 8), ["candidate", 5]);
+  assert.equal(learn(history(steady), weekAt(8), { ...CONFIG, confirm_lift: 1.2 }).learnings[0].status, "candidate");
+  assert.equal(learn(history(steady), weekAt(8)).thresholds.confirm_lift, 1.1);
+  const weaker = { ...steady, ...every(10, 20, 2, 1.05) };
+  assert.deepEqual(learnedAt(weaker, 20), ["candidate", 11], "a week above 1 still renews it");
+  assert.equal(learnedAt(weaker, 27)[0], "candidate");
+  assert.equal(learnedAt(weaker, 28)[0], "expired");
+});
+
+/** 40 weeks of real plans, 5 posts a week, 12 pains: pain-7 does 1.6x better and the others differ only by noise. */
+function simulate(seed, config) {
   const catalog = Array.from({ length: 12 }, (_, index) => ({ id: `pain-${index + 1}`, statement: `Pain ${index + 1}`, strengths: ["export"], priority: index + 1, source: "docs/interviews.md" }));
-  const config = params({ ...MEMORY, pains: catalog });
-  const noise = (id) => 0.8 + (createHash("md5").update(id).digest().readUInt16BE(0) / 65535) * 0.4;
+  const profile = params({ ...MEMORY, pains: catalog });
+  const noise = (id) => 0.8 + (createHash("md5").update(id + seed).digest().readUInt16BE(0) / 65535) * 0.4;
   const manifests = [];
   const files = [];
-  const statuses = [];
+  const weeks = [];
+  let learnings = null;
   for (let offset = 0; offset < 40; offset += 1) {
     const week = weekAt(offset);
-    const learnings = learn(files, week);
-    const first = new Date(monday(week)).toISOString().slice(0, 10);
-    const plan = planSlots(config, "facebook", { now: new Date(monday(week) - DAY), start: first, previous: manifests.slice(-4), learnings });
+    learnings = learn(files, week, config);
+    const plan = planSlots(profile, "facebook", { now: new Date(monday(week) - DAY), start: new Date(monday(week)).toISOString().slice(0, 10), previous: manifests.slice(-4), learnings });
     const manifest = skeletonManifest(plan, { now: new Date(monday(week)) });
     manifests.push(manifest);
     files.push(weekly(week, manifest.items.map((item) => ({ ...entry(`facebook:${item.id}`, week, Math.round(1000 * noise(item.id) * (item.pain === "pain-7" ? 1.6 : 1))), account: undefined, network: "facebook", format: "photo", pain: item.pain })), "own-results"));
-    statuses.push(learn(files, week).learnings.find(({ key }) => key === "pain-7")?.status ?? "none");
+    weeks.push(learn(files, week, config).learnings.filter(({ type, status }) => type === "pain" && status === "confirmed").map(({ key }) => key));
   }
-  const first = statuses.indexOf("confirmed");
-  assert.ok(first > 0 && first <= 20, statuses.join());
-  assert.ok(statuses.slice(first).every((status) => status === "confirmed"), statuses.join());
-  const [best] = learn(files, weekAt(39)).learnings;
-  assert.equal(best.key, "pain-7");
+  const first = weeks.findIndex((keys) => keys.includes("pain-7"));
+  return { first, kept: first >= 0 && weeks.slice(first).every((keys) => keys.includes("pain-7")), best: weeks.at(-1)[0], noise: weeks.at(-1).filter((key) => key !== "pain-7").length, noiseWeeks: weeks.flat().filter((key) => key !== "pain-7").length };
+}
+
+test("40 weeks of real plans: the pain that works is confirmed and stays; the minimum lift leaves out most noise", () => {
+  const total = { before: 0, after: 0 };
+  for (const seed of ["", "a", "b"]) {
+    const before = simulate(seed, { ...CONFIG, confirm_lift: 1.01 });
+    const after = simulate(seed, CONFIG);
+    assert.ok(after.first > 0 && after.first <= 20 && after.kept, JSON.stringify(after));
+    assert.equal(after.best, "pain-7");
+    total.before += before.noiseWeeks;
+    total.after += after.noiseWeeks;
+  }
+  assert.ok(total.after < total.before / 2, JSON.stringify(total));
 });
 
 test("cli: a damaged weekly file older than two expiry windows is skipped with a warning; a newer one still stops the rebuild", async () => {

@@ -116,7 +116,7 @@ The learnings compare items across weeks, with the ones published less than `exp
 {
   "schema_version": 1,
   "week": "2026-W48",
-  "thresholds": { "confirm_items": 5, "expire_weeks": 8 },
+  "thresholds": { "confirm_items": 5, "confirm_lift": 1.1, "expire_weeks": 8 },
   "sources": { "competitors": { "weeks": 6, "items": 80, "ranked": 52 }, "own-results": { "weeks": 0, "items": 0, "ranked": 0 } },
   "learnings": [
     { "id": "competitors:pain:month-end", "source": "competitors", "type": "pain", "key": "month-end", "status": "confirmed", "sample": 7, "lift": 1.6, "first_confirmed": "2026-W43", "last_confirmed": "2026-W48", "evidence": ["instagram:17900"] }
@@ -128,7 +128,7 @@ The learnings compare items across weeks, with the ones published less than `exp
 - `sample` counts the pattern's ranked items since the last gap of `expire_weeks` weeks without a confirming week: a learning that keeps being confirmed accumulates, and one that expired and comes back starts again. `evidence` is the ids of the latest 20.
 - `lift` is the lower of two medians: of all those items, and of the ones published in the last `expire_weeks` weeks. A learning whose recent items do worse than the median stops being confirmed, whatever its history.
 - A week confirms a learning when the median lift of the items published in it is above 1 (an item without a date counts in the week that first recorded it). Measuring an old post again changes its lift, never the week it confirms. A pattern no week confirmed is not listed.
-- `status`: `expired` after `expire_weeks` weeks without a confirming week; else `confirmed` with at least `confirm_items` items and a lift above 1; else `candidate`.
+- `status`: `expired` after `expire_weeks` weeks without a confirming week; else `confirmed` with at least `confirm_items` items and a `lift` of at least `confirm_lift` (default 1.1, so an average pattern is not confirmed by chance); else `candidate`. A confirmed learning whose lift falls below it is a `candidate` again.
 - Same weekly files, thresholds, and week, same learnings. While a weekly file is not valid, nothing is rebuilt (except for one older than twice `expire_weeks`, which is skipped).
 - `id` is always `<source>:<type>:<key>`. A file with anything else in a known field is refused, and `learnings` returns only the fields above without `thresholds` and `sources`, so no text in the file reaches a prompt.
 

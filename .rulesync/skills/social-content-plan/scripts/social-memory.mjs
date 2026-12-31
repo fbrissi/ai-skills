@@ -26,7 +26,7 @@ export const MEMORY_KINDS = ["competitors", "own-results"];
 /** What a learning may steer: ids of the profile, never text, so a learning cannot carry a claim, an offer, or a rule. */
 export const LEARNING_TYPES = ["pain", "structure"];
 export const LEARNING_STATUSES = ["confirmed", "candidate", "expired"];
-export const MEMORY_DEFAULTS = { drive_folder: null, confirm_items: 5, expire_weeks: 8, explore_share: 0.3 };
+export const MEMORY_DEFAULTS = { drive_folder: null, confirm_items: 5, confirm_lift: 1.1, expire_weeks: 8, explore_share: 0.3 };
 export const ANATOMY_KEYS = ["hook_type", "pain", "turn", "demonstration", "offer", "call_to_action", "length"];
 /** Below this many comparable items a baseline is a small sample: shown as such, and never evidence of a learning. */
 export const SMALL_SAMPLE = 5;
@@ -56,11 +56,12 @@ const round = (value) => Math.round(value * 100) / 100;
 export function memoryConfig(params) {
   const raw = params?.social_memory;
   if (raw === undefined || raw === null) return { enabled: false, ...MEMORY_DEFAULTS };
-  if (!isObject(raw)) throw new MemoryError("social_memory must be {drive_folder, confirm_items, expire_weeks, explore_share}");
+  if (!isObject(raw)) throw new MemoryError("social_memory must be {drive_folder, confirm_items, confirm_lift, expire_weeks, explore_share}");
   const config = { ...MEMORY_DEFAULTS, ...raw };
   const errors = Object.keys(raw).filter((key) => !Object.hasOwn(MEMORY_DEFAULTS, key)).map((key) => `social_memory: unknown property ${key} (${Object.keys(MEMORY_DEFAULTS).join(", ")})`);
   if (!isText(config.drive_folder) || !config.drive_folder.split("/").some(isText)) errors.push("social_memory.drive_folder is required (a Drive folder path, for example <Project>/memory)");
   for (const key of ["confirm_items", "expire_weeks"]) if (!Number.isInteger(config[key]) || config[key] < 1) errors.push(`social_memory.${key} must be a whole number, 1 or more`);
+  if (!Number.isFinite(config.confirm_lift) || config.confirm_lift <= 1) errors.push("social_memory.confirm_lift must be a number above 1");
   if (typeof config.explore_share !== "number" || !(config.explore_share >= 0 && config.explore_share <= 1)) errors.push("social_memory.explore_share must be a number from 0 to 1");
   if (errors.length) throw new MemoryError(errors.join("\n"));
   return { enabled: true, ...config };
@@ -188,7 +189,7 @@ export function mergeWeekly(existing, incoming) {
 
 const statusOf = ({ sample, lift, last_confirmed: last }, week, config) => {
   if (weekIndex(week) - weekIndex(last) >= config.expire_weeks) return "expired";
-  return sample >= config.confirm_items && lift > 1 ? "confirmed" : "candidate";
+  return sample >= config.confirm_items && lift >= config.confirm_lift ? "confirmed" : "candidate";
 };
 
 /** Week an item was published; the week that recorded it when it has no date, or one after it. */
@@ -237,7 +238,7 @@ export function buildLearnings(files, { week, config, timeZone = "UTC" }) {
     }
   }
   learnings.sort((a, b) => LEARNING_STATUSES.indexOf(a.status) - LEARNING_STATUSES.indexOf(b.status) || b.lift - a.lift || a.id.localeCompare(b.id));
-  return { schema_version: MEMORY_SCHEMA, week, thresholds: { confirm_items: config.confirm_items, expire_weeks: config.expire_weeks }, sources, learnings };
+  return { schema_version: MEMORY_SCHEMA, week, thresholds: { confirm_items: config.confirm_items, confirm_lift: config.confirm_lift, expire_weeks: config.expire_weeks }, sources, learnings };
 }
 
 const LEARNING_FIELDS = ["id", "source", "type", "key", "status", "sample", "lift", "first_confirmed", "last_confirmed", "evidence"];
