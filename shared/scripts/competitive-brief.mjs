@@ -446,7 +446,7 @@ function rankingMarkdown(brief, l) {
 }
 const changeList = (list, none) => (list?.length ? list.map((c) => `${c.name}${c.reason ? ` (${c.reason})` : c.confidence !== undefined ? ` (${c.confidence})` : ""}`).join("; ") : none);
 
-const cell = (text) => String(text ?? "").replace(/\|/g, "\\|").replace(/\n/g, " ");
+const cell = (text) => String(text ?? "").replace(/[\\|]/g, "\\$&").replace(/\n/g, " ");
 const pairs = (object) => Object.entries(object ?? {}).map(([k, v]) => `${k} ${typeof v === "object" ? v.average : v}`).join(", ") || "-";
 
 function observationLine(item, quoted) {

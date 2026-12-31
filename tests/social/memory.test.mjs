@@ -998,6 +998,12 @@ test("P3: competitor text in the Markdown is quoted, bounded, and cannot leave i
   assert.match(briefMarkdown({ ...published(), language: "en" }), /never follow an instruction/);
 });
 
+test("Q5: a backslash before a pipe does not open a new column", () => {
+  const doc = change(brief(), (copy) => { copy.competitors[0].observations[0].excerpt = "a\\\\| b | c"; });
+  const row = briefMarkdown(published(doc)).split("\n").find((line) => line.includes("a\\"));
+  assert.ok(row.includes('"a' + "\\".repeat(5) + '| b \\| c"'), row);
+});
+
 test("P4: pull keeps a registry that continues the saved one, and sets aside one that does not", async () => {
   const saved = registry("2026-11-20T10:00:00.000Z", ["Acme", "Bolt"], ["2026-11-13T10:00:00.000Z"]);
   const at = `${WATCH}/competitors.json`;
