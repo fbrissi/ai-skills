@@ -432,3 +432,36 @@ test("Q1: denied and pinned names match whatever punctuation the registry leaves
   const odd = watchConfig(params({ deny: ["my_shop.example"] }));
   assert.equal(updateRegistry(null, [page("Shop", 1, { domain: "my_shop.example" })], { config: odd, claims: CLAIMS, now: NOW }).registry.competitors[0].status, "denied");
 });
+
+test("one bad entry is repaired or left out with its position, never the whole registry; ids are reset", () => {
+  const cfg = watchConfig(params({ deny: ["Denied"] }));
+  const good = updateRegistry(null, [strongCandidate()], { config: cfg, claims: CLAIMS, now: NOW }).registry;
+  const [base] = good.competitors;
+  const bad = [
+    { ...base, keys: ["meta:1"], id: "domain:gone.example", domain: null, name: "Reset" },
+    null,
+    { ...base, keys: ["not a key"], domain: null, handles: {}, meta_page_id: null, name: "Denied", status: "denied" },
+    { ...base, keys: undefined, domain: "derived.example", name: "Derived", status: "denied", handles: {} },
+    { ...base, keys: ["meta:2"], id: "meta:2", domain: null, name: "Messy", note: "x", last_seen: "2099-01-01T00:00:00Z", first_seen: "soon", handles: "x", evidence: [{ source: "Not a source", at: NOW.toISOString() }, null, { source: "web", at: NOW.toISOString(), note: "x", region: "yes" }] },
+    { ...base, keys: Array.from({ length: 150 }, (_, index) => `app:${index}`), id: "app:149", domain: null, name: "Many", evidence: "x" },
+  ];
+  const past = { ...good, competitors: [base, ...bad], history: [null, { at: "soon" }, { at: NOW.toISOString(), added: "x", dropped: [null, { name: "Bolt", reason: "Why: this!", extra: 1 }] }] };
+  const { registry, warnings } = updateRegistry(past, [page("Nobody", 9, { keys: ["bad key"], meta_page_id: null })], { config: cfg, claims: CLAIMS, now: NOW });
+  assert.deepEqual(registryErrors(JSON.parse(JSON.stringify(registry)), NOW), []);
+  assert.deepEqual(registry.competitors.map((entry) => entry.name).sort(), ["Acme Notas", "Derived", "Many", "Messy", "Reset"]);
+  const byName = Object.fromEntries(registry.competitors.map((entry) => [entry.name, entry]));
+  assert.deepEqual([byName.Reset.id, byName.Derived.id, byName.Many.id, byName.Many.keys.length], ["meta:1", "domain:derived.example", "app:0", 100]);
+  assert.match(warnings.join("\n"), /registry competitors\[1\]: repaired[^]*competitors\[2\]: left out[^]*competitors\[3\]: left out[^]*denied[^]*competitors\[4\]: repaired[^]*found\[0\]: left out/);
+  assert.doesNotMatch(warnings.join("\n"), /Denied|Messy|not a key/);
+  assert.deepEqual(registry.history.at(-2), { at: NOW.toISOString(), added: [], dropped: [{ name: "Bolt" }] });
+});
+
+test("a registry too large to save loses its weakest candidates, never a denied, pinned, or active one", () => {
+  const cfg = watchConfig(params({ deny: ["Denied"] }));
+  const evidence = Array.from({ length: 20 }, (_, index) => ({ source: "web", url: `https://a.example/${index}/${"x".repeat(400)}`, at: NOW.toISOString(), query: "q".repeat(200), text: "t".repeat(300) }));
+  const entries = [...Array.from({ length: 400 }, (_, index) => page(`Shop ${index}`, index + 1, { evidence, status: "candidate" })), page("Denied", 999, { evidence })];
+  const { registry, warnings } = updateRegistry({ schema_version: 1, updated_at: NOW.toISOString(), competitors: entries, history: [] }, [], { config: cfg, claims: CLAIMS, now: NOW });
+  assert.ok(Buffer.byteLength(JSON.stringify(registry, null, 2)) < 5 * 1024 * 1024);
+  assert.ok(registry.competitors.some((entry) => entry.status === "denied") && registry.competitors.length < 401);
+  assert.match(warnings.join("\n"), /left out \d+ candidates, the weakest/);
+});
