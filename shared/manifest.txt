@@ -17,6 +17,7 @@ scripts/story-visuals.mjs  image-cards video-shorts
 scripts/google-auth.mjs  competitor-watch social-content-plan social-review video-shorts youtube-publish
 scripts/drive.mjs  competitor-watch social-content-plan social-review video-shorts
 scripts/social-assets.mjs  competitor-watch social-content-plan image-cards video-shorts social-review
+scripts/competitive-brief.mjs  competitor-watch social-content-plan
 scripts/social-memory.mjs  competitor-watch social-content-plan
 references/social-memory.md  competitor-watch social-content-plan
 references/campaign-assets.md  social-content-plan image-cards video-shorts

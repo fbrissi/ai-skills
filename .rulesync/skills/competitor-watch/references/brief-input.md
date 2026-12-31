@@ -70,4 +70,5 @@ When the profile sets `social_memory`, add these keys (ignored otherwise):
 - `themes` and `gaps` cite evidence ids; ids not in the collection are dropped with a warning.
 - A counter-angle needs `answers` (collected ids), `angle`, and `claim`. `claim` must be one bullet of the profile's Allowed claims, without its source. `format`, `network`, `timing`, and `hook_idea` are suggestions for the planner.
 - `build` rejects a counter-angle with an unknown claim, no or unknown answers, or five or more words in a row taken from a competitor's excerpt, title, hook, or offer.
+- With a memory, `push` leaves out longer texts: `angle`, `pattern`, and `adapt` at most 400 characters; `hook_idea`, `statement`, `theme`, and `gap` at most 300; `timing` is cut at 120 and `format` at 40.
 - Engagement counts are signals, not results: never turn them into a claim about the product or the competitor.
