@@ -118,7 +118,7 @@ test("optional owner tokens add YouTube shares and X link clicks; a refused one 
   assert.match(refused.result.warnings.join(), /yt-analytics\.readonly/);
 });
 
-test("the 7 and 28 day pair through record and rebuild: counted once, latest metrics, confirmation not renewed", async () => {
+test("the 7 and 28 day pair through record and rebuild: both kept, counted once, confirmation not renewed", async () => {
   const drive = fakeDrive();
   const posts = [100, 100, 100, 100, 300, 300, 300].map((views, index) => ({ views, ...post(`post-${index}`, "photo", String(index + 1), { item: { pain: index > 3 ? "month-end" : "wrong-tax" } }) }));
   const data = batch("instagram", posts);
@@ -134,7 +134,6 @@ test("the 7 and 28 day pair through record and rebuild: counted once, latest met
   const again = await run([data], { drive, env, now: after(14) });
   assert.deepEqual([again.result.due, again.calls.length, again.result.status], [[], 0, "ok"], "a recorded reading is not taken again");
 
-  // The strong posts fall back: only the 28-day numbers can give this lift.
   for (const entry of posts) if (entry.views === 300) entry.views = 200;
   const second = await run([data], { drive, env, now: after(28), routes: routes(10) });
   assert.deepEqual(second.result.results.map(({ reading_days }) => reading_days), Array(7).fill(28));
@@ -143,7 +142,7 @@ test("the 7 and 28 day pair through record and rebuild: counted once, latest met
   assert.equal(drive.json("Acme/memory/own-results/2026-W49.json").items[4].metrics.views, 2000);
   const doc = drive.json("Acme/memory/learnings.json");
   const later = doc.learnings.find(({ id }) => id === "own-results:pain:month-end");
-  assert.deepEqual([later.sample, later.lift, later.first_confirmed, later.last_confirmed], [3, 2, "2026-W45", "2026-W45"]);
+  assert.deepEqual([later.sample, later.first_confirmed, later.last_confirmed], [3, "2026-W45", "2026-W45"]);
   assert.equal(doc.sources["own-results"].items, 7);
   assert.equal(new Set(later.evidence).size, 3);
 });

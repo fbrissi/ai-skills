@@ -17,7 +17,7 @@ One script does the whole job, without an agent's judgment, so a scheduled workf
 ## Inputs
 
 - **Profile**: default `docs/ai/social-content.md`. Its Parameters must set `social_memory` (without it the script reads nothing and says `disabled`); `social_results` is optional ([references/social-profile-template.md](references/social-profile-template.md)).
-- **Published items**: the manifest markers of the review issues with the profile's `review.label` (default `marketing-content`), open or closed. Only issues opened by a bot or by someone of the project count. `--manifest` reads local manifests instead.
+- **Published items**: the manifest markers of the review issues with the profile's `review.label` (default `marketing-content`), open or closed. Only issues opened by a bot or by someone with write access count; another one is ignored with a warning. `--manifest` reads local manifests instead.
 - **Env**: `GH_TOKEN` (or `GITHUB_TOKEN`) with issues read, and `GH_REPO` (or `GITHUB_REPOSITORY`); the `GOOGLE_DRIVE_*` variables of the social memory; and the platform credentials in [references/platform-metrics.md](references/platform-metrics.md). A platform without them is skipped and listed with what it needs.
 - **Conversions** (optional): `social_results.conversions` or `--conversions`, a JSON file the project writes.
 
@@ -38,23 +38,23 @@ node <skill-dir>/scripts/collect-results.mjs --profile docs/ai/social-content.md
 | `--now <ISO>` | the time of the run |
 | `--dry-run` | lists what is due and calls no platform |
 
-A post is due from day 7 to day 20 and again from day 28 to day 41, once in each window, so a failed reading is tried again by the next weekly run. Then the script records the week in the memory and rebuilds the learnings.
+A post is due from day 7 to day 20 and again from day 28 to day 41, once in each window, so a failed reading is tried again by the next weekly run. An answer without any metric is a failed reading too. A reading whose window closed is listed in `missed` for two weeks. Then the script records the week in the memory and rebuilds the learnings, which use the 7-day reading; the 28-day one is kept for reporting only.
 
 ## Result
 
-One JSON object: `status`, `week`, `published`, `due`, `results` (metrics, comparison, conversions), `skipped_platforms` (`reason`, `needs`), `skipped_posts`, `failed`, `paid`, `warnings`, `conversions`, `recorded`, and `learnings`.
+One JSON object: `status`, `week`, `published`, `due`, `results` (metrics, comparison, conversions), `skipped_platforms` (`reason`, `needs`), `skipped_posts`, `missed` (`id`, `reading_days`), `failed` (`reason`, and `needs` when a permission is missing), `paid`, `warnings`, `conversions`, `recorded`, and `learnings`.
 
 | Status | Exit code | Meaning |
 | --- | --- | --- |
 | `ok` | 0 | everything due was read and stored; `skipped_posts` lists posts that can never be read (stories, posts published by hand, posts without a recorded id) |
-| `partial` | 0 | stored, but a platform was skipped, a reading failed, or there is a warning; also on stderr |
+| `partial` | 0 | stored, but a platform was skipped, a reading failed or was missed, or there is a warning (for example a metric missing from an answer); also on stderr |
 | `disabled` | 0 | the profile sets no `social_memory` |
 | - | 1 | invalid profile, conversions file, or manifest file |
 | - | 2 | usage error |
 | `unavailable` | 3 | the review issues or the memory could not be read, or the memory could not be written |
 | `incomplete` | 3 | the readings are stored, but an invalid weekly file kept the learnings from being rebuilt |
 
-A metric the API does not return is `null`, never `0`. `comparison.lift` is the post against the median of our posts of the same platform and format read at the same age; under 5 posts it is marked `small_sample` and teaches nothing yet. How readings become learnings: [references/social-memory.md](references/social-memory.md).
+A platform is skipped when its credential is missing or refused, or when no post could be read for lack of permission; what was read before is kept. A permission error on one post is a failure of that post. A metric the API does not return is `null`, never `0`, with one documented exception (LinkedIn, in [references/platform-metrics.md](references/platform-metrics.md)). `comparison.lift` is the post against the median of our posts of the same platform and format read at the same age; under 5 posts it is marked `small_sample` and teaches nothing yet. How readings become learnings: [references/social-memory.md](references/social-memory.md).
 
 ## Conversions file
 
@@ -79,5 +79,6 @@ Results: <status> week <YYYY-Www>, <n> read of <n> due
 |---|---|---|---|---|
 Skipped: <platform: reason (needs)>
 Failed: <post: reason>
+Missed: <post: day>
 Learnings: <confirmed> confirmed, <candidate> candidates, <expired> expired
 ```
