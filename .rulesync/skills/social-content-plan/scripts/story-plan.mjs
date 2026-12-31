@@ -32,10 +32,11 @@ export function coverage(pains, facts) {
 
 /**
  * Whether the next slot tries a new idea, so that `share` of the slots do. What earlier batches marked carries over, so
- * a one-item batch gets its turn too, but never more than one slot: old batches cannot fill a new one.
+ * a one-item batch gets its turn too, but only from the latest items and never more than one slot: an old backlog is not
+ * repaid.
  */
 function exploreTurns(previous, share) {
-  const marked = previous.filter((manifest) => manifest.approval?.status !== "rejected").flatMap((manifest) => manifest.items ?? []).filter((item) => item.selection);
+  const marked = previous.filter((manifest) => manifest.approval?.status !== "rejected").flatMap((manifest) => manifest.items ?? []).filter((item) => item.selection).sort((a, b) => String(b.date ?? "").localeCompare(String(a.date ?? ""))).slice(0, Math.max(10, Math.ceil(1 / share)));
   const owed = marked.length * share - marked.filter((item) => item.selection === "explore").length;
   let credit = 0.5 + Math.max(-1, Math.min(1, owed));
   return () => {
