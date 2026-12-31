@@ -22,12 +22,15 @@
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { gunzipSync, gzipSync } from "node:zlib";
+import { gzipSync } from "node:zlib";
+import { learnedLines } from "./social-learned.mjs";
 import { Drive, fileUrl, folderUrl, md5 } from "./drive.mjs";
 import { GUARD_REPORT, approveManifest, composeText, costSummary, failedItemErrors, guardedCopyHash, isMain, linkPlacement, loadManifest, priceErrors, readGuardReport, readProfileConfig, readUsage, replyText, resolveMediaPath, saveManifest } from "./social-manifest.mjs";
 
 export const PLATFORM_NAMES = { facebook: "Facebook", instagram: "Instagram", youtube: "YouTube", linkedin: "LinkedIn", x: "X", threads: "Threads" };
-export const MARKER = /<!-- social-content-manifest:v1:([A-Za-z0-9+/=]+) -->/g;
+import { MARKER, decodeMarker } from "./social-marker.mjs";
+
+export { MARKER, decodeMarker };
 export const MAX_BODY = 65000;
 
 export class ReviewError extends Error {}
@@ -187,13 +190,6 @@ export function encodeMarker(manifest) {
   return `<!-- social-content-manifest:v1:${gzipSync(Buffer.from(JSON.stringify(compact))).toString("base64")} -->`;
 }
 
-/** The manifest in the last marker of a text, or null. */
-export function decodeMarker(text) {
-  const matches = [...String(text).matchAll(MARKER)];
-  if (!matches.length) return null;
-  return JSON.parse(gunzipSync(Buffer.from(matches.at(-1)[1], "base64")).toString("utf8"));
-}
-
 const cell = (text) => String(text ?? "").replace(/\s+/g, " ").replace(/\|/g, "\\|").trim();
 const firstLine = (text, max = 90) => {
   const line = cell(text);
@@ -286,6 +282,7 @@ export function issueBody(manifest, { review = {}, readSpec = () => null } = {})
     "",
     labels.howText(adjust, approve),
     "",
+    ...learnedLines(manifest),
     `### ${labels.full}`,
   ];
   for (const item of manifest.items) {

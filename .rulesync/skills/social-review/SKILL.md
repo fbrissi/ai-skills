@@ -118,6 +118,10 @@ Items the copy guard rejected after the last allowed correction are in the manif
 
 Every item with a `link` shows it under its text, with how it is sent (link preview for a Facebook or LinkedIn `post`, at the end of the text, already in the text, in a self-reply on X with `options.link_in_reply`, or not sent on Instagram) and its UTM parameters, and the X self-reply's full text, so the reviewer checks a link that is not part of the text. Platforms: `facebook`, `instagram`, `youtube` (Shorts and long-form in the same batch), `linkedin`, `x`, `threads`; the run folder is `<drive_root>/<Platform>/…` with the platform's display name (`X`, `Threads`). An item a publisher handed to a person in manual mode shows as "publicação manual" (manual post) in the README.
 
+## What we learned
+
+When the plan read the learnings of the social memory, `issue-body` adds a short section built from the manifest's `learnings`: each learning the batch follows with its lift, sample, and source, and the items that follow it; up to five confirmed ones it does not use; the items trying a new idea; and the items chosen by the profile's priority. Never write or edit it by hand. An item whose `pain` or `structure` changed no longer counts as following that learning. Batches without `learnings` have no section.
+
 ## Text in the media
 
 Stories, carousel slides, feed cards, and video scenes carry copy that is drawn in the image or video, not in the caption. For every item with a `spec`, `issue-body` reads it (relative to the manifest) and prints that copy under the caption as "Text in the media": each card's kicker, headline, lead, and badge (with the slide counter), and each video scene's title, headline, body, and narration. An item with no caption (a story) shows only this block, never an empty one. Keep `spec` set on every item whose media has text, or the reviewer cannot read it.

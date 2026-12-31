@@ -75,6 +75,13 @@
         "$ref": "#/$defs/item"
       }
     },
+    "failed_items": {
+      "type": "array",
+      "description": "Items the copy guard rejected after the last allowed correction, moved out of items by copy-guard.mjs --gate. Never uploaded, approved, or published; the review issue lists them.",
+      "items": {
+        "$ref": "#/$defs/failedItem"
+      }
+    },
     "approval": {
       "$ref": "#/$defs/approval"
     },
@@ -86,6 +93,13 @@
       "description": "Ledger of paid generation calls (TTS, image, or video APIs; never LLM tokens, subscriptions, or infrastructure), merged by social-review upload from <batch-dir>/usage.jsonl and tagged with the revision that spent it.",
       "items": {
         "$ref": "#/$defs/usage"
+      }
+    },
+    "learnings": {
+      "type": "array",
+      "description": "Snapshot of the learnings the plan read, so the review issue can say what was learned without reading the memory.",
+      "items": {
+        "$ref": "#/$defs/learning"
       }
     },
     "cost_prices": {
@@ -103,6 +117,21 @@
     }
   },
   "$defs": {
+    "learning": {
+      "type": "object",
+      "required": ["id", "status", "lift", "sample", "last_confirmed"],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^(competitors|own-results):(pain|structure):[a-z0-9][a-z0-9-]*$"
+        },
+        "status": { "enum": ["confirmed", "candidate"] },
+        "lift": { "type": "number", "minimum": 0 },
+        "sample": { "type": "integer", "minimum": 1 },
+        "last_confirmed": { "type": "string", "pattern": "^\\d{4}-W\\d{2}$" }
+      }
+    },
     "item": {
       "type": "object",
       "required": [
@@ -322,6 +351,14 @@
         "selection": {
           "enum": ["learned", "priority", "explore", null],
           "description": "How the plan chose the pain and structure when it read the learnings of the social memory; explore marks a new idea."
+        },
+        "learnings": {
+          "type": "array",
+          "description": "Ids of the learnings of the social memory behind this item's pain and structure (<source>:<type>:<key>), set by the plan.",
+          "items": {
+            "type": "string",
+            "pattern": "^(competitors|own-results):(pain|structure):[a-z0-9][a-z0-9-]*$"
+          }
         },
         "spec": {
           "type": [
@@ -729,6 +766,84 @@
           "items": {
             "$ref": "#/$defs/publication"
           }
+        }
+      }
+    },
+    "failedItem": {
+      "type": "object",
+      "required": [
+        "id",
+        "type",
+        "date",
+        "corrections",
+        "at",
+        "failures",
+        "item"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,80}$"
+        },
+        "type": {
+          "type": "string"
+        },
+        "date": {
+          "type": "string",
+          "format": "date"
+        },
+        "corrections": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Corrections tried in the run before giving up."
+        },
+        "at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "failures": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": [
+              "where",
+              "rule",
+              "reason"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "where": {
+                "type": "string",
+                "minLength": 1,
+                "description": "<item id>.<field>"
+              },
+              "rule": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Stable rule id of the copy guard, or the pattern the review named."
+              },
+              "reason": {
+                "type": "string",
+                "minLength": 1
+              },
+              "excerpt": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "attached_to": {
+          "type": "array",
+          "description": "Items whose with_stories named this story, so a restore can attach it again.",
+          "items": {
+            "type": "string"
+          }
+        },
+        "item": {
+          "type": "object",
+          "description": "The rejected draft, kept so an adjust run can restore it (copy-guard.mjs --restore <id>). Not validated: it may break the item rules."
         }
       }
     },

@@ -8,6 +8,7 @@ One `manifest.json` describes one batch for one platform. Content agents write i
 <batches-dir>/<platform>/<batch_id>/
   manifest.json
   media/            images and videos named in items[].media, thumbnails, caption files
+  copy-guard.json   result of the copy guard's gate (`status`, `failed_items` with reasons), for automation
   usage.jsonl       paid generation calls of this run (voice.mjs --usage); merged into `usage` on upload
   specs/            generation specs (cards JSON, video JSON) named in items[].spec
 ```
@@ -24,10 +25,12 @@ Every path in the manifest is relative to its directory and must stay inside it.
 | `publication_date` | first planned date (`YYYY-MM-DD`) |
 | `timezone`, `language` | IANA zone and `pt-BR`/`en`-style language of the copy |
 | `items` | the content, in publication order |
+| `failed_items` | optional: items the copy guard rejected after the last allowed correction, moved out of `items` by `copy-guard.mjs --gate`: `[{id, type, date, corrections, at, failures: [{where, rule, reason, excerpt}], attached_to, item}]` (`item` is the draft, `attached_to` the items whose `with_stories` named it). Listed in the review issue; never uploaded, approved, or published, and an id in both lists is refused |
 | `approval` | `{status: pending|approved|rejected, by, at, revision}`; only the approval step sets `approved` |
 | `review` | `{issue_number, issue_url, revision, drive_root_id, drive_run_folder, history[]}`; `drive_run_folder` is `{id, name, url}` of the batch's Drive run folder (`<root>/<Platform>/<YYYY-MM-DD HH-mm>`, the `created_at` time in `timezone`), written by the first `social-review` upload and reused by every later one (a same-minute folder of another batch gets a ` (2)` suffix) |
 | `usage` | ledger of paid generation calls (`{id, at, service, unit, quantity, revision, voice, spec, scene, item, detail}`), merged by `social-review` from `<batch-dir>/usage.jsonl` and tagged with the revision that spent it; feeds the generation-cost comment and the run README. Never AI harness tokens, subscriptions, or infrastructure |
 | `cost_prices` | snapshot of the profile's `costs.prices`, recorded by `social-review` when it runs with `--profile`, so README and costs rendered without the profile keep the prices |
+| `learnings` | optional: the learnings the plan read (`{id, status, lift, sample, last_confirmed}`), so the review issue says what was learned without reading the memory |
 | `state` | `{<item id>: {status: scheduled|published|failed|unknown|skipped|manual, remote_id, url, publish_at, at, attempts, error, media_urls, extra, history}}`, written only by publishers. `failed`: the platform refused it (safe to retry). `unknown`: the final publish call got no response, so it may be live; never retried blindly (Instagram and Threads resolve it from the saved container, LinkedIn and X by reading recent posts back). `manual`: handed to a person as a ready-to-paste package (`extra.package`), never handed out again by a cron run. `history`: repetitions appended by `--item <id> --repeat`, `[{trigger: "repeat", status, post_id, url, published_at, error, package, extra}]`; `status` is `pending` (saved before the final publish call, with its checkpoint in `extra`), `unknown` (no answer: may be live, resolved by the next `--repeat` or, on Facebook and YouTube, after `--retry <id>`), `published`, `failed` (refused, nothing went out), or `manual` (handed out again, with `package`); the item's own result never changes |
 
 ## Item
@@ -58,6 +61,7 @@ Every path in the manifest is relative to its directory and must stay inside it.
 | `spec` | generation spec of the item, for adjust mode |
 | `pain`, `strength`, `structure` | ids of the profile's `pains`, Strengths to feature, and `story.structures`, set by the plan; `validate --profile` checks them, and the beats of the item's spec against the structure |
 | `selection` | set by the plan when it follows the learnings of the social memory: `learned` (a confirmed learning), `priority` (the profile's order), or `explore` (a new idea, recorded as an experiment) |
+| `learnings` | set by the plan: ids of the learnings (`<source>:<type>:<key>`) behind the item's `pain` and `structure`. One whose pain or structure the item no longer has does not count |
 | `with_stories` | Instagram: story item ids published in the same run as this item |
 | `options` | `playlist_id`, `category_id`, `made_for_kids`, `default_language`, `captions` (file), `captions_language`, `share_to_feed`, `first_comment`, `paid_product_placement` (YouTube, default false), `ai_disclosure` (LinkedIn), `link_in_reply` and `reply_text` (X: the link goes in a self-reply) |
 | `notes` | note for the reviewer |
@@ -78,7 +82,7 @@ The text a publisher sends is `composeText(item, platform)`: the caption (or des
 
 ## Lifecycle
 
-1. Agent (generate): `plan-slots.mjs --init` writes the skeleton; the agent fills items and media, runs the copy guard, `probe`, and `validate`.
+1. Agent (generate): `plan-slots.mjs --init` writes the skeleton; the agent fills items and media, runs the copy guard as a gate (`copy-guard.mjs --gate`: corrections in the same run, what still fails goes to `failed_items`), `probe`, and `validate`.
 2. `social-review`: uploads media to a new Drive run folder with a README, opens the issue with the marker. Adjust: `bump`, regenerate the changed items, upload again into the recorded run folder, update the issue body, comment.
 3. Approval (a deterministic workflow, on a `/aprove` comment): `review-batch.mjs approve --issue <n> --comment-id <id> --out manifest.json` checks the comment (writer, not a bot, newer than the last revision) and that the issue body is at the same revision, then stamps `approval` with that revision. Publishers refuse an approval whose revision differs from `review.revision`.
 4. Publishers: `validate --for-publish`, then publish and record `state`. Re-runs skip done items, retry `failed` ones, and skip `unknown` ones until a person checks the platform and passes `--retry <id>` (Facebook, YouTube). In manual mode (`platforms.<p>.publishing: "manual"`, read with `--profile`, or `--manual`) a publisher only checks the approval, takes the due items (`publish_at` passed, or `date` today or earlier in the batch time zone), writes `<batch-dir>/manual/<item-id>.json` and `.md` per item (`schema: social-manual-package/v1`: `text`, `reply`, `link`, `link_placement`, `utm`, `media[{path, file, drive_url, kind, alt}]`, `thumbnail`, `ai_label`, `publish_at`, `review_issue`), and records `manual`.

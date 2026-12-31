@@ -106,6 +106,7 @@ Extra checks `social-review` adds to its built-in visual QA checklist for every 
     { "id": "<kebab-case id>", "statement": "<the problem in the reader's words>", "audiences": ["<segment>"], "strengths": ["<strength id>"], "priority": 1, "illustrations": ["repeat"], "source": "<path or URL that shows the pain is real>" }
   ],
   "social_memory": { "drive_folder": "<Project>/memory", "confirm_items": 5, "confirm_lift": 1.1, "expire_weeks": 8, "explore_share": 0.3 },
+  "social_results": { "paid_reads": [], "conversions": "<optional: docs/ai/social-conversions.json>" },
   "cards": { "text_only": "never", "disclaimer": "<optional: line drawn under every card screenshot, for example Tela real · dados fictícios>" },
   "copy_guard": {
     "forbidden": [{ "pattern": "\\b<TERM>\\b", "reason": "<why and what to say instead>" }],
@@ -115,7 +116,8 @@ Extra checks `social-review` adds to its built-in visual QA checklist for every 
     "allowed_numbers": [],
     "banned_headlines": ["<a headline that must never come back, for example an example headline of an old brief>"],
     "headline_history": 4,
-    "headline_overlap": 0.8
+    "headline_overlap": 0.8,
+    "max_corrections": 3
   },
   "review": {
     "label": "marketing-content",
@@ -159,12 +161,14 @@ Extra checks `social-review` adds to its built-in visual QA checklist for every 
 - `### Visual QA` (under Brand): each bullet is a check `social-review` runs on every item's media after its built-in ones and reports as its own column (P1, P2, …) in the visual QA comment of the review issue.
 - `screens`: the real screens the media may show. Without it, the plan warns that main images are picked by hand, and the renders refuse only main images whose file name marks a transient capture (dialog, modal, toast, confirm, menu, button, loading, empty, success). `role` is `hero` (may be the main image of a card, a carousel cover, a story, or a video hook) or `step` (only later carousel slides and video steps); `kind` is `form`, `list`, `catalog`, `result`, `dashboard`, or `detail` for screens that show data, and `dialog`, `modal`, `toast`, `loading`, `empty`, or `menu` for transient ones, which can only be `step`; `shows` says what data is on it; `strengths` lists the strength ids it proves. `path` is relative to the repository root, exactly as specs reference it. The plan lists them for the briefs, and `image-cards` and `video-shorts` refuse an image off the list or a non-hero main image.
 - `copy_guard.banned_headlines`, `copy_guard.headline_history` (default 4), and `copy_guard.headline_overlap` (default 0.8): `copy-guard` fails a headline whose words overlap by that share with a banned headline, with example text of this profile or the campaign brief, with a headline of the last `headline_history` batches of any platform under `batches_dir`, or with another headline of the batch.
+- `copy_guard.max_corrections` (default 3, from 0 to 10): how many times the agent may correct a rejected item in the same run before the item is left out of the batch and listed in the review.
 - `cards`: optional. A profile without it renders as `{ "text_only": "never" }` with no disclaimer, so every card needs a screenshot or photo; add `"text_only": "educational"` before upgrading if the project posts educational text-only cards.
 - `story` and `pains`: optional, and without both nothing changes. With either, the plan gives each slot a pain, the strength that answers it, and a structure, and `video-shorts` accepts story scenes (`pain`, `turn`, `offer`, kinetic hook, `tone`).
 - `story.structures`: any names, any order and number of beats. `weight` (default 1) is how often a structure is used against the others; `formats` limits it to item types. Without it, one structure is used: `problem-first`.
 - `story.beats`: your own beats, or other scene kinds for a known beat (`hook`, `pain`, `turn`, `solution`, `proof`, `offer`, `cta`). `scenes` lists the kinds that may play it: `hook`, `screen`, `footage`, `statement`, `cta`, `pain`, `turn`, `offer`.
 - `story.selection`: `order` is `priority` (lowest `priority` first), `least-recent` (the pain unused for longest first), or `performance` (what the learnings of `social_memory` show to work, plus a share of new ideas; without learnings, the same as `priority`, with a notice); `max_share_per_pain` is the largest share of a batch one pain may take (always at least one item); `repeat_after_days` the days before a pain returns on any platform. When the catalog is too small for them, the plan relaxes them and says so.
 - `social_memory`: optional, and without it nothing changes. A Drive folder where the agents keep what worked, for competitors and for us (format in the `social-memory.md` reference of `competitor-watch` and `social-content-plan`). `drive_folder` (required) is a path under My Drive, created by the script. `confirm_items` (default 5) is how many ranked items confirm a learning; `confirm_lift` (default 1.1, a number above 1) how far above the median it must be, so chance alone rarely confirms one; `expire_weeks` (default 8) how many weeks without a confirmation expire it; `explore_share` (default 0.3) the share of slots that try a new idea when `story.selection.order` is `performance`. Learnings change angle, structure, format, and timing only: never a claim, the offer, the brand, or a copy guard rule.
+- `social_results`: optional settings of `social-results`, which reads the metrics of our own published posts into `social_memory`. `paid_reads` (default `[]`) lists the platforms whose reads are charged and may be made anyway (`["x"]`: X charges for every post read). `conversions` (default none) is a JSON file the project writes with counts per campaign and week; names, e-mails, and ids of people are refused.
 - `story.illustration_label`: the visible label of every illustration whose scene or card sets none.
 - `pains`: the problems the product answers. `strengths` (ids of the Strengths to feature table, at least one) and `source` are required; `audiences` is matched against `platforms.<p>.audiences`; `priority` 1 comes first; `illustrations` limits how it may be drawn (`repeat`, `choices`, `pile`, `thread`, `counter`). List every problem the product solves, so the batches vary; the agents never use a pain that is not here.
 - `platforms.<p>.audiences`: optional segments the platform speaks to; pains for other segments are not planned there.

@@ -22,6 +22,7 @@ flowchart LR
 | [`image-cards`](skills/image-cards.md) | Skill + script | Cards and thumbnails, Playwright in Docker, offline |
 | [`video-shorts`](skills/video-shorts.md) | Skill + scripts + Remotion studio | 9:16 Shorts and Reels, or 16:9 long-form videos with chapters, with Piper or Azure AI Speech narration, music, credits |
 | [`social-review`](skills/social-review.md) | Skill + script | Drive upload into one folder per generate run (`<root>/<Platform>/<YYYY-MM-DD HH-mm>/`, with a README), review issue with the manifest marker, `/adjust` requests |
+| [`social-results`](skills/social-results.md) | Skill + script | Reads our published posts' metrics 7 and 28 days later into the social memory |
 | [`facebook-publish`](skills/facebook-publish.md), [`instagram-publish`](skills/instagram-publish.md), [`youtube-publish`](skills/youtube-publish.md), [`linkedin-publish`](skills/linkedin-publish.md), [`x-publish`](skills/x-publish.md), [`threads-publish`](skills/threads-publish.md) | Deterministic publishers | Validate, publish or schedule, record idempotent state; or, in manual mode, write a ready-to-paste package |
 
 The batch contract is one JSON manifest per platform and batch: [`social-manifest.md`](../shared/references/social-manifest.md) and its [JSON Schema](../shared/references/social-manifest.schema.json). Every social skill carries copies in `references/` and the validator in `scripts/social-manifest.mjs`.
@@ -50,7 +51,7 @@ All scripts are Node.js 22+ ES modules without dependencies, run from the consum
 | --- | --- |
 | `social-manifest.mjs` (every social skill) | `validate <manifest> [--profile <md>] [--no-files] [--for-publish] [--now ISO]`; `probe <manifest>`; `approve <manifest> --by <login> [--at ISO]`; `text <manifest> [--item <id>]`; `config <profile> [--platform <p>] [--key <dotted.path>]` |
 | `plan-slots.mjs` (social-content-plan) | `--profile <md> --platform <p> [--start YYYY-MM-DD] [--days N] [--now ISO] [--init <batch-dir>] [--previous <manifest> ...] [--themes-from <manifest>] [--learnings <learnings.json>]` |
-| `social-memory.mjs` (competitor-watch, social-content-plan) | `config --profile <md>`; `record --profile <md> [--file <weekly.json>]`; `rebuild --profile <md> [--week YYYY-Www] [--now ISO]`; `learnings --profile <md> [--out <file>] [--now ISO]`; `experiments --profile <md> --manifest <manifest>`; `push --profile <md>`; `pull --profile <md> [--only brief,registry,learnings]` (exit 3 when `record`, `rebuild`, `experiments`, or `push` could not write; `learnings` and `pull` always exit 0: read `status`) |
+| `social-memory.mjs` (competitor-watch, social-content-plan, social-results) | `config --profile <md>`; `record --profile <md> [--file <weekly.json>]`; `rebuild --profile <md> [--week YYYY-Www] [--now ISO]`; `learnings --profile <md> [--out <file>] [--now ISO]`; `experiments --profile <md> --manifest <manifest>`; `push --profile <md>`; `pull --profile <md> [--only brief,registry,learnings]` (exit 3 when `record`, `rebuild`, `experiments`, or `push` could not write; `learnings` and `pull` always exit 0: read `status`) |
 | `copy-guard.mjs` (copy-guard) | `--manifest <file> | --text <file|->` `[--profile <md>] [--lang <code>] [--platform <p>] [--cron] [--json]`; `--manifest <file> --gate [--review <findings.json>] [--max-corrections <n>] [--profile <md>] [--json]` (exit 1: correct and run again; 2: error, fix it before running again; 3: every item failed); `--manifest <file> --restore <id>` |
 | `render.sh` / `render-cards.mjs` (image-cards) | `--spec <cards.json> --out <dir> [--profile <md>] [--only <id>] [--type png|jpeg] [--quality N] [--html <dir>] [--allow-warnings] [--assets <brief>]` |
 | `voice.mjs` (video-shorts) | `--spec <video.json> [--profile <md>] [--work <dir>] [--usage <batch-dir>/usage.jsonl] [--item <id>] [--revision <n>]` |
@@ -59,6 +60,7 @@ All scripts are Node.js 22+ ES modules without dependencies, run from the consum
 | `social-assets.mjs` (social-content-plan, image-cards, video-shorts, social-review) | `validate --assets <brief.md|assets.json> [--kind music|sfx|photo|video]` |
 | `drive.mjs` (social-review, video-shorts) | `ensure-folder --path <A/B/C> [--share]`; `upload <file> --folder <id> [--name <n>] [--share]`; `list --folder <id>`; `download <id> --out <path>`; `download-folder --folder <id> --out <dir> [--match <regex>]`; `download-assets --assets <brief> [--out .cache/social-assets] [--kind <kind>]` (checks each asset's sha256) |
 | `review-batch.mjs` (social-review) | `upload <manifest> [--profile <md>] [--root <name>] [--no-share]`; `issue-body <manifest> [--profile <md>]`; `set-issue <manifest> --issue <n> --url <url> [--profile <md>]` (also refreshes the run folder README); `readme <manifest> [--profile <md>]`; `costs <manifest> [--profile <md>] [--usage <file>] [--revision <n>]` (generation-cost comment); `revision-comment <manifest> --changed <ids> [--note <text>]`; `bump <manifest> --changed <ids> [--note <text>]`; `marker <body-file|-> [--out <file>]`; `adjust-requests --issue <n> [--repo <owner/name>]`; `approve --issue <n> --comment-id <id> --out <manifest> [--repo <owner/name>] [--profile <md>]`; `fetch <manifest>` |
+| `collect-results.mjs` (social-results) | `--profile <md> [--repo <owner/name>] [--manifest <manifest> ...] [--conversions <json>] [--out <weekly.json>] [--now ISO] [--dry-run]` (exit 0 also when partial or disabled: read `status`; 3 when the review issues or the memory could not be used) |
 | `publish-facebook.mjs` (facebook-publish) | `<manifest> [--execute] [--item <id> [--repeat]] [--retry <id,id>] [--now ISO]` (`--only` is an alias of `--item`) |
 | `publish-instagram.mjs` (instagram-publish) | `<manifest> [--execute] [--max N] [--item <id> [--repeat]] [--prefix <template>] [--poll-seconds N] [--timeout-seconds N] [--now ISO]` |
 | `publish-youtube.mjs` (youtube-publish) | `<manifest> [--execute] [--item <id> [--repeat]] [--retry <id,id>] [--daily-limit N] [--now ISO]` (`--only` is an alias of `--item`) |
@@ -83,6 +85,7 @@ Every publisher also takes `--profile <md>` (reads `platforms.<p>.publishing`), 
 | LinkedIn | `LINKEDIN_ORGANIZATION_ID`, `LINKEDIN_CLIENT_ID`, `LINKEDIN_CLIENT_SECRET`, `LINKEDIN_REFRESH_TOKEN`, optional `LINKEDIN_API_VERSION` (default `202610`), `LINKEDIN_DAILY_CALLS` (default 500) |
 | X | `X_CLIENT_ID`, `X_CLIENT_SECRET`, `X_REFRESH_TOKEN`, `X_REFRESH_TOKEN_OUT` (file the rotated refresh token is written to; store it back in `X_REFRESH_TOKEN` after every run, also a failed one) |
 | Threads | `THREADS_ACCESS_TOKEN`, `THREADS_USER_ID`, optional `THREADS_ACCESS_TOKEN_OUT` (file that receives the refreshed token; store it back in `THREADS_ACCESS_TOKEN`), `THREADS_TOKEN_REFRESHED_AT`, `THREADS_GRAPH_URL`, `THREADS_MEDIA_PREFIX`; the `R2_*` bucket variables for images |
+| Own results | `GH_TOKEN` with issues read, `GH_REPO`; the `GOOGLE_DRIVE_*` variables; per platform, `FACEBOOK_PAGE_ID` and `FACEBOOK_PAGE_ACCESS_TOKEN` (Facebook, Instagram), `YOUTUBE_API_KEY` (or `GOOGLE_API_KEY`) and optional `YOUTUBE_ANALYTICS_ACCESS_TOKEN`, `LINKEDIN_ACCESS_TOKEN` and `LINKEDIN_ORGANIZATION_ID`, `X_BEARER_TOKEN` or `X_ACCESS_TOKEN`, `THREADS_ACCESS_TOKEN` |
 | Manual mode | none of a platform's credentials |
 
 ## Platform setup
@@ -189,3 +192,15 @@ The `social-competitor-watch` agent (skill [`competitor-watch`](skills/competito
 Optional. With `social_memory` in the profile Parameters, the agents keep what worked in a Drive folder: one append-only file per week for competitors and for our own results, the learnings rebuilt from them by code, and the new ideas each plan tried. The competitor watch ranks each piece against its competitor's own median and records the week; `social-content-plan` reads only the learnings, prefers what is confirmed when `story.selection.order` is `performance`, and gives 30% of the slots to new ideas. A learning is confirmed with at least `confirm_items` posts (default 5) at `confirm_lift` times the median or more (default 1.1). Learnings change angle, structure, format, and timing only. A missing or unreadable memory is reported and the run goes on.
 
 The watch needs no commit per run: `push` saves the latest brief (also kept per week) and the competitor registry in the same folder, and `pull` brings them and the learnings back to the paths the skills read. In a workflow, run `pull --only registry` before the watch agent and `record`, `rebuild`, and `push` after it, and `pull --only brief,learnings` before the generation agent and `experiments` after it, in steps without the agent: only those steps need the Drive credentials for the memory. Formats, ranking, and commands: [`social-memory.md`](../shared/references/social-memory.md).
+
+## Own results
+
+Optional, on top of the social memory. A weekly workflow runs `collect-results.mjs` ([`social-results`](skills/social-results.md)) before the next plan. It reads the published items from the review issues, takes their metrics 7 and 28 days after publication, and stores them as `own-results`; own learnings win over competitors' in the plan. Each item of the next manifest records the learnings it follows or that it tries a new idea, and the review issue says what was learned and what changed. Platform tokens are only read, X stays off until the profile accepts its price, and a platform without a scope is skipped and named. Metrics, scopes, and costs: [`platform-metrics.md`](../.rulesync/skills/social-results/references/platform-metrics.md).
+
+```yaml
+concurrency:
+  group: social-memory
+  cancel-in-progress: false
+steps:
+  - run: node "$SKILLS/social-results/scripts/collect-results.mjs" --profile docs/ai/social-content.md
+```

@@ -1,0 +1,327 @@
+import assert from "node:assert/strict";
+import { gzipSync } from "node:zlib";
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { test } from "node:test";
+import { planSlots, skeletonManifest } from "../../.rulesync/skills/social-content-plan/scripts/plan-slots.mjs";
+import { campaignConversions, compare, conversionsErrors, dueReading, GRACE_DAYS, main, publishedItems, READING_DAYS, resultsConfig } from "../../.rulesync/skills/social-results/scripts/collect-results.mjs";
+import { count, METRICS, PLATFORMS } from "../../.rulesync/skills/social-results/scripts/platform-metrics.mjs";
+import { issueBody } from "../../.rulesync/skills/social-review/scripts/review-batch.mjs";
+import { itemLearnings, learnedLines } from "../../shared/scripts/social-learned.mjs";
+import { validateManifest } from "../../shared/scripts/social-manifest.mjs";
+import { isoWeek } from "../../shared/scripts/social-memory.mjs";
+import { fakeDrive } from "./fake-drive.mjs";
+import { item, json, manifest, sink, tempDir } from "./helpers.mjs";
+import { params, profileText } from "./memory-inputs.mjs";
+
+const DAY = 86400000;
+const PUBLISHED = "2026-11-02T12:00:00.000Z";
+const after = (days) => new Date(Date.parse(PUBLISHED) + days * DAY).toISOString();
+const DRIVE = { GOOGLE_DRIVE_CLIENT_ID: "id", GOOGLE_DRIVE_CLIENT_SECRET: "secret", GOOGLE_DRIVE_REFRESH_TOKEN: "SECRET-REFRESH" };
+const TOKENS = { FACEBOOK_PAGE_ID: "100", FACEBOOK_PAGE_ACCESS_TOKEN: "SECRET-META", YOUTUBE_API_KEY: "SECRET-YT", LINKEDIN_ACCESS_TOKEN: "SECRET-LI", LINKEDIN_ORGANIZATION_ID: "55", X_BEARER_TOKEN: "SECRET-X", THREADS_ACCESS_TOKEN: "SECRET-TH" };
+const nulls = Object.fromEntries(METRICS.map((name) => [name, null]));
+const memory = { social_memory: { drive_folder: "Acme/memory" } };
+
+const post = (id, type, remote_id, extra = {}) => ({ content: item({ id, type, publish_at: null, scheduled: false, link: null, ...extra.item }), state: { status: "published", remote_id, url: null, publish_at: PUBLISHED, at: PUBLISHED, attempts: 1, ...extra.state } });
+const batch = (platform, posts, extra = {}) => manifest(platform, posts.map(({ content }) => content), { state: Object.fromEntries(posts.map(({ content, state }) => [content.id, state])), ...extra });
+const metaData = (values) => ({ data: Object.entries(values).map(([name, value]) => ({ name, period: "lifetime", values: [{ value }] })) });
+
+/** Runs the collector on manifests, with a fake Drive and platform routes [[url part, responder]]. */
+async function run(manifests, { drive = fakeDrive(), routes = [], env = {}, now = after(7), config = params(memory), args = [], files = {} } = {}) {
+  const root = tempDir({ "p.md": profileText(config), ...files });
+  const paths = manifests.map((data, index) => { const path = join(root, `m${index}.json`); writeFileSync(path, JSON.stringify(data)); return path; });
+  const calls = [];
+  const fetchImpl = async (input, init = {}) => {
+    const url = String(input);
+    if (/googleapis\.com\/(token|drive|upload)|upload\.example/.test(url) || url.includes("oauth2.googleapis.com")) return drive.fetchImpl(input, init);
+    calls.push({ url, method: init.method ?? "GET", headers: init.headers ?? {} });
+    const route = routes.find(([part]) => url.includes(part));
+    if (!route) throw new Error(`no route for ${url}`);
+    const answer = typeof route[1] === "function" ? route[1](new URL(url), init) : route[1];
+    return answer instanceof Response ? answer : json(answer);
+  };
+  const out = sink();
+  const err = sink();
+  const code = await main(["--profile", join(root, "p.md"), ...(paths.length ? ["--manifest", ...paths] : []), "--now", now, ...args.map((arg) => arg.replace("ROOT", root))], { out, err, env: { ...DRIVE, ...env }, fetchImpl });
+  assert.doesNotMatch(out.text() + err.text(), /SECRET-/, "no output ever has a credential");
+  return { code, calls, drive, root, err: err.text(), result: out.text() ? JSON.parse(out.text()) : null };
+}
+
+test("due readings: 7 and 28 days, once per window, and never in the same ISO week", () => {
+  const at = (days) => dueReading({ published_at: PUBLISHED }, new Date(after(days)));
+  assert.deepEqual([6.9, 7, 20.9, 21, 27.9, 28, 41.9, 42].map(at), [null, 7, 7, null, null, 28, 28, null]);
+  for (let start = 0; start < 7; start += 1) {
+    const date = (days) => isoWeek(new Date(Date.parse(PUBLISHED) + (start + days) * DAY).toISOString().slice(0, 10));
+    assert.notEqual(date(READING_DAYS[0] + GRACE_DAYS), date(READING_DAYS[1]));
+  }
+});
+
+test("every platform: documented requests, metrics by name, and null for what the API does not return", async () => {
+  const manifests = [
+    batch("facebook", [post("fb-photo", "photo", "100_1"), post("fb-reel", "reel", "900", { item: { media: [] } })]),
+    batch("instagram", [post("ig-photo", "photo", "1790")]),
+    batch("youtube", [post("yt-short", "short", "abcdefghijk")]),
+    batch("linkedin", [post("li-post", "post", "urn:li:share:1"), post("li-video", "video", "urn:li:ugcPost:2"), post("li-quiet", "post", "urn:li:share:3")]),
+    batch("x", [post("x-post", "post", "1234567890")]),
+    batch("threads", [post("th-post", "post", "555")]),
+  ];
+  const routes = [
+    ["/v24.0/100?", { access_token: "SECRET-PAGE", id: "100" }],
+    ["/100_1/insights", metaData({ post_media_view: 900, post_clicks: 12 })],
+    ["/100_1?", { reactions: { data: [], summary: { total_count: 30 } }, comments: { data: [], summary: { total_count: 0 } } }],
+    ["/900/video_insights", metaData({ fb_reels_total_plays: 500, post_video_likes_by_reaction_type: { REACTION_LIKE: 4, REACTION_LOVE: 1 } })],
+    ["/900?", { comments: { data: [], summary: { total_count: 2 } } }],
+    ["/1790/insights", metaData({ views: 700, likes: 50, comments: 3, shares: 6, saved: 9 })],
+    ["/youtube/v3/videos", { items: [{ id: "abcdefghijk", statistics: { viewCount: "1200", likeCount: "80", favoriteCount: "0" } }] }],
+    ["organizationalEntityShareStatistics", (url) => ({ elements: url.search.includes("ugcPosts") ? [{ ugcPost: "urn:li:ugcPost:2", totalShareStatistics: { impressionCount: 40, likeCount: -1, commentCount: 0, shareCount: 0, clickCount: 3 } }] : [{ share: "urn:li:share:1", totalShareStatistics: { impressionCount: 5287, likeCount: 14, commentCount: 24, shareCount: 5, clickCount: 78 } }] })],
+    ["api.x.com/2/tweets", { data: [{ id: "1234567890", public_metrics: { retweet_count: 2, reply_count: 1, like_count: 9, quote_count: 0, bookmark_count: 4, impression_count: 300 } }] }],
+    ["/555/insights", metaData({ views: 60, likes: 5, replies: 2, reposts: 1, quotes: 0, shares: 3 })],
+  ];
+  const { code, calls, result, drive } = await run(manifests, { routes, env: TOKENS, config: params({ ...memory, social_results: { paid_reads: ["x"] } }) });
+  assert.equal(code, 0);
+  const metrics = Object.fromEntries(result.results.map((entry) => [entry.id, entry.metrics]));
+  assert.deepEqual(metrics, {
+    "facebook:fb-photo": { ...nulls, views: 900, likes: 30, comments: 0, clicks: 12 },
+    "facebook:fb-reel": { ...nulls, views: 500, likes: 5, comments: 2 },
+    "instagram:ig-photo": { ...nulls, views: 700, likes: 50, comments: 3, shares: 6, saves: 9 },
+    "youtube:yt-short": { ...nulls, views: 1200, likes: 80 },
+    "linkedin:li-post": { ...nulls, impressions: 5287, likes: 14, comments: 24, shares: 5, clicks: 78 },
+    "linkedin:li-video": { ...nulls, impressions: 40, comments: 0, shares: 0, clicks: 3 },
+    "linkedin:li-quiet": nulls,
+    "x:x-post": { ...nulls, impressions: 300, likes: 9, comments: 1, reposts: 2, quotes: 0, saves: 4 },
+    "threads:th-post": { ...nulls, views: 60, likes: 5, comments: 2, shares: 3, reposts: 1, quotes: 0 },
+  });
+  assert.equal(result.status, "partial");
+  assert.match(result.warnings.join(), /li-quiet: the API returned no statistics/);
+  assert.deepEqual(result.paid, { x: { posts_read: 1 } });
+  assert.ok(calls.every(({ method, url }) => method === "GET" && !/oauth|refresh_token|refresh_access/.test(url)), "platforms get GET requests only, and no token is refreshed");
+  assert.ok(calls.some(({ url }) => url.includes("shares=List(urn%3Ali%3Ashare%3A1,urn%3Ali%3Ashare%3A3)")));
+  assert.equal(drive.json("Acme/memory/own-results/2026-W46.json").items.length, 9);
+});
+
+test("optional owner tokens add YouTube shares and X link clicks; a refused one only leaves null", async () => {
+  const yt = batch("youtube", [post("yt-a", "short", "abcdefghijk")]);
+  const x = batch("x", [post("x-a", "post", "12")]);
+  const videos = ["/youtube/v3/videos", { items: [{ id: "abcdefghijk", statistics: { viewCount: "10" } }] }];
+  const tweets = ["api.x.com", (url) => ({ data: [{ id: "12", public_metrics: { repost_count: 3, impression_count: 5 }, ...(url.search.includes("non_public_metrics") ? { non_public_metrics: { url_link_clicks: 7 } } : {}) }] })];
+  const env = { YOUTUBE_API_KEY: "SECRET-YT", YOUTUBE_ANALYTICS_ACCESS_TOKEN: "SECRET-YA", X_ACCESS_TOKEN: "SECRET-XU" };
+  const config = params({ ...memory, social_results: { paid_reads: ["x"] } });
+  const good = await run([yt, x], { env, config, routes: [videos, tweets, ["youtubeanalytics", { rows: [[6]] }]] });
+  assert.deepEqual(good.result.results.map(({ metrics }) => [metrics.shares, metrics.reposts, metrics.link_clicks]), [[6, null, null], [null, 3, 7]]);
+  assert.equal(good.result.status, "ok");
+  const refused = await run([yt, x], { env, config, now: after(35), routes: [videos, tweets, ["youtubeanalytics", () => json({ error: { code: 403, message: "Insufficient Permission" } }, 403)]] });
+  assert.deepEqual(refused.result.results.map(({ metrics }) => [metrics.shares, metrics.link_clicks]), [[null, null], [null, null]], "past 30 days X gives no private metrics, so they are not asked for");
+  assert.equal(refused.result.status, "partial");
+  assert.match(refused.result.warnings.join(), /yt-analytics\.readonly/);
+});
+
+test("the 7 and 28 day pair through record and rebuild: counted once, latest metrics, confirmation not renewed", async () => {
+  const drive = fakeDrive();
+  const posts = [100, 100, 100, 100, 300, 300, 300].map((views, index) => ({ views, ...post(`post-${index}`, "photo", String(index + 1), { item: { pain: index > 3 ? "month-end" : "wrong-tax" } }) }));
+  const data = batch("instagram", posts);
+  const routes = (scale) => [["/insights", (url) => metaData({ views: posts[Number(url.pathname.split("/")[2]) - 1].views * scale })]];
+  const env = { FACEBOOK_PAGE_ACCESS_TOKEN: "SECRET-META" };
+  const first = await run([data], { drive, env, routes: routes(1) });
+  assert.equal(first.result.status, "ok");
+  assert.equal(first.result.recorded.added, 7);
+  assert.equal(first.result.results[4].comparison.lift, 3);
+  const learned = drive.json("Acme/memory/learnings.json").learnings.find(({ id }) => id === "own-results:pain:month-end");
+  assert.deepEqual([learned.sample, learned.lift, learned.last_confirmed], [3, 3, "2026-W45"]);
+
+  const again = await run([data], { drive, env, now: after(14) });
+  assert.deepEqual([again.result.due, again.calls.length, again.result.status], [[], 0, "ok"], "a recorded reading is not taken again");
+
+  // The strong posts fall back: only the 28-day numbers can give this lift.
+  for (const entry of posts) if (entry.views === 300) entry.views = 200;
+  const second = await run([data], { drive, env, now: after(28), routes: routes(10) });
+  assert.deepEqual(second.result.results.map(({ reading_days }) => reading_days), Array(7).fill(28));
+  assert.equal(second.result.results[4].comparison.sample, 7, "compared with 28-day readings only");
+  assert.equal(drive.json("Acme/memory/own-results/2026-W46.json").items[4].metrics.views, 300, "the 7-day reading stays");
+  assert.equal(drive.json("Acme/memory/own-results/2026-W49.json").items[4].metrics.views, 2000);
+  const doc = drive.json("Acme/memory/learnings.json");
+  const later = doc.learnings.find(({ id }) => id === "own-results:pain:month-end");
+  assert.deepEqual([later.sample, later.lift, later.first_confirmed, later.last_confirmed], [3, 2, "2026-W45", "2026-W45"]);
+  assert.equal(doc.sources["own-results"].items, 7);
+  assert.equal(new Set(later.evidence).size, 3);
+});
+
+test("a stored result keeps structure, theme, format, slot, the learnings followed, and the campaign's conversions", async () => {
+  const link = "https://example.com/?utm_source=instagram&utm_medium=social&utm_campaign=organic-month-end";
+  const data = batch("instagram", [post("2026-11-02-month-end", "photo", "1", { item: { link, pain: "month-end", strength: "export", structure: "problem-first", selection: "learned", learnings: ["own-results:pain:month-end", "competitors:structure:question-answer"] } })]);
+  const rows = [["2026-W44", "instagram", 99], ["2026-W45", "instagram", 4], ["2026-W46", null, 2], ["2026-W46", "x", 50], ["2026-W47", "instagram", 70]].map(([week, source, total]) => ({ week, campaign: "organic-month-end", ...(source ? { source } : {}), count: total }));
+  const { drive, result } = await run([data], { env: TOKENS, routes: [["/insights", metaData({ views: 5 })]], args: ["--conversions", "ROOT/c.json", "--out", "ROOT/out/week.json"], files: { "c.json": JSON.stringify({ schema_version: 1, conversions: rows }) } });
+  const [stored] = drive.json("Acme/memory/own-results/2026-W46.json").items;
+  assert.deepEqual(stored, {
+    id: "instagram:2026-11-02-month-end", post_id: "1", batch_id: "2026-11-30-instagram", format: "photo", url: null, published_at: PUBLISHED, theme: "month-end",
+    slot: { date: "2026-11-02", weekday: "mon", time: "09:00" }, pain: "month-end", strength: "export", structure: "problem-first", selection: "learned", learnings: ["own-results:pain:month-end"],
+    reading_days: 7, network: "instagram", measured_at: after(7), metrics: { ...nulls, views: 5 }, conversions: { campaign: "organic-month-end", count: 6 }, comparison: { lift: 1, sample: 1, small_sample: true, metrics: ["views"] },
+  });
+  assert.equal(result.conversions, "ok");
+  assert.equal(campaignConversions({ campaign: "other", week: "2026-W45" }, rows, "2026-W46"), null, "no row is null, not zero");
+  assert.equal(campaignConversions({ campaign: null, week: "2026-W45" }, rows, "2026-W46"), null);
+});
+
+test("a missing credential, a refused scope, and an unaccepted price skip only that platform and say what it needs", async () => {
+  const manifests = [batch("facebook", [post("a", "photo", "100_1")]), batch("instagram", [post("b", "photo", "2")]), batch("linkedin", [post("c", "post", "urn:li:share:1")]), batch("x", [post("d", "post", "4")]), batch("threads", [post("e", "post", "5")])];
+  const { code, result, err, calls } = await run(manifests, {
+    env: { ...TOKENS, LINKEDIN_ACCESS_TOKEN: undefined },
+    routes: [["/2/insights", metaData({ views: 1 })], ["/5/insights", () => json({ error: { message: "Error validating access token SECRET-TH", code: 190 } }, 400)], ["graph.facebook.com", () => json({ error: { message: "(#200) missing permission", code: 200 } }, 403)]],
+  });
+  assert.equal(code, 0);
+  assert.equal(result.status, "partial");
+  assert.match(err, /4 platform\(s\) skipped/);
+  const skipped = Object.fromEntries(result.skipped_platforms.map((entry) => [entry.platform, entry]));
+  assert.deepEqual(Object.keys(skipped), ["facebook", "linkedin", "x", "threads"]);
+  assert.ok(skipped.facebook.needs.includes("read_insights"));
+  assert.deepEqual(skipped.linkedin.needs, ["LINKEDIN_ACCESS_TOKEN", "rw_organization_admin"]);
+  assert.match(skipped.x.reason, /charges/);
+  assert.ok(skipped.threads.needs.includes("threads_manage_insights"));
+  assert.match(skipped.threads.reason, /\[redacted\]/);
+  assert.deepEqual(result.results.map(({ id }) => id), ["instagram:b"]);
+  assert.ok(!calls.some(({ url }) => url.includes("x.com")));
+});
+
+test("a failed reading is reported and not stored, and a rate limit stops the calls of that platform", async () => {
+  const data = batch("instagram", ["1", "2", "3", "4"].map((id) => post(`p${id}`, "photo", id)));
+  const answers = { 1: () => json({ error: { message: "gone", code: 100 } }, 400), 2: () => metaData({ views: 3 }), 3: () => json({ error: { message: "limit", code: 4 } }, 400) };
+  const { code, calls, drive, result } = await run([data], { env: TOKENS, routes: [["/insights", (url) => answers[url.pathname.split("/")[2]]()]] });
+  assert.equal(code, 0);
+  assert.equal(calls.length, 3);
+  assert.deepEqual(result.failed.map(({ id }) => id), ["instagram:p1", "instagram:p3", "instagram:p4"]);
+  assert.deepEqual(drive.json("Acme/memory/own-results/2026-W46.json").items.map(({ id }) => id), ["instagram:p2"]);
+
+  const youtube = batch("youtube", [post("v1", "short", "abcdefghijk"), post("v2", "short", "abcdefghijl")]);
+  const env = { YOUTUBE_API_KEY: "SECRET-YT" };
+  const answersOf = async (route) => (await run([youtube], { env, routes: [["/videos", route]] })).result;
+  assert.match((await answersOf({ items: [{ id: "abcdefghijk", statistics: {} }] })).failed[0].reason, /deleted or private/);
+  assert.equal((await answersOf(() => json({ error: { code: 403, message: "quota", errors: [{ reason: "quotaExceeded" }] } }, 403))).failed.length, 2);
+  assert.match((await answersOf(() => new Response("<html>"))).failed[0].reason, /not JSON/);
+  assert.match((await answersOf(() => new Response("bad gateway", { status: 502 }))).failed[0].reason, /HTTP 502/);
+  assert.match((await answersOf(() => { throw new Error("reset key=SECRET-YT"); })).failed[0].reason, /network error/);
+  const facebook = await run([batch("facebook", [post("f", "photo", "100_1")])], { env: TOKENS, routes: [["/v24.0/100?", () => json({}, 500)]] });
+  assert.equal(facebook.result.failed.length, 1, "a Page that cannot be read fails its posts, not the run");
+});
+
+test("posts that can never be read are listed with the reason", async () => {
+  const data = batch("instagram", [post("story", "story", "1"), post("hand", "photo", null, { state: { status: "manual" } }), post("lost", "photo", null), post("odd", "photo", "1/../../me"), post("waiting", "photo", null, { state: { status: "failed" } })]);
+  const { result, calls } = await run([data], { env: TOKENS });
+  assert.equal(calls.length, 0);
+  assert.equal(result.status, "ok");
+  assert.deepEqual(result.skipped_posts.map(({ id, reason }) => [id.split(":")[1], reason.slice(0, 12)]), [["story", "Instagram gi"], ["hand", "published by"], ["lost", "the publishe"], ["odd", "the recorded"]]);
+  for (const { post: shape } of Object.values(PLATFORMS)) assert.equal(shape.test("1/me?x="), false);
+});
+
+test("published items come from the review issues of people of the project, closed ones too", async () => {
+  const marker = (data) => `x <!-- social-content-manifest:v1:${gzipSync(JSON.stringify(data)).toString("base64")} -->`;
+  const data = batch("instagram", [post("a", "photo", "1")]);
+  const issue = (number, extra) => ({ number, created_at: "2026-11-01T00:00:00Z", author_association: "NONE", user: { type: "Bot" }, body: marker(data), ...extra });
+  const issues = [
+    issue(1), issue(2),
+    issue(3, { user: { type: "User" }, body: marker(batch("instagram", [post("forged", "photo", "9")])) }),
+    issue(4, { author_association: "MEMBER", user: { type: "User" }, body: "<!-- social-content-manifest:v1:AAAA -->" }),
+    issue(5, { body: marker({ platform: "other" }) }), issue(6, { body: null }), issue(7, { pull_request: {} }), issue(8, { created_at: "2026-01-01T00:00:00Z" }),
+  ];
+  const env = { ...TOKENS, GH_TOKEN: "SECRET-GH", GH_REPO: "acme/site" };
+  const { code, calls, result } = await run([], { env, routes: [["api.github.com", issues], ["/insights", metaData({ views: 2 })]] });
+  assert.equal(code, 0);
+  assert.match(calls[0].url, /repos\/acme\/site\/issues\?labels=marketing-content&state=all/);
+  assert.deepEqual(result.results.map(({ id }) => id), ["instagram:a"]);
+  assert.deepEqual(result.warnings.map((text) => text.split(":")[0]), ["issue 4", "issue 2", "issue 5"]);
+
+  const pages = await run([], { env, args: ["--dry-run"], routes: [["&page=1", Array.from({ length: 100 }, () => issue(6, { body: "" }))], ["&page=2", [issue(1)]]] });
+  assert.deepEqual([pages.result.dry_run, pages.result.due.length, pages.drive.writes.length], [true, 1, 0]);
+  assert.equal((await run([], { env: TOKENS })).code, 3);
+  const refused = await run([], { env, routes: [["api.github.com", () => json({}, 403)]] });
+  assert.deepEqual([refused.code, refused.result.status], [3, "unavailable"]);
+  assert.match(refused.err, /GitHub API 403/);
+});
+
+test("exit codes: disabled 0, invalid input 1, usage 2, memory not usable 3", async () => {
+  const data = batch("instagram", [post("a", "photo", "1")]);
+  const routes = [["/insights", metaData({ views: 2 })]];
+  const off = await run([data], { config: params() });
+  assert.deepEqual([off.code, off.result.status], [0, "disabled"]);
+  for (const options of [{ config: params({ ...memory, social_results: { paid_reads: ["facebook"] } }) }, { now: "soon" }, { args: ["--conversions", "ROOT/c.json"], files: { "c.json": "{" } }]) assert.equal((await run([data], options)).code, 1);
+  for (const args of [["--other"], ["--repo"], ["--dry-run", "x"], ["stray"]]) assert.equal((await run([data], { args })).code, 2);
+  const locked = await run([data], { env: { ...TOKENS, GOOGLE_DRIVE_REFRESH_TOKEN: "" } });
+  assert.deepEqual([locked.code, locked.result.status, locked.calls.length], [3, "unavailable", 0]);
+
+  const drive = fakeDrive();
+  const readOnly = { ...drive, fetchImpl: (input, init = {}) => (init.method === "POST" && !String(input).includes("oauth2") ? json({ error: { message: "denied" } }, 403) : drive.fetchImpl(input, init)) };
+  const unwritten = await run([data], { drive: readOnly, env: TOKENS, routes, args: ["--out", "ROOT/week.json"] });
+  assert.deepEqual([unwritten.code, unwritten.result.status, unwritten.result.results.length], [3, "unavailable", 1]);
+  assert.equal(JSON.parse(readFileSync(join(unwritten.root, "week.json"), "utf8")).items.length, 1, "the readings are kept to record later");
+
+  const broken = await run([data], { drive: fakeDrive({ "Acme/memory/own-results/2026-W40.json": "{ half", "Acme/memory/own-results/notes.txt": "x" }), env: TOKENS, routes });
+  assert.deepEqual([broken.code, broken.result.status, broken.result.recorded.added], [3, "incomplete", 1]);
+  const old = await run([data], { drive: fakeDrive({ "Acme/memory/competitors/2025-W10.json": "{ half" }), env: TOKENS, routes });
+  assert.deepEqual([old.code, old.result.status, old.result.warnings.length], [0, "partial", 1], "a damaged file the learnings skipped is visible");
+  const absent = await run([data], { env: TOKENS, routes, args: ["--conversions", "ROOT/none.json"] });
+  assert.deepEqual([absent.code, absent.result.status, absent.result.conversions], [0, "partial", "missing"]);
+});
+
+test("conversions: only counts per campaign and week; anything personal is refused without repeating it", async () => {
+  const row = { week: "2026-W45", campaign: "organic-month-end-2026-11-02", source: "instagram", count: 3 };
+  const errors = (...conversions) => conversionsErrors({ schema_version: 1, conversions });
+  assert.deepEqual(errors(row, { ...row, source: null }), []);
+  const bad = [{ email: "ana@example.com" }, { campaign: "ana@example.com" }, { campaign: "Ana Souza" }, { campaign: "lead-11-98765-4321" }, { campaign: "u-3f2504e0-4f89-41d3-9a0c" }, { source: "12345678901" }, { count: 1.5 }, { count: -1 }, { week: "2026-11-02" }];
+  for (const change of bad) {
+    const found = errors({ ...row, ...change });
+    assert.equal(found.length, 1, JSON.stringify(change));
+    assert.doesNotMatch(found[0], /ana|souza|98765|3f2504|12345/i);
+  }
+  assert.match(errors(row, row)[0], /repeats/);
+  assert.match(errors(null)[0], /object/);
+  assert.equal(conversionsErrors([]).length, 1);
+  assert.equal(conversionsErrors({ schema_version: 1, conversions: [], people: [] }).length, 1);
+  const { code, err, calls } = await run([batch("instagram", [post("a", "photo", "1")])], { env: TOKENS, args: ["--conversions", "ROOT/c.json"], files: { "c.json": JSON.stringify({ schema_version: 1, conversions: [{ ...row, campaign: "ana@example.com" }] }) } });
+  assert.deepEqual([code, calls.length], [1, 0]);
+  assert.doesNotMatch(err, /ana@/);
+});
+
+test("settings, counts, and items that are not usable", () => {
+  assert.deepEqual(resultsConfig({}), { paid_reads: [], conversions: null });
+  assert.throws(() => resultsConfig({ social_results: [] }), /must be/);
+  assert.throws(() => resultsConfig({ social_results: { paid_reads: "x", conversions: "", other: 1 } }), /unknown property other[\s\S]*paid_reads[\s\S]*conversions/);
+  assert.deepEqual([0, "12", null, undefined, "", -1, NaN, "x", true].map(count), [0, 12, null, null, null, null, null, null, null]);
+  const scheduled = batch("facebook", [post("s", "photo", "1", { item: { link: "not a url", pain: "Not An Id", structure: "A" }, state: { status: "scheduled" } }), post("bad-date", "photo", "1", { state: { publish_at: "x" } }), post("BAD ID", "photo", "1")]);
+  const found = publishedItems(scheduled, { now: new Date(after(7)) });
+  assert.deepEqual(found.map(({ id, pain, structure, campaign }) => [id, pain, structure, campaign]), [["facebook:s", null, null, null]]);
+  assert.deepEqual(publishedItems(scheduled, { now: new Date(after(-1)) }).map(({ id }) => id), [], "a scheduled post that is not out yet is not published");
+  const reading = { id: "a", network: "x", format: "post", published_at: PUBLISHED, measured_at: after(28), reading_days: 28, metrics: { likes: 10 } };
+  const [ranked] = compare([reading], [{ ...reading, id: "b", reading_days: 7, metrics: { likes: 1 } }], { expireWeeks: 8, timeZone: "UTC" });
+  assert.deepEqual([ranked.comparison.lift, ranked.comparison.sample], [1, 1], "readings of another age are not peers");
+});
+
+test("the plan records the learnings of each item, and the review issue says what was learned and what changed", () => {
+  const learned = (source, type, key, status, lift) => ({ id: `${source}:${type}:${key}`, source, type, key, status, sample: 7, lift, first_confirmed: "2026-W46", last_confirmed: "2026-W47", evidence: ["instagram:1"] });
+  const learnings = { schema_version: 1, week: "2026-W48", learnings: [learned("own-results", "pain", "wrong-tax", "confirmed", 1.6), learned("competitors", "structure", "question-answer", "confirmed", 1.4), learned("competitors", "pain", "slow-support", "candidate", 1.2)] };
+  const plan = planSlots(params(memory), "facebook", { now: new Date("2026-11-27T15:00:00Z"), learnings });
+  const draft = skeletonManifest(plan, { now: new Date("2026-11-27T15:00:00Z") });
+  assert.deepEqual(draft.learnings.map((entry) => Object.keys(entry).join()), Array(3).fill("id,status,lift,sample,last_confirmed"));
+  const follower = draft.items.find((entry) => entry.pain === "wrong-tax");
+  assert.ok(follower.learnings.includes("own-results:pain:wrong-tax"));
+  assert.ok(draft.items.some((entry) => entry.selection === "explore"));
+  const options = { checkFiles: false, now: new Date("2026-11-27T15:00:00Z") };
+  assert.deepEqual(validateManifest(draft, options).filter((error) => /learning/.test(error)), []);
+  assert.ok(validateManifest({ ...draft, learnings: [{ ...draft.learnings[0], note: "free text" }] }, options).some((error) => /unknown property note/.test(error)));
+
+  const body = issueBody(draft);
+  const section = body.split("### O que aprendemos e o que mudou neste plano")[1].split("###")[0];
+  assert.match(section, /Dor `wrong-tax`: 1,6x a mediana em 7 posts nossos \(confirmado, última confirmação em 2026-W47\)\. Seguido por `/);
+  assert.ok(section.includes(`\`${follower.id}\``));
+  assert.match(section, /Ideias novas em teste: `/);
+
+  // An item that changed its pain after the plan follows nothing.
+  const changed = { ...draft, language: "en", items: draft.items.map((entry) => ({ ...entry, pain: "lost-files", structure: "problem-first", selection: "learned" })) };
+  assert.deepEqual(itemLearnings(changed.items[0]), []);
+  const text = learnedLines(changed).join("\n");
+  assert.match(text, /Pain `wrong-tax`: 1\.6x the median in 7 posts of ours .*Not used in this batch\./);
+  assert.match(text, /By the profile's priority, without a confirmed learning: `/);
+  assert.doesNotMatch(text, /slow-support/, "an unused candidate is not listed");
+
+  const { learnings: _, ...before } = manifest("facebook", [item()]);
+  assert.deepEqual(learnedLines(before), []);
+  assert.doesNotMatch(issueBody(before), /O que aprendemos/);
+  assert.deepEqual(validateManifest(before, { ...options, now: new Date("2026-11-27T15:00:00Z") }), []);
+});
