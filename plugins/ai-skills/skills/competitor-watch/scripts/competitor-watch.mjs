@@ -13,7 +13,7 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, extname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { allowedClaims, BRIEF_RULES, briefErrors, briefLimits, briefMarkdown, competitorPhrases, competitorStats, FIGURE, NETWORKS, norm, overlaps, publishedBrief, rankPieces, SOURCES, topItems } from "./competitive-brief.mjs";
+import { allowedClaims, BRIEF_RULES, briefErrors, briefLimits, briefMarkdown, competitorPhrases, competitorStats, FIGURE, nameKey, NETWORKS, norm, overlaps, publishedBrief, rankPieces, SOURCES, topItems } from "./competitive-brief.mjs";
 import { ANATOMY_KEYS, itemProblems, MEMORY_SCHEMA, memoryConfig, rankItems, weekOf } from "./social-memory.mjs";
 import { storyProfile } from "./social-manifest.mjs";
 
@@ -145,7 +145,7 @@ export function listMatches(entries, competitor) {
     if (!e) return false;
     if (e.startsWith("@")) return handles.includes(e.slice(1));
     if (domain && (domain === e.replace(/^www\./, "") || domain.endsWith(`.${e}`))) return true;
-    return norm(competitor.name) === e || handles.includes(e);
+    return nameKey(competitor.name) === nameKey(entry) || handles.includes(e);
   });
 }
 
@@ -164,10 +164,10 @@ export function hostOf(url) {
  */
 export function effectiveCompetitors(config, registry) {
   const pinned = config.competitors.filter((c) => !listMatches(config.deny, c)).map((c) => ({ ...c, origin: "pinned" }));
-  const names = new Set(pinned.map((c) => norm(c.name)));
+  const names = new Set(pinned.map((c) => nameKey(c.name)));
   const domains = new Set(pinned.map((c) => (c.site ? hostOf(c.site) : null)).filter(Boolean));
   const discovered = (registry?.competitors ?? [])
-    .filter((c) => c.status === "active" && !listMatches(config.deny, c) && !names.has(norm(c.name)) && !(c.domain && domains.has(c.domain)))
+    .filter((c) => c.status === "active" && !listMatches(config.deny, c) && !names.has(nameKey(c.name)) && !(c.domain && domains.has(c.domain)))
     .map((c) => ({ name: c.name, site: c.site ?? (c.domain ? `https://${c.domain}` : null), meta_page_id: c.meta_page_id ?? null, threads_query: null, handles: c.handles ?? {}, origin: "discovered", confidence: c.confidence ?? null }));
   return [...pinned, ...discovered];
 }

@@ -104,11 +104,13 @@ export const CLOCK_MARGIN = 3600000;
 const inFuture = (value, now) => Date.parse(value) > now.getTime() + CLOCK_MARGIN;
 
 /** One line of text without control, invisible, or direction characters. */
-const plain = (text) => String(text ?? "").normalize("NFC").replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\s]+/gu, " ").trim();
+const plain = (text) => String(text ?? "").normalize("NFC").replace(/[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}\s]+/gu, " ").trim();
+/** Lengths count characters (code points), so no limit splits one in two. */
+const size = (text) => Array.from(text).length;
 const cut = (value, max) => (typeof value === "string" ? Array.from(plain(value)).slice(0, max).join("").trim() || null : null);
-const within = (value, max) => typeof value === "string" && plain(value).length > 0 && plain(value).length <= max;
+const within = (value, max) => typeof value === "string" && plain(value).length > 0 && size(plain(value)) <= max;
 
-const DOMAIN = /^(?=.{4,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{1,62}$/;
+const DOMAIN = /^(?=.{4,253}$)([a-z0-9_]([a-z0-9_-]{0,61}[a-z0-9_])?\.)+[a-z][a-z0-9-]{1,62}$/;
 const FORMAT = /^[a-z][a-z0-9_-]{0,29}$/;
 const SLUG = /^[\w.-]{1,40}$/;
 const TOKEN = /^inbox:[^\s`"'|<>()[\]\\]{1,500}$/;
@@ -117,8 +119,11 @@ const itemId = (value) => typeof value === "string" && (ITEM_ID.test(value) || T
 /** A competitor's name as a name: letters, digits, and the punctuation of names, at most 8 words and 60 characters. */
 export function cleanName(text) {
   const words = plain(text).replace(/[^\p{L}\p{M}\p{N} .,&'’+!/:@°ºª®™·–—-]+/gu, " ").replace(/^[^\p{L}\p{N}]+/u, "").split(/\s+/).slice(0, 8).join(" ");
-  return words.slice(0, 60).trim() || null;
+  return cut(words, 60);
 }
+
+/** The form in which two names are compared: the profile writes "Acme (BR)" and the registry keeps "Acme BR". */
+export const nameKey = (name) => norm(cleanName(name) ?? name);
 
 /** A handle of a network, or null. */
 export function cleanHandle(network, handle) {
@@ -301,22 +306,64 @@ const EVIDENCE_KEYS = ["source", "url", "query", "at", "text", "region"];
 const KEY = /^(domain|meta|youtube_channel|app|facebook|instagram|youtube|threads|x|linkedin):[^\s`"|<>()[\]\\]{1,300}$/;
 const REASON = /^[a-z0-9_ .]{1,60}$/;
 const HISTORY_MAX = 20;
-const short = (value, max) => value == null || (typeof value === "string" && value.length <= max && plain(value) === value);
+const KEYS_MAX = 100;
+const ENTRIES_MAX = 2000;
+/** Room for the registry within the size limit of a memory file. */
+const REGISTRY_BYTES = 4 * 1024 * 1024;
+const short = (value, max) => value == null || (typeof value === "string" && size(value) <= max && plain(value) === value);
 
-/** A candidate as the registry keeps it: names, handles, sites, and evidence from public pages, in their strict form. */
-export function cleanEntry(entry) {
-  const domain = cleanDomain(entry.domain);
-  const keys = entry.keys.filter((key) => KEY.test(key));
-  return {
-    ...entry,
-    keys,
-    name: cleanName(entry.name) ?? cleanName(domain),
-    domain,
-    site: cleanUrl(entry.site, 253),
-    handles: Object.fromEntries(Object.entries(entry.handles ?? {}).filter(([network, handle]) => cleanHandle(network, handle))),
-    meta_page_id: /^\d{1,30}$/.test(entry.meta_page_id ?? "") ? String(entry.meta_page_id) : null,
-    evidence: entry.evidence.filter((item) => isDate(item.at)).map((item) => ({ ...item, url: cleanUrl(item.url), query: cut(item.query, 200), text: cut(item.text, 300) })),
-  };
+/**
+ * A candidate as the registry keeps it: names, handles, sites, and evidence from public pages, in their strict form. What
+ * does not fit is repaired or left out. Null when nothing identifies the entry.
+ */
+export function cleanEntry(raw, now) {
+  if (!isObject(raw)) return null;
+  const entry = Object.fromEntries(Object.entries(raw).filter(([key]) => ENTRY_KEYS.includes(key)));
+  const domain = cleanDomain(raw.domain);
+  const handles = Object.fromEntries(Object.entries(isObject(raw.handles) ? raw.handles : {}).filter(([network, handle]) => cleanHandle(network, handle)));
+  const meta_page_id = /^\d{1,30}$/.test(raw.meta_page_id ?? "") ? String(raw.meta_page_id) : null;
+  let keys = [...new Set(Array.isArray(raw.keys) ? raw.keys : [])].filter((key) => typeof key === "string" && KEY.test(key)).slice(0, KEYS_MAX);
+  if (!keys.length) keys = [...(domain ? [`domain:${domain}`] : []), ...Object.entries(handles).map(([network, handle]) => `${network}:${norm(handle.replace(/^@/, ""))}`), ...(meta_page_id ? [`meta:${meta_page_id}`] : [])];
+  if (!keys.length) return null;
+  for (const key of ["first_seen", "last_seen", "added_at", "dropped_at"]) if (!isDate(entry[key]) || inFuture(entry[key], now)) delete entry[key];
+  if (!keys.includes(entry.id)) delete entry.id;
+  const evidence = (Array.isArray(raw.evidence) ? raw.evidence : []).filter((item) => isObject(item) && FORMAT.test(item.source) && isDate(item.at)).map((item) => ({ ...Object.fromEntries(Object.entries(item).filter(([key]) => EVIDENCE_KEYS.includes(key))), url: cleanUrl(item.url), query: cut(item.query, 200), text: cut(item.text, 300), region: item.region === true }));
+  return { ...entry, keys, name: cleanName(raw.name) ?? cleanName(domain), domain, site: cleanUrl(raw.site, 253), handles, meta_page_id, evidence };
+}
+
+/** Whether an entry of a saved registry is already in its strict form. */
+export const isCleanEntry = (entry, now) => entryProblem(entry, now) === null;
+
+/** The changes of earlier runs that are valid, with the strict names and reasons. */
+export function cleanHistory(history, now) {
+  const changes = (list) => (Array.isArray(list) ? list : []).filter((item) => isObject(item) && cleanName(item.name)).map((item) => ({ name: cleanName(item.name), ...(Number.isFinite(item.confidence) ? { confidence: item.confidence } : {}), ...(REASON.test(item.reason ?? "") ? { reason: item.reason } : {}) }));
+  return (Array.isArray(history) ? history : []).filter((step) => isObject(step) && isDate(step.at) && !inFuture(step.at, now)).map((step) => ({ at: step.at, added: changes(step.added), dropped: changes(step.dropped) }));
+}
+
+/**
+ * The entries, strongest first, that may be saved: each valid, and all within the size of a memory file. Only
+ * candidates give way to the size. The warnings name a position, never the text of an entry.
+ */
+export function savableEntries(entries, now) {
+  const warnings = [];
+  const valid = entries.filter((entry, index) => {
+    const problem = entryProblem(entry, now);
+    if (problem) warnings.push(`competitors[${index}]: left out, ${problem}${entry.status === "denied" ? " (it was denied: check the deny list)" : ""}`);
+    return !problem;
+  });
+  const spare = (entry) => !["active", "pinned", "denied"].includes(entry.status);
+  const bytes = (entry) => Buffer.byteLength(JSON.stringify([entry], null, 4));
+  const fixed = valid.filter((entry) => !spare(entry));
+  let room = REGISTRY_BYTES - fixed.reduce((sum, entry) => sum + bytes(entry), 0);
+  let count = ENTRIES_MAX - fixed.length;
+  const kept = valid.filter((entry) => {
+    if (!spare(entry)) return true;
+    room -= bytes(entry);
+    count -= 1;
+    return room >= 0 && count >= 0;
+  });
+  if (kept.length < valid.length) warnings.push(`left out ${valid.length - kept.length} candidates, the weakest: the registry is at its size limit`);
+  return { entries: kept, warnings };
 }
 
 function entryProblem(entry, now) {
@@ -325,7 +372,7 @@ function entryProblem(entry, now) {
   if (extra) return "has an unknown property";
   if (typeof entry.name !== "string" || cleanName(entry.name) !== entry.name) return "name must be a name of at most 8 words and 60 characters";
   if (!REGISTRY_STATUSES.includes(entry.status)) return `status must be ${REGISTRY_STATUSES.join(", ")}`;
-  if (!Array.isArray(entry.keys) || !entry.keys.length || entry.keys.length > 100 || !entry.keys.every((key) => typeof key === "string" && KEY.test(key))) return "keys must be <kind>:<value>, one or more";
+  if (!Array.isArray(entry.keys) || !entry.keys.length || entry.keys.length > KEYS_MAX || !entry.keys.every((key) => typeof key === "string" && KEY.test(key))) return "keys must be <kind>:<value>, one or more";
   if (entry.id != null && !entry.keys.includes(entry.id)) return "id must be one of its keys";
   if (entry.domain != null && !cleanDomain(entry.domain)) return "domain must be a host name";
   if (entry.site != null && !cleanUrl(entry.site, 253)) return "site must be a public URL";
@@ -343,7 +390,7 @@ export function registryErrors(doc, now = null) {
   if (doc.schema_version !== 1) return ["schema_version must be 1"];
   const errors = Object.keys(doc).every((key) => ["schema_version", "updated_at", "competitors", "history"].includes(key)) ? [] : ["has an unknown property"];
   if (!isDate(doc.updated_at)) errors.push("updated_at must be a date");
-  if (!Array.isArray(doc.competitors) || doc.competitors.length > 2000) errors.push("competitors must be a list of at most 2000");
+  if (!Array.isArray(doc.competitors) || doc.competitors.length > ENTRIES_MAX) errors.push(`competitors must be a list of at most ${ENTRIES_MAX}`);
   else errors.push(...doc.competitors.map((entry, index) => [index, entryProblem(entry, now)]).filter(([, problem]) => problem).slice(0, 10).map(([index, problem]) => `competitors[${index}]: ${problem}`));
   const change = (entry) => isObject(entry) && cleanName(entry.name) === entry.name && (entry.reason == null || REASON.test(entry.reason)) && (entry.confidence == null || Number.isFinite(entry.confidence)) && Object.keys(entry).every((key) => ["name", "reason", "confidence"].includes(key));
   const step = (entry) => isObject(entry) && isDate(entry.at) && Object.keys(entry).every((key) => ["at", "added", "dropped"].includes(key)) && [entry.added, entry.dropped].every((list) => Array.isArray(list) && list.every(change));
@@ -355,11 +402,17 @@ export function registryErrors(doc, now = null) {
 /** Whether a registry is a later state of another: its own date or its history names that one. */
 export const continues = (registry, earlier) => [registry.updated_at, ...registry.history.map((entry) => entry.at)].includes(earlier.updated_at);
 
-/** Why a registry cannot be the next state of the saved one, or null: no run loses most of what was known at once. */
-export function dropsMost(registry, saved) {
+/**
+ * Why a registry cannot be the next state of the saved one, or null: no run loses most of what was known at once. An
+ * entry the discovery drops by itself, unseen for twice `staleDays`, is no loss unless it is pinned or denied.
+ */
+export function dropsMost(registry, saved, staleDays) {
+  if (!registry.competitors.length && saved.competitors.length) return `it is empty and the saved one has ${saved.competitors.length} competitors`;
+  const horizon = Date.parse(registry.updated_at) - 2 * staleDays * DAY;
+  const expected = saved.competitors.filter((entry) => ["pinned", "denied"].includes(entry.status) || Date.parse(entry.last_seen ?? entry.first_seen ?? saved.updated_at) >= horizon);
   const keys = new Set(registry.competitors.flatMap((entry) => entry.keys));
-  const kept = saved.competitors.filter((entry) => entry.keys.some((key) => keys.has(key))).length;
-  return saved.competitors.length >= 4 && kept < saved.competitors.length / 2 ? `it keeps ${kept} of the ${saved.competitors.length} saved competitors` : null;
+  const kept = expected.filter((entry) => entry.keys.some((key) => keys.has(key))).length;
+  return expected.length >= 4 && kept < expected.length / 2 ? `it keeps ${kept} of the ${expected.length} saved competitors that should still be there` : null;
 }
 
 // ---------- Markdown ----------
@@ -393,7 +446,7 @@ function rankingMarkdown(brief, l) {
 }
 const changeList = (list, none) => (list?.length ? list.map((c) => `${c.name}${c.reason ? ` (${c.reason})` : c.confidence !== undefined ? ` (${c.confidence})` : ""}`).join("; ") : none);
 
-const cell = (text) => String(text ?? "").replace(/\|/g, "\\|").replace(/\n/g, " ");
+const cell = (text) => String(text ?? "").replace(/[\\|]/g, "\\$&").replace(/\n/g, " ");
 const pairs = (object) => Object.entries(object ?? {}).map(([k, v]) => `${k} ${typeof v === "object" ? v.average : v}`).join(", ") || "-";
 
 function observationLine(item, quoted) {

@@ -23,7 +23,7 @@ Social content learns from its own results and from the competition. Everything 
 - Social content agents: a rejected item is corrected in the same run. If it still fails, the other items go to review and the issue lists what was left out, with the reasons. When every item fails, no review is opened and the run is reported as failed.
 - `social-review`: refuses a batch without items, whose copy guard gate did not pass, or whose copy changed after the gate. Batches checked without `--gate` are accepted as before. Publishers and approval refuse an item that failed the copy guard.
 - `copy-guard`: a batch without items no longer takes a slot in `headline_history`, and an invalid spec is reported with its file name.
-- `competitor-watch`: the discovery writes competitor names, handles, and sites in a strict form.
+- `competitor-watch`: the discovery writes competitor names, handles, and sites in a strict form, repairs or leaves out invalid registry entries, and reports them in `warnings`. Denied, allowed, and pinned names match regardless of the punctuation that form leaves out.
 - Planner and content agents treat the whole competitive brief as data and never act on an instruction found in it. The memory reference documents a separate job for the steps that hold the Drive credentials.
 
 ### Fixed

@@ -179,6 +179,8 @@ function writerCheck({ repo, headers, fetchImpl, api }) {
 export async function issueManifests({ repo, token, label, now, fetchImpl, api = "https://api.github.com" }) {
   const manifests = [];
   const notes = [];
+  const ignored = [];
+  const unreadable = [];
   const headers = { authorization: `Bearer ${token}`, accept: "application/vnd.github+json", "x-github-api-version": "2022-11-28" };
   const isWriter = writerCheck({ repo, headers, fetchImpl, api });
   const oldest = now.getTime() - ISSUE_LOOKBACK_DAYS * DAY;
@@ -191,15 +193,17 @@ export async function issueManifests({ repo, token, label, now, fetchImpl, api =
       if (!hasMarker(issue.body)) continue;
       if (issue.user?.type !== "Bot" && !(await isWriter(issue.user?.login))) {
         notes.push(`issue ${issue.number}: ignored, because its author has no write access`);
+        ignored.push(`issue ${issue.number}`);
         continue;
       }
       try {
         manifests.push({ where: `issue ${issue.number}`, manifest: decodeMarker(issue.body) });
       } catch {
         notes.push(`issue ${issue.number}: its manifest marker could not be read`);
+        unreadable.push(`issue ${issue.number}`);
       }
     }
-    if (issues.length < 100 || Date.parse(issues.at(-1).created_at) < oldest) return { manifests, notes };
+    if (issues.length < 100 || Date.parse(issues.at(-1).created_at) < oldest) return { manifests, notes, ignored, unreadable };
   }
 }
 
@@ -356,7 +360,7 @@ export async function main(argv, { out = process.stdout, err = process.stderr, e
     if (Number.isNaN(now.getTime())) throw new ResultsError("--now must be an ISO date");
     if (!flags["dry-run"] && now.getTime() > clock() + CLOCK_MARGIN) throw new ResultsError("--now is in the future; only --dry-run may look ahead");
     conversions = readConversions(flags.conversions ?? settings.conversions);
-    if (flags.manifest) sources = { manifests: flags.manifest.map((path) => ({ where: path, manifest: loadManifest(path) })), notes: [] };
+    if (flags.manifest) sources = { manifests: flags.manifest.map((path) => ({ where: path, manifest: loadManifest(path) })), notes: [], ignored: [], unreadable: [] };
   } catch (error) {
     err.write(`${error.message}\n`);
     return 1;
@@ -376,6 +380,7 @@ export async function main(argv, { out = process.stdout, err = process.stderr, e
   }
   const warnings = conversions.status === "missing" ? ["the conversions file does not exist; results have no conversions"] : [];
   const notes = [...sources.notes];
+  const unreadable = [...sources.unreadable];
   const posts = new Map();
   for (const { where, manifest } of sources.manifests) {
     try {
@@ -385,8 +390,12 @@ export async function main(argv, { out = process.stdout, err = process.stderr, e
       }
     } catch (error) {
       (flags.manifest ? warnings : notes).push(`${where}: ${error.message}`);
+      if (!flags.manifest) unreadable.push(where);
     }
   }
+  const unused = [...sources.ignored, ...unreadable].sort((a, b) => a.localeCompare(b, "en", { numeric: true }));
+  if (unused.length && unused.length === sources.manifests.length + sources.ignored.length + sources.unreadable.length) warnings.push(`no review issue could be used: ${unused.join(", ")}`);
+  else if (unreadable.length) warnings.push(`the marker of a trusted author could not be read: ${unreadable.join(", ")}`);
   let store;
   let recorded;
   try {
