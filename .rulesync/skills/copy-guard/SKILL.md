@@ -18,7 +18,7 @@ Copy passes when the checker reports no errors and the review finds no pattern l
 
 - **Target**: a batch manifest (checks every item's final text, title, alt text, first comment, and the text drawn in its media: the cards or video spec named in `spec`) or a text file or stdin.
 - **Language**: the manifest's `language`, `--lang`, or the profile's; `pt-BR` and `en` have rules, other languages get only the universal ones.
-- **Profile**: default `docs/ai/social-content.md`; its `copy_guard` parameters add forbidden patterns, disable rules, cap hashtags and emoji, and list extra `allowed_numbers`. Its Offer, Allowed claims, and Calendar hooks sections (and `calendar_hooks`) are the numbers the copy may use.
+- **Profile**: default `docs/ai/social-content.md`; its `copy_guard` parameters add forbidden patterns, disable rules, cap hashtags and emoji, list extra `allowed_numbers`, and set `max_corrections` (0 to 10, default 3). Its Offer, Allowed claims, and Calendar hooks sections (and `calendar_hooks`) are the numbers the copy may use.
 
 ## 1. Mechanical check
 
@@ -35,12 +35,35 @@ Read the text once more against [references/patterns.md](references/patterns.md)
 
 ## 3. Fix and repeat
 
-Rewrite only the flagged sentences, keep the meaning and every sourced fact, and keep the project's voice from the profile. Run step 1 again until it exits 0 and step 2 finds nothing. When the guard runs inside an agent, the manifest is written only after this passes.
+Rewrite only the flagged sentences, keep the meaning and every sourced fact, and keep the project's voice from the profile. When the text is drawn in the media, change the spec and render it again. Run step 1 again until it exits 0 and step 2 finds nothing.
+
+## Gate a batch
+
+For a batch that goes to review, run step 1 as a gate. It applies the same rules, limits the corrections, and leaves out what still fails, so one bad item does not lose the batch:
+
+```bash
+node <skill-dir>/scripts/copy-guard.mjs --manifest <batch-dir>/manifest.json --profile docs/ai/social-content.md --gate [--review <findings.json>] [--max-corrections <n>]
+```
+
+| Exit | Meaning | Next |
+|---|---|---|
+| 0 | every item left in `items` passes | do step 2, then the review |
+| 1 | the `CORRECT` items were rejected | correct all of them now (step 3), then run the gate again |
+| 3 | every item failed | stop: report a failure, open no review |
+
+- Each run uses one attempt of every item it rejects, so correct before running it again; use step 1 without `--gate` to look without counting.
+- An item gets `max_corrections` corrections. Rejected again after the last one, it moves from `items` to `failed_items` in the manifest, and the gate goes on with the others.
+- Patterns found in step 2 go through the gate too: write them as `[{"item": "<id>", "rule": "<pattern-name>", "reason": "<why>", "excerpt": "<quote>"}]` and pass the file once with `--review`. After correcting, run the gate without it, repeat step 2 on the corrected items, and pass only what that new review finds.
+- Never raise the limit, disable a rule, or edit `failed_items` or `copy-guard.json` to get an item through.
+- An adjust run can bring a failed item back: `copy-guard.mjs --manifest <manifest> --restore <id>` returns its draft to `items`. Correct it, render its media when missing, and run the gate; the review is refused until the gate passes.
+
+The result is in `<batch-dir>/copy-guard.json`, for automation: `{schema: "social-copy-guard-report/v1", status: "passed" | "correcting" | "failed", platform, batch_id, max_corrections, passed: [<id>], rejected: [{id, corrections_left, failures}], failed_items: [{id, type, date, corrections, at, failures}], attempts}`, where `failures` is `[{where, rule, reason, excerpt}]` and `rule` is a stable id for the checker's rules.
 
 ## Output
 
 ```text
 Copy guard: <PASS | FAIL>
+Left out: <id: rule and reason>   (gate only, or "none")
 Checker: <n> error(s), <n> warning(s) kept (<rule: why>)
 Review: <item>: <pattern> "<quote>" -> <fix>   (or "no patterns")
 ```
