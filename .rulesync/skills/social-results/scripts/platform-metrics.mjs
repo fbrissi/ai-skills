@@ -2,7 +2,7 @@
 // refreshed, rotated, or written here, because the publishing jobs own them. Endpoints, metric names, and scopes:
 // references/platform-metrics.md.
 
-/** Metrics of a reading. A metric the API does not return stays null, never zero (one documented exception: LinkedIn). */
+/** Metrics of a reading. A metric the API does not return stays null, never zero. */
 export const METRICS = ["views", "impressions", "likes", "comments", "shares", "reposts", "quotes", "saves", "link_clicks", "clicks"];
 const TIMEOUT_MS = 30000;
 const DAY = 86400000;
@@ -183,22 +183,23 @@ async function readYouTube(posts, ctx) {
   return results;
 }
 
-const LINKEDIN_NOTHING = { impressionCount: 0, likeCount: 0, commentCount: 0, shareCount: 0, clickCount: 0 };
-
 async function readLinkedIn(posts, ctx) {
   const { env } = ctx;
   const organization = encodeURIComponent(`urn:li:organization:${env.LINKEDIN_ORGANIZATION_ID}`);
   const results = new Map();
   for (const [urnType, param] of [["share", "shares"], ["ugcPost", "ugcPosts"]]) {
     const ofType = posts.filter((post) => post.post_id.startsWith(`urn:li:${urnType}:`));
-    for (const [id, result] of await grouped(ofType, 20, ctx, async (group) => {
+    for (const [id, result] of await grouped(ofType, 10, ctx, async (group) => {
       const url = `https://api.linkedin.com/rest/organizationalEntityShareStatistics?q=organizationalEntity&organizationalEntity=${organization}&${param}=List(${group.map((post) => encodeURIComponent(post.post_id)).join(",")})`;
       const body = await getJson(ctx, url, { token: env.LINKEDIN_ACCESS_TOKEN, headers: { "linkedin-version": env.LINKEDIN_API_VERSION || "202610", "x-restli-protocol-version": "2.0.0" }, label: "linkedin share statistics" });
       if (!Array.isArray(body.elements)) throw new ReadError("linkedin share statistics: the answer has no list of elements");
+      const asked = new Set(group.map((post) => post.post_id));
+      if (body.elements.some((entry) => !asked.has(entry?.[urnType]))) throw new ReadError(`linkedin share statistics: the answer is not about the requested ${param}`);
       const found = new Map(body.elements.map((entry) => [entry[urnType], entry.totalShareStatistics ?? {}]));
       return group.map((post) => {
-        // Documented: posts without actions or impressions are left out of the list, and count as 0 for every statistic.
-        const stats = found.has(post.post_id) ? found.get(post.post_id) : LINKEDIN_NOTHING;
+        const stats = found.get(post.post_id);
+        // LinkedIn says such a post counts as 0, but a deleted post or a wrong organization would look the same.
+        if (!stats) return [post.id, { error: `${post.id}: the answer does not mention this post (no activity yet, deleted, or of another organization)` }];
         return [post.id, reading(ctx, post.id, { impressions: stats.impressionCount, likes: stats.likeCount, comments: stats.commentCount, shares: stats.shareCount, clicks: stats.clickCount })];
       });
     })) results.set(id, result);

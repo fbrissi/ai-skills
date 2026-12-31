@@ -90,7 +90,6 @@ test("every platform: documented requests, metrics by name, and null for what th
     "youtube:yt-short": { ...nulls, views: 1200, likes: 80 },
     "linkedin:li-post": { ...nulls, impressions: 5287, likes: 14, comments: 24, shares: 5, clicks: 78 },
     "linkedin:li-video": { ...nulls, impressions: 40, comments: 0, shares: 0, clicks: 3 },
-    "linkedin:li-quiet": { ...nulls, impressions: 0, likes: 0, comments: 0, shares: 0, clicks: 0 },
     "x:x-post": { ...nulls, impressions: 300, likes: 9, comments: 1, reposts: 2, quotes: 0, saves: 4 },
     "threads:th-post": { ...nulls, views: 60, likes: 5, comments: 2, shares: 3, reposts: 1, quotes: 0 },
   });
@@ -99,7 +98,7 @@ test("every platform: documented requests, metrics by name, and null for what th
   assert.deepEqual(result.paid, { x: { posts_read: 1 } });
   assert.ok(calls.every(({ method, url }) => method === "GET" && !/oauth|refresh_token|refresh_access/.test(url)), "platforms get GET requests only, and no token is refreshed");
   assert.ok(calls.some(({ url }) => url.includes("shares=List(urn%3Ali%3Ashare%3A1,urn%3Ali%3Ashare%3A3)")));
-  assert.equal(drive.json("Acme/memory/own-results/2026-W46.json").items.length, 9);
+  assert.equal(drive.json("Acme/memory/own-results/2026-W46.json").items.length, 8);
 });
 
 test("optional owner tokens add YouTube shares and X link clicks; a refused one only leaves null", async () => {
@@ -365,16 +364,6 @@ test("an answer without any metric is not a reading, and a missing metric is rep
   assert.match(analytics.result.warnings.join(), /has no shares/);
 });
 
-test("LinkedIn posts absent from a successful answer count as zero; a refused request never does", async () => {
-  const data = batch("linkedin", [post("quiet", "post", "urn:li:share:3")]);
-  const { result } = await run([data], { env: TOKENS, routes: [["shares=", { elements: [] }]] });
-  assert.deepEqual([result.status, result.results[0].metrics], ["ok", { ...nulls, impressions: 0, likes: 0, comments: 0, shares: 0, clicks: 0 }]);
-  const odd = await run([data], { env: TOKENS, routes: [["shares=", {}]] });
-  assert.deepEqual([odd.result.results, odd.result.failed.length], [[], 1], "an answer without a list of elements is not a success");
-  const down = await run([data], { env: TOKENS, routes: [["shares=", () => json({}, 500)]] });
-  assert.deepEqual([down.result.results, down.result.failed.length], [[], 1]);
-});
-
 test("a reading whose window closed is reported as missed for two weeks, then no more", async () => {
   const data = batch("instagram", [post("a", "photo", "1"), post("story", "story", "2")]);
   const at = async (days, drive) => (await run([data, batch("x", [post("off", "post", "3")])], { env: TOKENS, drive, now: after(days), args: ["--dry-run"] })).result.missed;
@@ -413,4 +402,22 @@ test("the YouTube key goes in a header, and a refused Analytics token names both
   assert.equal(calls[0].headers["x-goog-api-key"], "SECRET-YT");
   assert.ok(calls.every(({ url }) => !url.includes("SECRET-")));
   assert.match(result.warnings.join(), /yt-analytics\.readonly and youtube\.readonly/);
+});
+
+test("a LinkedIn answer that does not mention a post is a failed reading, never zeros", async () => {
+  const stats = { impressionCount: 9, likeCount: 1, commentCount: 0, shareCount: 0, clickCount: 2 };
+  const data = batch("linkedin", [post("known", "post", "urn:li:share:1"), post("absent", "post", "urn:li:share:3")]);
+  const read = async (body, manifests = [data]) => run(manifests, { env: TOKENS, routes: [["organizationalEntityShareStatistics", body]] });
+  const { result, drive } = await read({ elements: [{ share: "urn:li:share:1", totalShareStatistics: stats }] });
+  assert.deepEqual([result.results.map(({ id }) => id), result.failed.map(({ id }) => id)], [["linkedin:known"], ["linkedin:absent"]]);
+  assert.match(result.failed[0].reason, /does not mention this post/);
+  assert.equal(drive.json("Acme/memory/own-results/2026-W46.json").items.length, 1);
+  const aggregate = { organizationalEntity: "urn:li:organization:55", totalShareStatistics: stats };
+  for (const elements of [[], undefined, [aggregate], [{ share: "urn:li:share:1", totalShareStatistics: stats }, { share: "urn:li:share:99", totalShareStatistics: stats }], [null]]) {
+    const { result: bad } = await read({ elements });
+    assert.deepEqual([bad.results, bad.failed.length], [[], 2], JSON.stringify(elements));
+  }
+  const many = batch("linkedin", Array.from({ length: 11 }, (_, index) => post(`p${index}`, "post", `urn:li:share:${index + 1}`)));
+  const { calls, result: all } = await read((url) => ({ elements: url.search.match(/share%3A\d+/g).map((urn) => ({ share: `urn:li:${urn.replace("%3A", ":")}`, totalShareStatistics: stats })) }), [many]);
+  assert.deepEqual([calls.length, all.results.length, all.status], [2, 11, "ok"]);
 });
