@@ -451,3 +451,16 @@ test("notes hold what nobody has to act on; only actionable problems make a run 
   assert.deepEqual([main.result.status, main.result.notes, main.result.warnings.length], ["partial", [], 1]);
   assert.match(main.result.warnings[0], /no views/);
 });
+
+test("an invalid YouTube key skips the platform, and any other 400 does not", async () => {
+  const data = batch("youtube", [post("a", "short", "abcdefghijk")]);
+  const read = async (error, env = { YOUTUBE_API_KEY: "SECRET-YT" }) => (await run([data], { env, routes: [["/videos", () => json({ error: { code: 400, ...error } }, 400)]] })).result;
+  for (const error of [{ message: "Bad", details: [{ "@type": "type.googleapis.com/google.rpc.ErrorInfo", reason: "API_KEY_INVALID" }] }, { message: "Bad", errors: [{ reason: "keyInvalid" }] }, { message: "API key not valid. Please pass a valid API key." }]) {
+    const result = await read(error);
+    assert.deepEqual([result.skipped_platforms.map(({ platform }) => platform), result.failed, result.status], [["youtube"], [], "partial"], JSON.stringify(error));
+    assert.ok(result.skipped_platforms[0].needs.includes("YOUTUBE_API_KEY"));
+  }
+  assert.ok((await read({ errors: [{ reason: "keyInvalid" }] }, { GOOGLE_API_KEY: "SECRET-G" })).skipped_platforms[0].needs.includes("GOOGLE_API_KEY"));
+  const other = await read({ message: "Invalid id", errors: [{ reason: "badRequest" }] });
+  assert.deepEqual([other.skipped_platforms, other.failed.length], [[], 1]);
+});

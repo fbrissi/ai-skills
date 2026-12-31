@@ -49,8 +49,9 @@ const META_RATE_CODES = [4, 17, 32, 613, 80001, 80002];
 
 function errorKind(status, body, meta) {
   const error = body?.error ?? {};
-  const reasons = (Array.isArray(error.errors) ? error.errors : []).map((entry) => entry.reason);
+  const reasons = [error.errors, error.details].flatMap((list) => (Array.isArray(list) ? list : [])).map((entry) => entry?.reason);
   if (status === 429 || (meta && META_RATE_CODES.includes(error.code)) || reasons.some((reason) => /quota|rateLimit/i.test(reason))) return "rate";
+  if (reasons.some((reason) => ["API_KEY_INVALID", "keyInvalid"].includes(reason)) || /^API key not valid/.test(error.message ?? "")) return "token";
   if (meta && error.code === 190) return "token";
   if (meta && (error.code === 10 || (error.code >= 200 && error.code <= 299))) return "scope";
   return { 401: "token", 403: "scope" }[status] ?? "request";
@@ -255,6 +256,9 @@ export const missingCredentials = (platform, env) => PLATFORMS[platform].credent
 
 /** The scopes the posts due need. */
 export const scopesOf = (platform, posts) => [...PLATFORMS[platform].scopes, ...(posts.some((post) => post.format === "reel") ? PLATFORMS[platform].reelScopes ?? [] : [])];
+
+/** The variables whose credential a platform refused: the ones in use, without the ids. */
+export const usedCredentials = (platform, env) => PLATFORMS[platform].credentials.map((names) => names.find((name) => env[name])).filter((name) => name && !name.endsWith("_ID"));
 
 /** Every credential value of the environment, so no error message can carry one. */
 export const secretsOf = (env) => ["FACEBOOK_PAGE_ACCESS_TOKEN", "YOUTUBE_API_KEY", "GOOGLE_API_KEY", "YOUTUBE_ANALYTICS_ACCESS_TOKEN", "LINKEDIN_ACCESS_TOKEN", "X_ACCESS_TOKEN", "X_BEARER_TOKEN", "THREADS_ACCESS_TOKEN", "GH_TOKEN", "GITHUB_TOKEN"].map((name) => env[name]).filter(Boolean);

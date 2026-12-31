@@ -13,7 +13,7 @@
 // 3 the review issues or the memory could not be read, or the memory could not be written.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
-import { missingCredentials, PLATFORMS, ReadError, scopesOf, secretsOf } from "./platform-metrics.mjs";
+import { missingCredentials, PLATFORMS, ReadError, scopesOf, secretsOf, usedCredentials } from "./platform-metrics.mjs";
 import { itemLearnings } from "./social-learned.mjs";
 import { isMain, isPublished, loadManifest, readProfileConfig } from "./social-manifest.mjs";
 import { decodeMarker } from "./social-marker.mjs";
@@ -225,7 +225,8 @@ async function readPlatform(platform, posts, { env, fetchImpl, now, paidReads })
   const anyRead = [...results.values()].some((result) => result.metrics);
   const refused = [...results].filter(([, { kind }]) => kind === "token" || (kind === "scope" && !anyRead));
   for (const [id] of refused) results.delete(id);
-  return { results, scopes, warnings: ctx.warnings, notes: ctx.notes, paid: ctx.paid, skipped: refused.length ? skip(`credential or scope refused: ${refused[0][1].error}`, scopes, refused.length) : null };
+  const needs = refused.some(([, { kind }]) => kind === "token") ? [...usedCredentials(platform, env), ...scopes] : scopes;
+  return { results, scopes, warnings: ctx.warnings, notes: ctx.notes, paid: ctx.paid, skipped: refused.length ? skip(`credential or scope refused: ${refused[0][1].error}`, needs, refused.length) : null };
 }
 
 /** Lift over the median of the same platform and format, among readings of the same age. */
