@@ -519,6 +519,15 @@ async function eachPart(parts, failure) {
   return { status, parts: results, warnings: Object.entries(results).flatMap(([name, { reason, warnings = [] }]) => [...(reason ? [reason] : []), ...warnings].map((line) => `${name}: ${line}`)) };
 }
 
+/** What a summary may show of a brief: taken from the checked brief only. */
+const summaryOf = (brief, week) => ({
+  week,
+  competitors: brief.competitors.map((entry) => entry.name),
+  items: brief.competitors.reduce((sum, entry) => sum + entry.observations.length, brief.unattributed.length),
+  added: (brief.discovery?.added ?? []).map((entry) => entry.name),
+  patterns: brief.patterns.map(({ pattern, evidence }) => ({ pattern, evidence })),
+});
+
 /** Saves the brief that `publishedBrief` lets through, never the agent's Markdown: it is rendered here. */
 async function pushBrief(store, paths, limits, timeZone) {
   const [{ json }] = paths.briefs;
@@ -526,17 +535,18 @@ async function pushBrief(store, paths, limits, timeZone) {
   if (source === null) return { status: "missing", reason: `no brief to save: ${json} does not exist` };
   const { brief, warnings } = publishedBrief(parse(source, (doc) => briefErrors(doc, limits), json), limits, rankItems);
   const week = weekOf(new Date(brief.window.until), timeZone);
+  const published = summaryOf(brief, week);
   const saved = await store.read("", "brief.json", briefErrors);
   await store.read("competitors", `${week}.brief.json`, briefErrors);
   const later = saved && Date.parse(saved.generated_at) > Date.parse(brief.generated_at);
-  if (later && isPast(saved.generated_at, limits.now)) return { status: "conflict", reason: `the memory has a newer brief (${saved.generated_at}), which was kept`, warnings };
+  if (later && isPast(saved.generated_at, limits.now)) return { status: "conflict", reason: `the memory has a newer brief (${saved.generated_at}), which was kept`, published, warnings };
   if (later) warnings.push("replaced a saved brief dated in the future");
   const text = briefMarkdown(brief, { bounded: true });
   // The current JSON goes last: it is the file that pull reads.
   const files = [["competitors", `${week}.brief.md`, text], ["competitors", `${week}.brief.json`, brief], ["", "brief.md", text], ["", "brief.json", brief]];
   let changed = false;
   for (const [folder, name, doc] of files) changed = (await store.write(folder, name, doc)) || changed;
-  return { status: written(changed), files: files.map(([folder, name]) => [folder, name].filter(Boolean).join("/")), warnings };
+  return { status: written(changed), files: files.map(([folder, name]) => [folder, name].filter(Boolean).join("/")), published, warnings };
 }
 
 /** Saved only over the registry it continues, and never when most of what was known is gone. */

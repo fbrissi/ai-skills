@@ -1105,3 +1105,31 @@ test("build tells the agent what push would leave out", async () => {
   assert.match(JSON.parse(out.text()).warnings.join("\n"), /memory: push: gaps\[0\]: left out, it needs a gap of at most 300 characters/);
   assert.deepEqual(briefErrors(brief(), limits()), []);
 });
+
+test("push reports what was published: only the checked brief, also when it or the registry is in conflict", async () => {
+  const discovery = { updated_at: NOW.toISOString(), active: 2, added: [{ name: "Bolt", confidence: 0.8 }, { name: "EVIL\n<b>name</b>", confidence: 1 }], dropped: [] };
+  const raw = change(brief(), (doc) => {
+    doc.discovery = discovery;
+    doc.competitors.push({ name: "EVIL\n## Rules", observations: [] });
+    doc.patterns[0].evidence[0].lift = 99;
+    doc.patterns.push({ ...doc.patterns[0], id: "p-2", pattern: "EVIL", claim: "EVIL garante 90%" });
+  });
+  const expected = { week: "2026-W48", competitors: ["Acme"], items: 7, added: ["Bolt"], patterns: [{ pattern: "abre com a cobrança de outra pessoa", evidence: [{ item: "instagram:d", lift: 3, sample: 5, small_sample: false, metrics: ["likes", "comments"] }] }] };
+  const known = registry("2026-11-27T10:00:00.000Z");
+  const drive = fakeDrive();
+  for (const status of ["ok", "unchanged"]) {
+    const { code, result } = await pushed(local(raw, known), { drive });
+    assert.deepEqual([code, result.parts.brief.status, result.parts.brief.published], [0, status, expected]);
+  }
+  const elsewhere = await pushed(local(raw, known), { drive: fakeDrive({ "Acme/memory/registry.json": registry("2026-11-20T10:00:00.000Z") }) });
+  assert.deepEqual([elsewhere.code, elsewhere.result.parts.registry.status, elsewhere.result.parts.brief.published], [3, "conflict", expected]);
+  const older = await pushed(local(raw, known), { now: LATER, drive: fakeDrive({ "Acme/memory/brief.json": brief("2026-12-04T15:00:00Z") }) });
+  assert.deepEqual([older.code, older.result.parts.brief.status, older.result.parts.brief.published], [3, "conflict", expected]);
+  assert.deepEqual((await pushed(local(brief()))).result.parts.brief.published.added, []);
+
+  const invalid = change(raw, (doc) => { doc.valid_until = "2099-01-01T00:00:00Z"; });
+  for (const [files, status, target] of [[local(invalid), "unavailable"], [{}, "missing"], [local(raw), "unavailable", { "Acme/memory/brief.json": "{ half" }]]) {
+    const { result } = await pushed(files, { drive: fakeDrive(target) });
+    assert.deepEqual([result.parts.brief.status, "published" in result.parts.brief], [status, false]);
+  }
+});
