@@ -13,7 +13,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { BlockList, isIP } from "node:net";
 import { dirname, join } from "node:path";
 import { cleanEntry, cleanHistory, cleanName, isCleanEntry, nameKey, savableEntries } from "./competitive-brief.mjs";
-import { excerpt, getJson, hostOf, isMain, listMatches, localDate, norm, qs, readProfile, watchConfig, DEFAULT_GRAPH_VERSION } from "./competitor-watch.mjs";
+import { excerpt, getJson, hostOf, isMain, listMatches, localDate, norm, qs, readProfile, watchConfig, watchedPins, DEFAULT_GRAPH_VERSION } from "./competitor-watch.mjs";
 
 const DAY = 86400000;
 const USER_AGENT = "ai-skills-competitor-watch/1 (public pages only)";
@@ -471,6 +471,12 @@ export function scoreCandidate(entry, { config, terms, now }) {
   return { signals, score };
 }
 
+/** Whether the deny list covers an entry: one with the name of a watched pin only when the names are written the same. */
+function isDenied(config, entry) {
+  const pinned = watchedPins(config).some((c) => nameKey(c.name) === nameKey(entry.name));
+  return listMatches(config.deny, entry, pinned ? norm : nameKey);
+}
+
 /**
  * Merges this run's candidates into the registry, rescores every entry, and decides its status: denied (deny list),
  * pinned (a profile competitor), active (score at or above threshold, or on the allow list; an active entry stays
@@ -514,7 +520,7 @@ export function updateRegistry(previous, found, { config, claims, now }) {
     const pinned = entry.keys.some((k) => pinnedKeys.has(k)) || config.competitors.some((c) => nameKey(c.name) === nameKey(entry.name) || (c.site && entry.domain && hostOf(c.site) === entry.domain) || Object.entries(c.handles ?? {}).some(([n, h]) => entry.keys.includes(`${n}:${norm(String(h).replace(/^@/, ""))}`)));
     let status;
     let reason = null;
-    if (listMatches(config.deny, entry)) [status, reason] = ["denied", "deny list"];
+    if (isDenied(config, entry)) [status, reason] = ["denied", "deny list"];
     else if (pinned) status = "pinned";
     else if (lastSeen < horizon) [status, reason] = [wasActive ? "dropped" : "candidate", `not seen for ${d.stale_days} days`];
     else if (listMatches(config.allow, entry) || wasActive || (entry.score >= d.threshold && new Set(entry.evidence.map((e) => e.source)).size >= d.min_sources)) status = entry.score >= d.drop_below || listMatches(config.allow, entry) ? "active" : "dropped";
@@ -565,7 +571,7 @@ export async function discover(config, { claims, env = process.env, fetchImpl = 
       status[name] = { status: "error", count: 0, errors: [error.message] };
     }
   }
-  found = mergeCandidates(found).filter((c) => !listMatches(config.deny, c));
+  found = mergeCandidates(found).filter((c) => !isDenied(config, c));
   const site = { status: config.discovery.fetch_sites ? "ok" : "skipped", reason: config.discovery.fetch_sites ? null : "discovery.fetch_sites is false", count: 0, errors: [] };
   if (config.discovery.fetch_sites) {
     const terms = nicheTerms(config, claims);

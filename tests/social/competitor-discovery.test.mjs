@@ -417,6 +417,19 @@ test("Q1: denied and pinned names match whatever punctuation the registry leaves
   assert.equal(updateRegistry(null, [page("Shop", 1, { domain: "my_shop.example" })], { config: odd, claims: CLAIMS, now: NOW }).registry.competitors[0].status, "denied");
 });
 
+test("a deny hides a pin only when both are written the same, and discovery agrees", async () => {
+  for (const [deny, name, watched] of [["C#", "C", true], ["Acme?", "Acme", true], ["Acme (BR)", "Acme (BR)", false], ["acme (br)", "Acme (BR)", false]]) {
+    const cfg = watchConfig(params({ deny: [deny], competitors: [{ name }] }));
+    assert.deepEqual(effectiveCompetitors(cfg, null).map((entry) => entry.name), watched ? [name] : [], deny);
+    const sources = { web: async () => ({ candidates: [page(name, 1)] }) };
+    const { registry } = await discover({ ...cfg, discovery: { ...cfg.discovery, fetch_sites: false } }, { claims: CLAIMS, env: {}, now: NOW, sources });
+    assert.deepEqual(registry.competitors.map((entry) => entry.status), watched ? ["pinned"] : [], deny);
+    assert.equal(updateRegistry(null, [page(name, 1)], { config: cfg, claims: CLAIMS, now: NOW }).registry.competitors[0].status, watched ? "pinned" : "denied", deny);
+    const other = updateRegistry(null, [page(deny, 2)], { config: cfg, claims: CLAIMS, now: NOW }).registry;
+    assert.deepEqual(effectiveCompetitors(cfg, other).filter((entry) => entry.origin === "discovered"), [], deny);
+  }
+});
+
 test("Q2: 40 weekly runs never look like a loss, nor does a watch paused for 18 weeks; a real loss still does", () => {
   const cfg = config();
   const week = 7 * 86400000;
