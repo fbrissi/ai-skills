@@ -69,7 +69,7 @@ The competitor watch reads the project's social profile (`docs/ai/social-content
 
 ## Memory and ranking
 
-Set `social_memory` at the top level of the Parameters (its fields are in [social-profile-template.md](social-profile-template.md)) to rank the pieces against each competitor's own median and keep what worked between runs. The ranking classifies pieces by the profile's `pains` and `story.structures`, so list them. Without `social_memory` the watch works as described above.
+Set `social_memory` at the top level of the Parameters (its fields are in [social-profile-template.md](social-profile-template.md)) to rank the pieces against each competitor's own median and keep what worked, the latest brief, and the competitor registry between runs. The ranking classifies pieces by the profile's `pains` and `story.structures`, so list them. Without `social_memory` the watch works as described above.
 
 ## Environment
 

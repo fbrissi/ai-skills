@@ -38,7 +38,7 @@ node <skill-dir>/scripts/collect-results.mjs --profile docs/ai/social-content.md
 | `--now <ISO>` | the time of the run |
 | `--dry-run` | lists what is due and calls no platform |
 
-A post is due from day 7 to day 20 and again from day 28 to day 41, once in each window, so a failed reading is tried again by the next weekly run. An answer without any metric is a failed reading too. A reading whose window closed is listed in `missed` for two weeks. So a weekly job reports each one about twice, and stays `partial` meanwhile, although it can no longer be read; and one that closed more than two weeks before a run is never listed, so a job that was off for longer does not show everything it missed. Then the script records the week in the memory and rebuilds the learnings, which use the 7-day reading; the 28-day one is kept for reporting only.
+A post is due from day 7 to day 20 and again from day 28 to day 41, once in each window, so a failed reading is tried again by the next weekly run. An answer without any metric is a failed reading too. A reading whose window closed is listed in `missed` for two weeks. So a weekly job reports each one about twice, and stays `partial` meanwhile, although it can no longer be read; and one that closed more than two weeks before a run is never listed, so a job that was off for longer does not show everything it missed. Then the script records the week in the memory and rebuilds the learnings, which use the 7-day reading (the 28-day one is kept for reporting, and counts only for a post that has no other).
 
 ## Result
 
