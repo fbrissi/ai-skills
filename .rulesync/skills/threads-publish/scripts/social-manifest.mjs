@@ -8,7 +8,7 @@
 //   social-manifest.mjs text <manifest.json> [--item <id>]
 //   social-manifest.mjs config <profile.md> [--platform <name>] [--key <dotted.path>]
 import { execFileSync } from "node:child_process";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, realpathSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { dirname, extname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -564,6 +564,19 @@ export const GUARD_REPORT = "copy-guard.json";
 export function failedItemErrors(manifest) {
   const ids = new Set((manifest.items ?? []).map((item) => item.id));
   return (manifest.failed_items ?? []).filter((entry) => ids.has(entry.id)).map((entry) => `failed_items: ${entry.id} failed the copy guard and is also in items`);
+}
+
+/**
+ * SHA-256 of what the copy guard checks: every item's texts, the flags its rules depend on, and its spec file. Leaves
+ * out what later steps write (drive, media sizes, review, usage, state), so only a change of the copy changes it.
+ */
+export function guardedCopyHash(manifest, manifestDir) {
+  const specHash = (item) => {
+    const path = item.spec ? resolveMediaPath(manifestDir, item.spec) : null;
+    return path && existsSync(path) ? createHash("sha256").update(readFileSync(path)).digest("hex") : null;
+  };
+  const items = manifest.items.map((item) => [item.id, item.type, item.scheduled === true, item.title ?? null, composeText(item, manifest.platform, manifest.language), replyText(item, manifest.platform), item.options?.first_comment ?? null, item.credits ?? null, (item.media ?? []).map((media) => media.alt ?? null), item.spec ?? null, specHash(item)]);
+  return createHash("sha256").update(JSON.stringify([manifest.platform, manifest.language, items])).digest("hex");
 }
 
 /** Errors when the batch is not approved at its current revision. */

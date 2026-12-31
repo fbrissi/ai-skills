@@ -49,15 +49,18 @@ node <skill-dir>/scripts/copy-guard.mjs --manifest <batch-dir>/manifest.json --p
 |---|---|---|
 | 0 | every item left in `items` passes | do step 2, then the review |
 | 1 | the `CORRECT` items were rejected | correct all of them now (step 3), then run the gate again |
+| 2 | operational error: manifest, profile, findings file, flag, or an error that names no item | stop and report the message; do not retry |
 | 3 | every item failed | stop: report a failure, open no review |
 
 - Each run uses one attempt of every item it rejects, so correct before running it again; use step 1 without `--gate` to look without counting.
 - An item gets `max_corrections` corrections. Rejected again after the last one, it moves from `items` to `failed_items` in the manifest, and the gate goes on with the others.
 - Patterns found in step 2 go through the gate too: write them as `[{"item": "<id>", "rule": "<pattern-name>", "reason": "<why>", "excerpt": "<quote>"}]` and pass the file once with `--review`. After correcting, run the gate without it, repeat step 2 on the corrected items, and pass only what that new review finds.
 - Never raise the limit, disable a rule, or edit `failed_items` or `copy-guard.json` to get an item through.
-- An adjust run can bring a failed item back: `copy-guard.mjs --manifest <manifest> --restore <id>` returns its draft to `items`. Correct it, render its media when missing, and run the gate; the review is refused until the gate passes.
+- An adjust run can bring a failed item back: `copy-guard.mjs --manifest <manifest> --restore <id>` returns its draft to `items`. The batch's approval returns to pending. Correct the item, render its media when missing, and run the gate; the review is refused until the gate passes.
+- Copy or specs changed after the gate passed need a new gate: the review compares them with `content_sha256`.
+- Recover a batch in which every item failed (`items: []`): `--restore` the items to work on and run the gate, or, when it has no review issue, delete or move its directory and generate it again.
 
-The result is in `<batch-dir>/copy-guard.json`, for automation: `{schema: "social-copy-guard-report/v1", status: "passed" | "correcting" | "failed", platform, batch_id, max_corrections, passed: [<id>], rejected: [{id, corrections_left, failures}], failed_items: [{id, type, date, corrections, at, failures}], attempts}`, where `failures` is `[{where, rule, reason, excerpt}]` and `rule` is a stable id for the checker's rules.
+The result is in `<batch-dir>/copy-guard.json`, for automation: `{schema: "social-copy-guard-report/v1", status: "passed" | "correcting" | "failed", platform, batch_id, max_corrections, passed: [<id>], rejected: [{id, corrections_left, failures}], failed_items: [{id, type, date, corrections, at, failures}], attempts, content_sha256, error}`, where `failures` is `[{where, rule, reason, excerpt}]` and `rule` is a stable id for the checker's rules. `content_sha256` identifies the checked copy. `error` is there only after an exit 2, with `status: "correcting"`.
 
 ## Output
 
