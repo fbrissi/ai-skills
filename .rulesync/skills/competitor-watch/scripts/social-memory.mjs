@@ -104,7 +104,8 @@ export const ageShare = (days) => 1 - 2 ** (-Math.max(days, MIN_AGE_DAYS) / HALF
  * Lift of each item over the median of the same account, network, and format, in item order: {id, lift, sample,
  * small_sample, metrics} or {id, lift: null, reason}. Each metric is divided by the share expected at the item's age
  * and compared only among the items that have it; the lift is the median of those ratios. Items without metrics, a
- * publication date, or an account are never ranked. Items with a `week` (of publication) are compared with those less than `weeks` away.
+ * publication date, or an account are never ranked. Items with `reading_days` were all read at that age, so they are
+ * compared only with each other and without the age correction. Items with a `week` (of publication) are compared with those less than `weeks` away.
  */
 export function rankItems(items, { weeks = Infinity } = {}) {
   const reasonOf = (item) => {
@@ -116,10 +117,10 @@ export function rankItems(items, { weeks = Infinity } = {}) {
   const entries = items.map((item) => {
     const entry = { item, reason: reasonOf(item) };
     if (entry.reason) return entry;
-    const share = ageShare((Date.parse(item.measured_at) - Date.parse(item.published_at)) / DAY);
+    const share = item.reading_days ? 1 : ageShare((Date.parse(item.measured_at) - Date.parse(item.published_at)) / DAY);
     entry.values = Object.fromEntries(Object.entries(item.metrics).filter(([, value]) => Number.isFinite(value)).map(([name, value]) => [name, value / share]));
     entry.week = weekIndex(item.week);
-    entry.key = JSON.stringify([item.account, item.network, item.format]);
+    entry.key = JSON.stringify([item.account, item.network, item.format, item.reading_days ?? null]);
     groups.set(entry.key, [...(groups.get(entry.key) ?? []), entry]);
     return entry;
   });
@@ -147,6 +148,7 @@ export function itemProblems(item, kind) {
   if (item.published_at != null && !Number.isFinite(Date.parse(item.published_at))) errors.push("published_at must be a date or null");
   if (!isObject(item.metrics) || Object.values(item.metrics).some((value) => value !== null && !(Number.isFinite(value) && value >= 0))) errors.push("metrics must be {<name>: <number 0 or more, or null>}");
   for (const key of LEARNING_TYPES) if (item[key] != null && !(typeof item[key] === "string" && KEBAB.test(item[key]))) errors.push(`${key} must be an id of the profile (at most 64 characters) or null`);
+  if (item.reading_days != null && !(Number.isInteger(item.reading_days) && item.reading_days > 0)) errors.push("reading_days must be a whole number of days, 1 or more");
   if (item.anatomy != null && !isObject(item.anatomy)) errors.push("anatomy must be an object or null");
   return errors;
 }
@@ -206,25 +208,35 @@ function publishedWeek(item, recorded, timeZone) {
  * confirming week, so a learning that keeps being confirmed accumulates and one that expired starts again. The lift is
  * the lower of the medians of those items and of the recent ones (inside `expire_weeks`), so none lives on its history. An item belongs to the week it was published, or first recorded without a date, so
  * measuring an old post again never renews a learning. An item measured in several weeks counts once, with its
- * latest measurement, unless that one lacks a metric the one before had.
+ * latest measurement, unless that one lacks a metric the one before had. Our own posts are read at fixed ages
+ * (`reading_days`): this holds for each age, and the post counts with its reading at the youngest age.
  */
 export function buildLearnings(files, { week, config, timeZone = "UTC" }) {
   const learnings = [];
   const sources = {};
   for (const kind of MEMORY_KINDS) {
     const weekly = files.filter((file) => file.kind === kind && weekIndex(file.week) <= weekIndex(week)).sort((a, b) => a.week.localeCompare(b.week));
+    const known = new Map();
     const latest = new Map();
     for (const file of weekly) for (const item of file.items) {
-      const before = latest.get(item.id);
-      const measured = before && !coversMetrics(item, before) ? before : item;
-      const merged = { ...measured, account: item.account ?? kind, recorded: before?.recorded ?? file.week };
-      for (const key of ["published_at", ...LEARNING_TYPES]) merged[key] = item[key] ?? before?.[key] ?? null;
-      latest.set(item.id, { ...merged, week: publishedWeek(merged, merged.recorded, timeZone) });
+      const reading = kind === "own-results" ? item.reading_days ?? null : null;
+      const before = known.get(item.id);
+      const post = { account: item.account ?? kind, recorded: before?.recorded ?? file.week };
+      for (const key of ["published_at", ...LEARNING_TYPES]) post[key] = item[key] ?? before?.[key] ?? null;
+      known.set(item.id, post);
+      const key = JSON.stringify([item.id, reading]);
+      const measured = latest.get(key);
+      if (!measured || coversMetrics(item, measured)) latest.set(key, { ...item, reading_days: reading });
     }
-    const items = [...latest.values()].sort((a, b) => b.week.localeCompare(a.week) || a.id.localeCompare(b.id));
+    const items = [...latest.values()].map((item) => {
+      const post = known.get(item.id);
+      return { ...item, ...post, week: publishedWeek(post, post.recorded, timeZone) };
+    }).sort((a, b) => b.week.localeCompare(a.week) || a.id.localeCompare(b.id) || a.reading_days - b.reading_days);
     const lifts = rankItems(items, { weeks: config.expire_weeks });
-    const ranked = items.map((item, index) => ({ ...item, ...lifts[index] })).filter((item) => item.lift !== null && !item.small_sample);
-    sources[kind] = { weeks: new Set(weekly.map((file) => file.week)).size, items: items.length, ranked: ranked.length };
+    const youngest = new Map();
+    for (const item of items) if (hasMetrics(item) && !youngest.has(item.id)) youngest.set(item.id, item);
+    const ranked = items.map((item, index) => ({ ...item, ...lifts[index] })).filter((item, index) => youngest.get(item.id) === items[index] && item.lift !== null && !item.small_sample);
+    sources[kind] = { weeks: new Set(weekly.map((file) => file.week)).size, items: known.size, ranked: ranked.length };
     for (const type of LEARNING_TYPES) for (const key of [...new Set(ranked.map((item) => item[type]).filter(Boolean))].sort()) {
       const all = ranked.filter((item) => item[type] === key);
       const confirming = [...new Set(all.map((item) => item.week))].filter((at) => median(all.filter((item) => item.week === at).map((item) => item.lift)) > 1).sort();

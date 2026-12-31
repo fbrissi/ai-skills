@@ -849,3 +849,44 @@ test("two jobs, no Drive credentials for the agents: pull, watch, record, rebuil
   const damaged = await run(["learnings", "--profile", generation.profile, "--out", learned], { env: {}, root: generation.root });
   assert.deepEqual([damaged.code, damaged.result.status, existsSync(learned)], [0, "unavailable", false]);
 });
+
+/** Own posts, 5 a week, read at 7 and at 28 days: `old` does `oldLift` times the crowd until week 8, `fresh` `newLift` from then on. */
+function ownReadings(growth, { oldLift = 1, newLift = 1, weeks = 16 } = {}) {
+  const files = new Map();
+  const add = (offset, item) => files.set(offset, [...(files.get(offset) ?? []), item]);
+  for (let offset = 0; offset < weeks; offset += 1) for (let index = 0; index < 5; index += 1) {
+    const pain = index < 2 ? (offset < 8 ? "old" : "fresh") : null;
+    const likes = 100 * (pain === "old" ? oldLift : pain === "fresh" ? newLift : 1);
+    const published = monday(weekAt(offset));
+    for (const [days, times] of [[7, 1], [28, growth]]) add(offset + days / 7, { ...entry(`facebook:${offset}-${index}`, weekAt(offset), Math.round(likes * times), { pain }), account: undefined, reading_days: days, measured_at: new Date(published + days * DAY).toISOString() });
+  }
+  return [...files].filter(([offset]) => offset < weeks).map(([offset, items]) => weekly(weekAt(offset), items, "own-results"));
+}
+
+test("own results: readings at 7 and at 28 days never mix, whatever the growth between them", () => {
+  for (const growth of [1, 1.5, 2]) {
+    const same = learn(ownReadings(growth), weekAt(15)).learnings;
+    assert.deepEqual(same, [], `identical posts, x${growth}`);
+    const found = Object.fromEntries(learn(ownReadings(growth, { newLift: 1.4 }), weekAt(15)).learnings.map((entry) => [entry.key, entry]));
+    assert.equal(found.fresh?.status, "confirmed", `x${growth}`);
+    assert.equal(found.fresh.lift, 1.4);
+    assert.notEqual(found.old?.status, "confirmed");
+    assert.equal(found.fresh.sample, new Set(found.fresh.evidence).size, "each post counts once");
+  }
+});
+
+test("own results: the 7-day reading counts; a post with only a 28-day one needs peers of that age", () => {
+  const read = (id, days, likes, extra = {}) => ({ ...entry(`facebook:${id}`, "2026-W44", likes), account: undefined, reading_days: days, measured_at: new Date(monday("2026-W44") + days * DAY).toISOString(), ...extra });
+  const early = weekly("2026-W45", [100, 100, 100, 100, 100].map((likes, index) => read(`c${index}`, 7, likes)), "own-results");
+  const late = (peers) => weekly("2026-W48", [...Array.from({ length: peers }, (_, index) => read(`c${index}`, 28, 200)), read("only", 28, 600, { pain: "month-end" })], "own-results");
+  assert.deepEqual(learn([early, late(5)], "2026-W48").learnings.map(({ key, lift, sample }) => [key, lift, sample]), [["month-end", 3, 1]]);
+  assert.deepEqual(learn([early, late(3)], "2026-W48").learnings, [], "too few peers at 28 days");
+
+  const both = [weekly("2026-W45", [...early.items, read("w", 7, 300, { pain: "month-end", metrics: { likes: 300, comments: 9 } })], "own-results"), weekly("2026-W48", [...late(5).items.slice(0, 5), read("w", 28, 100, { metrics: { likes: 100, comments: 9, shares: 9 } })], "own-results")];
+  assert.deepEqual(learn(both, "2026-W48").learnings.map(({ lift, sample }) => [lift, sample]), [[3, 1]], "a fuller 28-day reading does not replace the 7-day one");
+  const thin = weekly("2026-W46", [read("w", 7, 0, { metrics: { likes: null, comments: 0 } })], "own-results");
+  assert.deepEqual(learn([both[0], thin], "2026-W48").learnings.map(({ lift }) => lift), [3], "a thinner reading of the same age does not either");
+  assert.match(weeklyErrors(weekly("2026-W45", [read("x", 0, 1)], "own-results")).join(), /reading_days must be/);
+  const theirs = weekly("2026-W48", [...crowd("2026-W48"), entry("instagram:w", "2026-W48", 300, { pain: "month-end", reading_days: 7 })]);
+  assert.equal(learn([theirs], "2026-W48").learnings[0].lift, 3, "competitor pieces are compared as before");
+});
