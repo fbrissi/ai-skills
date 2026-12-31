@@ -18,7 +18,10 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, w
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { Drive, FOLDER_MIME } from "./drive.mjs";
-import { isMain, readProfileConfig } from "./social-manifest.mjs";
+import { allowedClaims, ANATOMY_KEYS, briefErrors, briefLimits, briefMarkdown, CLOCK_MARGIN, continues, dropsMost, isDate, ITEM_ID, publishedBrief, registryErrors } from "./competitive-brief.mjs";
+import { isMain, readProfileConfig, storyProfile } from "./social-manifest.mjs";
+
+export { ANATOMY_KEYS };
 
 export const MEMORY_SCHEMA = 1;
 /** Where a weekly file and its learnings come from; also the folder names. */
@@ -27,7 +30,6 @@ export const MEMORY_KINDS = ["competitors", "own-results"];
 export const LEARNING_TYPES = ["pain", "structure"];
 export const LEARNING_STATUSES = ["confirmed", "candidate", "expired"];
 export const MEMORY_DEFAULTS = { drive_folder: null, confirm_items: 5, confirm_lift: 1.1, expire_weeks: 8, explore_share: 0.3 };
-export const ANATOMY_KEYS = ["hook_type", "pain", "turn", "demonstration", "offer", "call_to_action", "length"];
 /** Below this many comparable items a baseline is a small sample: shown as such, and never evidence of a learning. */
 export const SMALL_SAMPLE = 5;
 /** Days in which a post gets half of its engagement; younger than MIN_AGE_DAYS counts as that age. */
@@ -41,8 +43,6 @@ export const PULL_PARTS = ["brief", "registry", "learnings"];
 export const MAX_BYTES = 5 * 1024 * 1024;
 const DAY = 86400000;
 const KEBAB = /^[a-z0-9][a-z0-9-]{0,63}$/;
-/** <source>:<native id>, without spaces: an id is never prose. */
-const ITEM_ID = /^[a-z][a-z0-9_]{0,19}:[A-Za-z0-9._-]{1,120}$/;
 
 export class MemoryError extends Error {}
 
@@ -104,7 +104,8 @@ export const ageShare = (days) => 1 - 2 ** (-Math.max(days, MIN_AGE_DAYS) / HALF
  * Lift of each item over the median of the same account, network, and format, in item order: {id, lift, sample,
  * small_sample, metrics} or {id, lift: null, reason}. Each metric is divided by the share expected at the item's age
  * and compared only among the items that have it; the lift is the median of those ratios. Items without metrics, a
- * publication date, or an account are never ranked. Items with a `week` (of publication) are compared with those less than `weeks` away.
+ * publication date, or an account are never ranked. Items with `reading_days` were all read at that age, so they are
+ * compared only with each other and without the age correction. Items with a `week` (of publication) are compared with those less than `weeks` away.
  */
 export function rankItems(items, { weeks = Infinity } = {}) {
   const reasonOf = (item) => {
@@ -116,10 +117,10 @@ export function rankItems(items, { weeks = Infinity } = {}) {
   const entries = items.map((item) => {
     const entry = { item, reason: reasonOf(item) };
     if (entry.reason) return entry;
-    const share = ageShare((Date.parse(item.measured_at) - Date.parse(item.published_at)) / DAY);
+    const share = item.reading_days ? 1 : ageShare((Date.parse(item.measured_at) - Date.parse(item.published_at)) / DAY);
     entry.values = Object.fromEntries(Object.entries(item.metrics).filter(([, value]) => Number.isFinite(value)).map(([name, value]) => [name, value / share]));
     entry.week = weekIndex(item.week);
-    entry.key = JSON.stringify([item.account, item.network, item.format]);
+    entry.key = JSON.stringify([item.account, item.network, item.format, item.reading_days ?? null]);
     groups.set(entry.key, [...(groups.get(entry.key) ?? []), entry]);
     return entry;
   });
@@ -147,6 +148,7 @@ export function itemProblems(item, kind) {
   if (item.published_at != null && !Number.isFinite(Date.parse(item.published_at))) errors.push("published_at must be a date or null");
   if (!isObject(item.metrics) || Object.values(item.metrics).some((value) => value !== null && !(Number.isFinite(value) && value >= 0))) errors.push("metrics must be {<name>: <number 0 or more, or null>}");
   for (const key of LEARNING_TYPES) if (item[key] != null && !(typeof item[key] === "string" && KEBAB.test(item[key]))) errors.push(`${key} must be an id of the profile (at most 64 characters) or null`);
+  if (item.reading_days != null && !(Number.isInteger(item.reading_days) && item.reading_days > 0)) errors.push("reading_days must be a whole number of days, 1 or more");
   if (item.anatomy != null && !isObject(item.anatomy)) errors.push("anatomy must be an object or null");
   return errors;
 }
@@ -206,25 +208,35 @@ function publishedWeek(item, recorded, timeZone) {
  * confirming week, so a learning that keeps being confirmed accumulates and one that expired starts again. The lift is
  * the lower of the medians of those items and of the recent ones (inside `expire_weeks`), so none lives on its history. An item belongs to the week it was published, or first recorded without a date, so
  * measuring an old post again never renews a learning. An item measured in several weeks counts once, with its
- * latest measurement, unless that one lacks a metric the one before had.
+ * latest measurement, unless that one lacks a metric the one before had. Our own posts are read at fixed ages
+ * (`reading_days`): this holds for each age, and the post counts with its reading at the youngest age.
  */
 export function buildLearnings(files, { week, config, timeZone = "UTC" }) {
   const learnings = [];
   const sources = {};
   for (const kind of MEMORY_KINDS) {
     const weekly = files.filter((file) => file.kind === kind && weekIndex(file.week) <= weekIndex(week)).sort((a, b) => a.week.localeCompare(b.week));
+    const known = new Map();
     const latest = new Map();
     for (const file of weekly) for (const item of file.items) {
-      const before = latest.get(item.id);
-      const measured = before && !coversMetrics(item, before) ? before : item;
-      const merged = { ...measured, account: item.account ?? kind, recorded: before?.recorded ?? file.week };
-      for (const key of ["published_at", ...LEARNING_TYPES]) merged[key] = item[key] ?? before?.[key] ?? null;
-      latest.set(item.id, { ...merged, week: publishedWeek(merged, merged.recorded, timeZone) });
+      const reading = kind === "own-results" ? item.reading_days ?? null : null;
+      const before = known.get(item.id);
+      const post = { account: item.account ?? kind, recorded: before?.recorded ?? file.week };
+      for (const key of ["published_at", ...LEARNING_TYPES]) post[key] = item[key] ?? before?.[key] ?? null;
+      known.set(item.id, post);
+      const key = JSON.stringify([item.id, reading]);
+      const measured = latest.get(key);
+      if (!measured || coversMetrics(item, measured)) latest.set(key, { ...item, reading_days: reading });
     }
-    const items = [...latest.values()].sort((a, b) => b.week.localeCompare(a.week) || a.id.localeCompare(b.id));
+    const items = [...latest.values()].map((item) => {
+      const post = known.get(item.id);
+      return { ...item, ...post, week: publishedWeek(post, post.recorded, timeZone) };
+    }).sort((a, b) => b.week.localeCompare(a.week) || a.id.localeCompare(b.id) || a.reading_days - b.reading_days);
     const lifts = rankItems(items, { weeks: config.expire_weeks });
-    const ranked = items.map((item, index) => ({ ...item, ...lifts[index] })).filter((item) => item.lift !== null && !item.small_sample);
-    sources[kind] = { weeks: new Set(weekly.map((file) => file.week)).size, items: items.length, ranked: ranked.length };
+    const youngest = new Map();
+    for (const item of items) if (hasMetrics(item) && !youngest.has(item.id)) youngest.set(item.id, item);
+    const ranked = items.map((item, index) => ({ ...item, ...lifts[index] })).filter((item, index) => youngest.get(item.id) === items[index] && item.lift !== null && !item.small_sample);
+    sources[kind] = { weeks: new Set(weekly.map((file) => file.week)).size, items: known.size, ranked: ranked.length };
     for (const type of LEARNING_TYPES) for (const key of [...new Set(ranked.map((item) => item[type]).filter(Boolean))].sort()) {
       const all = ranked.filter((item) => item[type] === key);
       const confirming = [...new Set(all.map((item) => item.week))].filter((at) => median(all.filter((item) => item.week === at).map((item) => item.lift)) > 1).sort();
@@ -255,6 +267,13 @@ export function learningsErrors(doc) {
     return valid ? [] : [`learnings[${index}]: must have source (${MEMORY_KINDS.join(", ")}), type (${LEARNING_TYPES.join(", ")}), key, id (<source>:<type>:<key>), status, sample, lift, first_confirmed, last_confirmed, and evidence (at most ${EVIDENCE_MAX} item ids)`];
   });
 }
+
+/** Errors of a learnings file read in a week: none of its weeks may be later, or it would never expire. */
+export const learningsErrorsAt = (week) => (doc) => {
+  const errors = learningsErrors(doc);
+  if (!errors.length && [doc.week, ...doc.learnings.map((entry) => entry.last_confirmed)].some((at) => weekIndex(at) > weekIndex(week))) errors.push("has weeks in the future");
+  return errors;
+};
 
 /** What a reader gets of a valid learnings file: the known fields only, so nothing else in it reaches a prompt. */
 export const cleanLearnings = (doc) => ({ schema_version: doc.schema_version, week: doc.week, learnings: doc.learnings.map((entry) => Object.fromEntries(LEARNING_FIELDS.map((key) => [key, entry[key]]))) });
@@ -288,40 +307,7 @@ export function experimentsErrors(doc) {
   return doc.schema_version === MEMORY_SCHEMA ? [] : [versionError];
 }
 
-// ---------- brief and registry ----------
-
-const isDate = (value) => typeof value === "string" && Number.isFinite(Date.parse(value));
-const REGISTRY_STATUSES = ["active", "pinned", "denied", "dropped", "candidate"];
-
-/** Errors of a competitive brief (competitor-watch build). */
-export function briefErrors(doc) {
-  if (!isObject(doc)) return ["must be a competitive brief"];
-  if (doc.schema_version !== 1) return ["schema_version must be 1"];
-  const errors = ["generated_at", "valid_until"].filter((key) => !isDate(doc[key])).map((key) => `${key} must be a date`);
-  if (!isDate(doc.window?.since) || !isDate(doc.window?.until)) errors.push("window must be {since, until}");
-  if (!isObject(doc.sources)) errors.push("sources must be an object");
-  for (const key of ["competitors", "unattributed", "themes", "gaps", "counter_angles", "rejected_angles", "warnings"]) if (!Array.isArray(doc[key])) errors.push(`${key} must be a list`);
-  if (Array.isArray(doc.competitors) && !doc.competitors.every((entry) => isText(entry?.name) && Array.isArray(entry.observations) && entry.observations.every((item) => isText(item?.id)))) errors.push("competitors must be {name, observations: [{id}]}");
-  return errors;
-}
-
-/** Errors of the competitor registry (competitor-watch discovery). */
-export function registryErrors(doc) {
-  if (!isObject(doc)) return ["must be a competitor registry"];
-  if (doc.schema_version !== 1) return ["schema_version must be 1"];
-  const errors = isDate(doc.updated_at) ? [] : ["updated_at must be a date"];
-  const valid = (entry) => isText(entry?.name) && REGISTRY_STATUSES.includes(entry.status) && Array.isArray(entry.keys) && entry.keys.length > 0 && entry.keys.every(isText) && isObject(entry.handles) && Array.isArray(entry.evidence) && entry.evidence.every((item) => isDate(item?.at));
-  if (!Array.isArray(doc.competitors) || !doc.competitors.every(valid)) errors.push("competitors must be {name, status, keys, handles, evidence: [{at}]}");
-  if (!Array.isArray(doc.history) || !doc.history.every((entry) => isDate(entry?.at))) errors.push("history must be a list of {at}");
-  return errors;
-}
-
-const markerDate = (text) => /<!-- competitive-brief:v1 generated_at=(\S+) valid_until=\S+ -->/.exec(text)?.[1] ?? null;
-
-/** The Markdown of a brief carries the date of its JSON: anything else is not its rendering. */
-function checkMarkdown(text, brief, where) {
-  if (markerDate(text) !== brief.generated_at) throw new MemoryError(`${where}: is not the Markdown of the JSON brief`);
-}
+// ---------- local files ----------
 
 /** The local files the skills read and write. They come from the profile only, never from a file of the memory. */
 export function localPaths(params, root) {
@@ -329,7 +315,7 @@ export function localPaths(params, root) {
   const cited = params.competitive_brief ?? join(dir, "latest.md");
   if (!isText(cited) || !cited.endsWith(".md")) throw new MemoryError("competitive_brief must be the path of a .md file");
   const markdown = [...new Set([join(root, dir, "latest.md"), join(root, cited)])];
-  return { registry: join(root, dir, "competitors.json"), briefs: markdown.map((path) => ({ markdown: path, json: path.replace(/\.md$/, ".json") })), learnings: join(root, LEARNINGS_PATH) };
+  return { weekly: join(root, dir, "latest-memory.json"), registry: join(root, dir, "competitors.json"), briefs: markdown.map((path) => ({ markdown: path, json: path.replace(/\.md$/, ".json") })), learnings: join(root, LEARNINGS_PATH) };
 }
 
 // ---------- Drive ----------
@@ -395,16 +381,10 @@ export class MemoryStore {
     }
   }
 
-  /** The text of a file by name, or null. */
-  async readText(folder, name) {
-    const file = this.pick((await this.folder(folder))?.files ?? [], folder, name);
-    return file ? this.text(file) : null;
-  }
-
   /** A JSON file by name, or null. */
   async read(folder, name, errorsOf) {
-    const text = await this.readText(folder, name);
-    return text === null ? null : parse(text, errorsOf, [folder, name].filter(Boolean).join("/"));
+    const file = this.pick((await this.folder(folder))?.files ?? [], folder, name);
+    return file ? parse(await this.text(file), errorsOf, [folder, name].filter(Boolean).join("/")) : null;
   }
 
   /** Writes a JSON document, or a text as it is. */
@@ -427,7 +407,17 @@ export class MemoryStore {
 
 // ---------- commands ----------
 
+const isPast = (date, now) => Date.parse(date) <= now.getTime() + CLOCK_MARGIN;
 const written = (changed) => (changed ? "ok" : "unchanged");
+
+/** Errors of a file to record: it must be valid, not from the future, and from the watch when it is the default one. */
+function recordErrors(doc, { now, week, own }) {
+  const errors = weeklyErrors(doc);
+  if (errors.length) return errors;
+  if (weekIndex(doc.week) > weekIndex(week) || doc.items.some((item) => !isPast(item.measured_at, now))) errors.push("is dated in the future");
+  if (!own && doc.kind !== "competitors") errors.push("kind must be competitors: record own results with --file");
+  return errors;
+}
 
 /** Appends a weekly file to the memory. An existing file that cannot be read is left alone. */
 export async function record(store, incoming) {
@@ -439,7 +429,8 @@ export async function record(store, incoming) {
 
 /**
  * Rebuilds learnings.json from every weekly file. With one it cannot read, it keeps the learnings there are, unless that
- * file is older than two expiry windows and so cannot change an active learning: it is skipped with a warning.
+ * file is older than two expiry windows: it is skipped with a warning. Its posts could still count in a learning
+ * confirmed without a gap since then, so that one may have a smaller sample, but they confirm nothing recent.
  */
 export async function rebuild(store, { week, config, timeZone }) {
   const files = [];
@@ -525,99 +516,132 @@ async function eachPart(parts, failure) {
   }
   const statuses = Object.values(results).map((result) => result.status);
   const status = ["unavailable", "conflict", "missing", "ok", "kept", "unchanged"].find((name) => statuses.includes(name));
-  return { status, parts: results, warnings: Object.entries(results).filter(([, result]) => result.reason).map(([name, result]) => `${name}: ${result.reason}`) };
+  return { status, parts: results, warnings: Object.entries(results).flatMap(([name, { reason, warnings = [] }]) => [...(reason ? [reason] : []), ...warnings].map((line) => `${name}: ${line}`)) };
 }
 
-/** The Markdown goes before its JSON and the current brief last: a failure halfway is seen, and the next push fixes it. */
-async function pushBrief(store, paths, timeZone) {
-  const [{ markdown, json }] = paths.briefs;
-  const [text, source] = [localText(markdown), localText(json)];
-  if (text === null || source === null) return { status: "missing", reason: `no brief to save: ${text === null ? markdown : json} does not exist` };
-  const brief = parse(source, briefErrors, json);
-  checkMarkdown(text, brief, markdown);
+/** Saves the brief that `publishedBrief` lets through, never the agent's Markdown: it is rendered here. */
+async function pushBrief(store, paths, limits, timeZone) {
+  const [{ json }] = paths.briefs;
+  const source = localText(json);
+  if (source === null) return { status: "missing", reason: `no brief to save: ${json} does not exist` };
+  const { brief, warnings } = publishedBrief(parse(source, (doc) => briefErrors(doc, limits), json), limits, rankItems);
   const week = weekOf(new Date(brief.window.until), timeZone);
   const saved = await store.read("", "brief.json", briefErrors);
   await store.read("competitors", `${week}.brief.json`, briefErrors);
-  if (saved && Date.parse(saved.generated_at) > Date.parse(brief.generated_at)) return { status: "conflict", reason: `the memory has a newer brief (${saved.generated_at}), which was kept` };
+  const later = saved && Date.parse(saved.generated_at) > Date.parse(brief.generated_at);
+  if (later && isPast(saved.generated_at, limits.now)) return { status: "conflict", reason: `the memory has a newer brief (${saved.generated_at}), which was kept`, warnings };
+  if (later) warnings.push("replaced a saved brief dated in the future");
+  const text = briefMarkdown(brief, { bounded: true });
+  // The current JSON goes last: it is the file that pull reads.
   const files = [["competitors", `${week}.brief.md`, text], ["competitors", `${week}.brief.json`, brief], ["", "brief.md", text], ["", "brief.json", brief]];
   let changed = false;
   for (const [folder, name, doc] of files) changed = (await store.write(folder, name, doc)) || changed;
-  return { status: written(changed), files: files.map(([folder, name]) => [folder, name].filter(Boolean).join("/")) };
+  return { status: written(changed), files: files.map(([folder, name]) => [folder, name].filter(Boolean).join("/")), warnings };
 }
 
-/** Saved only over the registry it continues: a run that started without the saved one must not erase what it knew. */
-async function pushRegistry(store, paths) {
+/** Saved only over the registry it continues, and never when most of what was known is gone. */
+async function pushRegistry(store, paths, now) {
   const source = localText(paths.registry);
   if (source === null) return { status: "missing", reason: `no registry to save: ${paths.registry} does not exist` };
-  const registry = parse(source, registryErrors, paths.registry);
+  const registry = parse(source, (doc) => registryErrors(doc, now), paths.registry);
   const saved = await store.read("", "registry.json", registryErrors);
-  if (saved && ![registry.updated_at, ...registry.history.map((entry) => entry.at)].includes(saved.updated_at)) return { status: "conflict", reason: `the local registry does not continue the one in the memory (${saved.updated_at}), which was kept: pull it before the discovery` };
-  return { status: written(await store.write("", "registry.json", registry)), files: ["registry.json"], competitors: registry.competitors.length };
+  const files = [["registry.json", registry]];
+  const warnings = [];
+  if (saved && registryErrors(saved, now).length) {
+    files.unshift(["registry.set-aside.json", saved]);
+    warnings.push("the saved registry had dates in the future: it was replaced and kept as registry.set-aside.json");
+  } else if (saved) {
+    if (!continues(registry, saved)) return { status: "conflict", reason: `the local registry does not continue the one in the memory (${saved.updated_at}), which was kept: pull it before the discovery` };
+    const loss = dropsMost(registry, saved);
+    if (loss) return { status: "conflict", reason: `the saved registry was kept: ${loss}. If that is right, a person removes registry.json from the memory and pushes again` };
+  }
+  let changed = false;
+  for (const [name, doc] of files) changed = (await store.write("", name, doc)) || changed;
+  return { status: written(changed), files: files.map(([name]) => name), competitors: registry.competitors.length, warnings };
 }
 
 /** Saves the latest brief and, unless discovery is off, the competitor registry. */
-export function push(store, { params, root }) {
+export function push(store, { params, claims, root, now }) {
   const paths = localPaths(params, root);
+  const limits = briefLimits(params, { claims, story: storyProfile(params), now });
   const discovery = params.competitor_watch?.discovery?.enabled !== false;
-  return eachPart({ brief: () => pushBrief(store, paths, params.timezone), ...(discovery ? { registry: () => pushRegistry(store, paths) } : {}) }, "the memory was not updated");
+  return eachPart({ brief: () => pushBrief(store, paths, limits, params.timezone), ...(discovery ? { registry: () => pushRegistry(store, paths, now) } : {}) }, "the memory was not updated");
 }
 
+const markerDate = (text) => {
+  const date = /<!-- competitive-brief:v1 generated_at=(\S+) valid_until=\S+ -->/.exec(text)?.[1];
+  return isDate(date) ? date : null;
+};
 const absent = (name) => ({ status: "missing", reason: `the memory has no ${name} yet` });
 
-/** Writes a JSON file unless the valid local one is newer by `age`. */
-function place(path, doc, errorsOf, age) {
-  const local = localJson(path, errorsOf);
-  if (local && age(local) > age(doc)) return { status: "kept", paths: [], reason: `kept ${path}: it is newer than the memory` };
-  saveLocal(path, `${JSON.stringify(doc, null, 2)}\n`);
-  return { status: "ok", paths: [path] };
+/** Why the local copy of a brief must stay, or null: it is newer, or a person wrote one of its two files. */
+function keepBrief({ markdown, json }, brief, now, own) {
+  const text = localText(markdown);
+  const date = text && markerDate(text);
+  if (text?.trim() && !date) return `kept ${markdown}: it is not a generated brief`;
+  if (date && isPast(date, now) && Date.parse(date) > Date.parse(brief.generated_at)) return `kept ${markdown}: it is newer than the memory`;
+  return !own && localText(json)?.trim() && !localJson(json, briefErrors) ? `kept ${json}: it is not a generated brief, so ${markdown} was not written either` : null;
 }
 
-/** Why a local Markdown brief must stay, or null: it is newer, or a person wrote it. */
-function keepBrief(path, brief) {
-  const text = localText(path);
-  if (!text?.trim()) return null;
-  const date = markerDate(text);
-  if (!date) return `kept ${path}: it is not a generated brief`;
-  return Date.parse(date) > Date.parse(brief.generated_at) ? `kept ${path}: it is newer than the memory` : null;
-}
-
-async function pullBrief(store, paths) {
-  const brief = await store.read("", "brief.json", briefErrors);
-  if (!brief) return absent("brief");
-  const text = await store.readText("", "brief.md");
-  checkMarkdown(text ?? "", brief, "brief.md");
-  const written = [];
+async function pullBrief(store, paths, limits) {
+  const saved = await store.read("", "brief.json", (doc) => briefErrors(doc, limits));
+  if (!saved) return absent("brief");
+  const { brief, warnings } = publishedBrief(saved, limits, rankItems);
+  const files = [];
   const kept = [];
-  for (const { markdown, json } of paths.briefs) {
-    const reason = keepBrief(markdown, brief);
+  for (const [index, path] of paths.briefs.entries()) {
+    const reason = keepBrief(path, brief, limits.now, index === 0);
     if (reason) {
       kept.push(reason);
       continue;
     }
-    saveLocal(json, `${JSON.stringify(brief, null, 2)}\n`);
-    saveLocal(markdown, text);
-    written.push(json, markdown);
+    saveLocal(path.json, `${JSON.stringify(brief, null, 2)}\n`);
+    saveLocal(path.markdown, briefMarkdown(brief, { bounded: true }));
+    files.push(path.json, path.markdown);
   }
-  return { status: written.length ? "ok" : "kept", paths: written, generated_at: brief.generated_at, valid_until: brief.valid_until, ...(kept.length ? { reason: kept.join("; ") } : {}) };
+  return { status: files.length ? "ok" : "kept", paths: files, generated_at: brief.generated_at, valid_until: brief.valid_until, warnings, ...(kept.length ? { reason: kept.join("; ") } : {}) };
 }
 
-/** Downloads what the watch and the plan read. A local file is replaced only by a valid one that is not older. */
-export function pull(store, { params, root, week, only = PULL_PARTS }) {
+/** The saved registry wins unless the local one continues it. A local one that went another way is set aside. */
+async function pullRegistry(store, paths, now) {
+  const errorsOf = (doc) => registryErrors(doc, now);
+  const saved = await store.read("", "registry.json", errorsOf);
+  if (!saved) return absent("registry");
+  const path = paths.registry;
+  const text = `${JSON.stringify(saved, null, 2)}\n`;
+  const known = { competitors: saved.competitors.length };
+  if (existsSync(path)) {
+    const local = localJson(path, errorsOf);
+    if (local && local.updated_at !== saved.updated_at && continues(local, saved)) return { status: "kept", paths: [], ...known, reason: `kept ${path}: it continues the registry of the memory` };
+    const earlier = local && local.updated_at !== saved.updated_at && continues(saved, local);
+    if (!earlier && JSON.stringify(local) !== JSON.stringify(saved)) {
+      const aside = path.replace(/\.json$/, `.set-aside-${now.toISOString().replace(/[-:]|\.\d+/g, "")}.json`);
+      renameSync(path, aside);
+      saveLocal(path, text);
+      return { status: "ok", paths: [path], ...known, set_aside: aside, reason: `used the registry of the memory; the local one ${local ? "does not continue it" : "is not valid"} and is now ${aside}` };
+    }
+  }
+  saveLocal(path, text);
+  return { status: "ok", paths: [path], ...known };
+}
+
+async function pullLearnings(store, paths, week) {
+  const errorsOf = learningsErrorsAt(week);
+  const learnings = await store.read("", "learnings.json", errorsOf);
+  if (!learnings) return absent("learnings");
+  const path = paths.learnings;
+  const local = localJson(path, errorsOf);
+  const result = { count: learnings.learnings.length, warnings: staleness(learnings, week) };
+  if (local && weekIndex(local.week) > weekIndex(learnings.week)) return { status: "kept", paths: [], ...result, reason: `kept ${path}: it is newer than the memory` };
+  saveLocal(path, `${JSON.stringify(cleanLearnings(learnings), null, 2)}\n`);
+  return { status: "ok", paths: [path], ...result };
+}
+
+/** Downloads what the watch and the plan read, checked like on push. A local file is replaced only by a valid one. */
+export function pull(store, { params, claims, root, now, week, only = PULL_PARTS }) {
   const paths = localPaths(params, root);
-  const parts = {
-    brief: () => pullBrief(store, paths),
-    registry: async () => {
-      const registry = await store.read("", "registry.json", registryErrors);
-      return registry ? { ...place(paths.registry, registry, registryErrors, (doc) => Date.parse(doc.updated_at)), competitors: registry.competitors.length } : absent("registry");
-    },
-    learnings: async () => {
-      const learnings = await store.read("", "learnings.json", learningsErrors);
-      if (!learnings) return absent("learnings");
-      const placed = place(paths.learnings, cleanLearnings(learnings), learningsErrors, (doc) => weekIndex(doc.week));
-      const reason = [placed.reason, ...staleness(learnings, week)].filter(Boolean).join("; ");
-      return { ...placed, count: learnings.learnings.length, ...(reason ? { reason } : {}) };
-    },
-  };
+  const limits = briefLimits(params, { claims, story: storyProfile(params), now });
+  const parts = { brief: () => pullBrief(store, paths, limits), registry: () => pullRegistry(store, paths, now), learnings: () => pullLearnings(store, paths, week) };
   return eachPart(Object.fromEntries(PULL_PARTS.filter((name) => only.includes(name)).map((name) => [name, parts[name]])), "the memory was not read");
 }
 
@@ -643,24 +667,26 @@ export async function main(argv, { out = process.stdout, err = process.stderr, e
   }
   const print = (result) => {
     out.write(`${JSON.stringify({ command, ...result }, null, 2)}\n`);
-    const failed = ["unavailable", "incomplete", "conflict"].includes(result.status) || (command === "push" && result.status === "missing");
+    const failed = ["unavailable", "incomplete", "conflict"].includes(result.status) || (["push", "record"].includes(command) && result.status === "missing");
     for (const line of [...((failed || result.status === "missing") && result.reason ? [result.reason] : []), ...(result.warnings ?? [])]) err.write(`social-memory: ${line}\n`);
     return failed && !["learnings", "pull"].includes(command) ? 3 : 0;
   };
   let params;
   let config;
   let week;
+  let now;
   let doc = null;
+  let paths = null;
   try {
     params = readProfileConfig(value("profile"));
     config = memoryConfig(params);
-    const now = value("now") ? new Date(value("now")) : new Date();
+    now = value("now") ? new Date(value("now")) : new Date();
     if (Number.isNaN(now.getTime())) throw new MemoryError("--now must be an ISO date");
     week = value("week") ?? weekOf(now, params.timezone);
     if (weekIndex(week) === null) throw new MemoryError("--week must be an ISO week (YYYY-Www)");
-    if (config.enabled && ["push", "pull"].includes(command)) localPaths(params, root);
-    const input = { record: value("file") ?? (config.enabled ? join(root, params.competitor_watch?.output_dir ?? "docs/ai/competitive", "latest-memory.json") : null), experiments: value("manifest") }[command];
-    if (input) doc = parse(readFileSync(input, "utf8"), command === "record" ? weeklyErrors : (manifest) => (Array.isArray(manifest?.items) ? [] : ["is not a batch manifest"]), input);
+    if (config.enabled && ["push", "pull", "record"].includes(command)) paths = localPaths(params, root);
+    const input = { record: value("file") ?? (existsSync(paths?.weekly ?? "") ? paths.weekly : null), experiments: value("manifest") }[command];
+    if (input) doc = parse(readFileSync(input, "utf8"), command === "record" ? (weekly) => recordErrors(weekly, { now, week, own: Boolean(value("file")) }) : (manifest) => (Array.isArray(manifest?.items) ? [] : ["is not a batch manifest"]), input);
   } catch (error) {
     err.write(`${error.message}\n`);
     return 1;
@@ -668,18 +694,23 @@ export async function main(argv, { out = process.stdout, err = process.stderr, e
   if (command === "config") return print({ status: config.enabled ? "ok" : "disabled", config });
   if (!config.enabled && command !== "learnings") return print({ status: "disabled", reason: "the profile sets no social_memory" });
   try {
+    if (command === "record" && !doc) return print({ status: "missing", reason: `nothing to record: ${paths.weekly} does not exist, so the watch built no brief` });
     // A workflow may have pulled the file for an agent that has no Drive credentials.
-    const pulled = command === "learnings" && value("out") && config.enabled && !env.GOOGLE_DRIVE_REFRESH_TOKEN ? localJson(value("out"), learningsErrors) : null;
-    if (pulled) return print({ status: "ok", path: value("out"), count: pulled.learnings.length, pulled: true, warnings: staleness(pulled, week) });
+    const local = command === "learnings" && value("out") && config.enabled && !env.GOOGLE_DRIVE_REFRESH_TOKEN ? localJson(value("out"), learningsErrorsAt(week)) : null;
+    if (local) {
+      saveLocal(value("out"), `${JSON.stringify(cleanLearnings(local), null, 2)}\n`);
+      return print({ status: "ok", path: value("out"), count: local.learnings.length, source: "local", week: local.week, warnings: [`no Drive credentials: used the local learnings of ${local.week}`, ...staleness(local, week)] });
+    }
     if (command === "learnings" && value("out")) rmSync(value("out"), { force: true });
     if (!config.enabled) return print({ status: "disabled", reason: "the profile sets no social_memory" });
     const store = await MemoryStore.open(config, { env, fetchImpl });
     if (command === "record") return print(await record(store, doc));
     if (command === "rebuild") return print(await rebuild(store, { week, config, timeZone: params.timezone }));
     if (command === "experiments") return print(await recordExperiments(store, doc));
-    if (command === "push") return print(await push(store, { params, root }));
-    if (command === "pull") return print(await pull(store, { params, root, week, only }));
-    const found = await store.read("", "learnings.json", learningsErrors);
+    const claims = ["push", "pull"].includes(command) ? allowedClaims(readFileSync(value("profile"), "utf8")) : [];
+    if (command === "push") return print(await push(store, { params, claims, root, now }));
+    if (command === "pull") return print(await pull(store, { params, claims, root, now, week, only }));
+    const found = await store.read("", "learnings.json", learningsErrorsAt(week));
     if (!found) return print({ status: "missing", reason: "the memory has no learnings.json yet: plan without it" });
     const learnings = cleanLearnings(found);
     const warnings = staleness(learnings, week);

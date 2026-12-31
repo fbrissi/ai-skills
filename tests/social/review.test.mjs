@@ -567,3 +567,14 @@ test("visual QA checks: the built-in list, then the profile's own Visual QA bull
   assert.match(text, /\| P1 \| No real data and no AI-generated product UI \| profile \|/);
   assert.match(text, /\| Item \| Mechanism \| Highlight \| Headline \| Edges \| Empty area \| Hook 2 s \| Steps \| Subtitles \| CTA \| Labels \| P1 \| P2 \|/);
 });
+
+test("a custom role with write access approves by its base permission; one with read access does not", async () => {
+  const roles = { ana: { permission: "write", role_name: "social-editor" }, eve: { permission: "read", role_name: "social-reader" } };
+  const comment = (id, login) => ({ id, body: "/adjust shorter", user: { login, type: "User" }, created_at: "2026-11-01T00:00:00Z", html_url: "https://example.com" });
+  const fetchImpl = fakeFetch([
+    [(url) => url.includes("/comments"), () => [comment(1, "ana"), comment(2, "eve")]],
+    [(url) => url.includes("/collaborators/"), (url) => roles[/collaborators\/(\w+)/.exec(url)[1]]],
+  ]);
+  const requests = await adjustRequests({ repo: "acme/site", issue: 1, token: "t", fetchImpl });
+  assert.deepEqual(requests.map(({ login }) => login), ["ana"]);
+});

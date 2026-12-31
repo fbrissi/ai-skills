@@ -17,7 +17,7 @@ One script does the whole job, without an agent's judgment, so a scheduled workf
 ## Inputs
 
 - **Profile**: default `docs/ai/social-content.md`. Its Parameters must set `social_memory` (without it the script reads nothing and says `disabled`); `social_results` is optional ([references/social-profile-template.md](references/social-profile-template.md)).
-- **Published items**: the manifest markers of the review issues with the profile's `review.label` (default `marketing-content`), open or closed. Only issues opened by a bot or by someone of the project count. `--manifest` reads local manifests instead.
+- **Published items**: the manifest markers of the review issues with the profile's `review.label` (default `marketing-content`), open or closed. Only issues opened by a bot or by someone with write access count; another one is ignored with a note. `--manifest` reads local manifests instead.
 - **Env**: `GH_TOKEN` (or `GITHUB_TOKEN`) with issues read, and `GH_REPO` (or `GITHUB_REPOSITORY`); the `GOOGLE_DRIVE_*` variables of the social memory; and the platform credentials in [references/platform-metrics.md](references/platform-metrics.md). A platform without them is skipped and listed with what it needs.
 - **Conversions** (optional): `social_results.conversions` or `--conversions`, a JSON file the project writes.
 
@@ -35,26 +35,28 @@ node <skill-dir>/scripts/collect-results.mjs --profile docs/ai/social-content.md
 | `--manifest <manifest.json> ...` | reads these manifests instead of the issues |
 | `--conversions <json>` | overrides `social_results.conversions` |
 | `--out <weekly.json>` | also writes the week's items locally; after exit code 3, `social-memory.mjs record --file` can store them later |
-| `--now <ISO>` | the time of the run |
+| `--now <ISO>` | the time of the run; in the future only with `--dry-run` |
 | `--dry-run` | lists what is due and calls no platform |
 
-A post is due from day 7 to day 20 and again from day 28 to day 41, once in each window, so a failed reading is tried again by the next weekly run. Then the script records the week in the memory and rebuilds the learnings.
+A post is due from day 7 to day 20 and again from day 28 to day 41, once in each window, so a failed reading is tried again by the next weekly run. An answer without any metric is a failed reading too. A reading whose window closed is listed in `missed` for two weeks. So a weekly job reports each one about twice, and stays `partial` meanwhile, although it can no longer be read; and one that closed more than two weeks before a run is never listed, so a job that was off for longer does not show everything it missed. Then the script records the week in the memory and rebuilds the learnings, which use the 7-day reading (the 28-day one is kept for reporting, and counts only for a post that has no other).
 
 ## Result
 
-One JSON object: `status`, `week`, `published`, `due`, `results` (metrics, comparison, conversions), `skipped_platforms` (`reason`, `needs`), `skipped_posts`, `failed`, `paid`, `warnings`, `conversions`, `recorded`, and `learnings`.
+One JSON object: `status`, `week`, `published`, `due`, `results` (metrics, comparison, conversions), `skipped_platforms` (`reason`, `needs`), `skipped_posts`, `missed` (`id`, `reading_days`), `failed` (`reason`, and `needs` when a permission is missing), `paid`, `warnings`, `notes`, `conversions`, `recorded`, and `learnings`.
 
 | Status | Exit code | Meaning |
 | --- | --- | --- |
-| `ok` | 0 | everything due was read and stored; `skipped_posts` lists posts that can never be read (stories, posts published by hand, posts without a recorded id) |
-| `partial` | 0 | stored, but a platform was skipped, a reading failed, or there is a warning; also on stderr |
+| `ok` | 0 | nobody has to act: everything due was read and stored, except what `skipped_posts` (posts that can never be read: stories, posts published by hand, posts without a recorded id) and `notes` say |
+| `partial` | 0 | stored, but somebody should look: a credential is missing or refused, a reading failed or was missed, or there is a warning (no views or impressions in an answer, a missing conversions file, a damaged weekly file); also on stderr |
 | `disabled` | 0 | the profile sets no `social_memory` |
-| - | 1 | invalid profile, conversions file, or manifest file |
+| - | 1 | invalid profile, conversions file, manifest file, or `--now` |
 | - | 2 | usage error |
 | `unavailable` | 3 | the review issues or the memory could not be read, or the memory could not be written |
 | `incomplete` | 3 | the readings are stored, but an invalid weekly file kept the learnings from being rebuilt |
 
-A metric the API does not return is `null`, never `0`. `comparison.lift` is the post against the median of our posts of the same platform and format read at the same age; under 5 posts it is marked `small_sample` and teaches nothing yet. How readings become learnings: [references/social-memory.md](references/social-memory.md).
+`notes` never change the status: X not read because the profile does not allow its price, a metric other than views or impressions missing from an answer, a negative count, and issues whose marker was ignored, unreadable, or repeated.
+
+A platform is skipped when its credential is missing or refused, or when no post could be read for lack of permission; what was read before is kept. A permission error on one post is a failure of that post. A metric the API does not return is `null`, never `0`. `comparison.lift` is the post against the median of our posts of the same platform and format read at the same age; under 5 posts it is marked `small_sample` and teaches nothing yet. How readings become learnings: [references/social-memory.md](references/social-memory.md).
 
 ## Conversions file
 
@@ -79,5 +81,7 @@ Results: <status> week <YYYY-Www>, <n> read of <n> due
 |---|---|---|---|---|
 Skipped: <platform: reason (needs)>
 Failed: <post: reason>
+Missed: <post: day>
+Notes: <note>
 Learnings: <confirmed> confirmed, <candidate> candidates, <expired> expired
 ```

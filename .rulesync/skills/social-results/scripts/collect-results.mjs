@@ -6,16 +6,17 @@
 //   collect-results.mjs --profile <md> [--repo owner/name] [--manifest <manifest.json> ...] [--conversions <json>]
 //                       [--out <weekly.json>] [--now ISO] [--dry-run]
 // The published items come from the manifest markers of the review issues, or only from --manifest when given.
-// Prints one JSON object: status ok, partial (a platform was skipped, a reading failed, or there is a warning),
+// Prints one JSON object: status ok, partial (a platform was skipped, a reading failed or was missed, or there is a warning;
+// what nobody has to act on is in notes and does not count),
 // disabled, unavailable, or incomplete (the readings are stored, but the learnings could not be rebuilt).
-// Exit codes: 0 done, also when partial or disabled; 1 invalid profile, conversions, or manifest file; 2 usage;
+// Exit codes: 0 done, also when partial or disabled; 1 invalid profile, conversions, or manifest file, or --now; 2 usage;
 // 3 the review issues or the memory could not be read, or the memory could not be written.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
-import { missingCredentials, PLATFORMS, ReadError, secretsOf } from "./platform-metrics.mjs";
+import { missingCredentials, PLATFORMS, ReadError, scopesOf, secretsOf, usedCredentials } from "./platform-metrics.mjs";
 import { itemLearnings } from "./social-learned.mjs";
 import { isMain, isPublished, loadManifest, readProfileConfig } from "./social-manifest.mjs";
-import { decodeMarker } from "./social-marker.mjs";
+import { decodeMarker, hasMarker } from "./social-marker.mjs";
 import { MEMORY_SCHEMA, memoryConfig, MemoryStore, rankItems, rebuild, record, weekIndex, weeklyErrors, weekOf } from "./social-memory.mjs";
 
 /** Ages, in days, at which a post is read. */
@@ -25,13 +26,16 @@ export const READING_DAYS = [7, 28];
  * ISO week, so the readings of a post always land in different weekly files.
  */
 export const GRACE_DAYS = 14;
+/** How long a reading whose window closed is reported as missed: two weekly runs. */
+const MISSED_DAYS = 14;
 const DAY = 86400000;
+/** How far ahead of the clock --now may be, as in the memory commands. */
+const CLOCK_MARGIN = 3600000;
 /** Issues created earlier hold nothing due: the last window, plus the 30 days a platform may schedule ahead, plus review time. */
 const ISSUE_LOOKBACK_DAYS = 120;
 const KIND = "own-results";
 const ITEM_ID = /^[a-z0-9][a-z0-9-]{0,80}$/;
 const KEBAB = /^[a-z0-9][a-z0-9-]{0,63}$/;
-const TRUSTED = ["OWNER", "MEMBER", "COLLABORATOR"];
 const RESULTS_DEFAULTS = { paid_reads: [], conversions: null };
 
 export class ResultsError extends Error {}
@@ -140,6 +144,12 @@ export function dueReading(post, now) {
   return READING_DAYS.find((days) => age >= days && age < days + GRACE_DAYS) ?? null;
 }
 
+/** The readings of a post whose window closed in the last MISSED_DAYS days. */
+function closedReadings(post, now) {
+  const late = (now.getTime() - Date.parse(post.published_at)) / DAY - GRACE_DAYS;
+  return READING_DAYS.filter((days) => late >= days && late < days + MISSED_DAYS);
+}
+
 /** Why a due post cannot be read at all, or null. */
 function unreadable(post) {
   if (post.platform === "instagram" && post.format === "story") return "Instagram gives story metrics for 24 hours only";
@@ -148,45 +158,78 @@ function unreadable(post) {
   return PLATFORMS[post.platform].post.test(post.post_id) ? null : "the recorded post id is not one of this platform";
 }
 
-/** Manifests in the markers of the review issues, newest first. An issue somebody outside the project opened is ignored. */
+/** Whether a user can write to the repository, asked once each. A custom role counts by its base permission. */
+function writerCheck({ repo, headers, fetchImpl, api }) {
+  const known = new Map();
+  const ask = async (login) => {
+    const response = await fetchImpl(`${api}/repos/${repo}/collaborators/${encodeURIComponent(login)}/permission`, { headers });
+    if (response.status === 404) return false;
+    if (!response.ok) throw new ResultsError(`GitHub API ${response.status} checking who can write to ${repo}`);
+    const { role_name, permission } = await response.json();
+    return ["admin", "write"].includes(permission) || ["admin", "maintain", "write"].includes(role_name);
+  };
+  return async (login) => {
+    if (!login) return false;
+    if (!known.has(login)) known.set(login, await ask(login));
+    return known.get(login);
+  };
+}
+
+/** Manifests in the markers of the review issues, newest first. Only issues opened by a bot or a writer count. */
 export async function issueManifests({ repo, token, label, now, fetchImpl, api = "https://api.github.com" }) {
   const manifests = [];
-  const warnings = [];
+  const notes = [];
+  const headers = { authorization: `Bearer ${token}`, accept: "application/vnd.github+json", "x-github-api-version": "2022-11-28" };
+  const isWriter = writerCheck({ repo, headers, fetchImpl, api });
   const oldest = now.getTime() - ISSUE_LOOKBACK_DAYS * DAY;
   for (let page = 1; ; page += 1) {
-    const response = await fetchImpl(`${api}/repos/${repo}/issues?labels=${encodeURIComponent(label)}&state=all&sort=created&direction=desc&per_page=100&page=${page}`, { headers: { authorization: `Bearer ${token}`, accept: "application/vnd.github+json", "x-github-api-version": "2022-11-28" } });
+    const response = await fetchImpl(`${api}/repos/${repo}/issues?labels=${encodeURIComponent(label)}&state=all&sort=created&direction=desc&per_page=100&page=${page}`, { headers });
     if (!response.ok) throw new ResultsError(`GitHub API ${response.status} listing the issues of ${repo}`);
     const issues = await response.json();
     for (const issue of issues) {
-      if (issue.pull_request || Date.parse(issue.created_at) < oldest || !(issue.user?.type === "Bot" || TRUSTED.includes(issue.author_association))) continue;
+      if (issue.pull_request || Date.parse(issue.created_at) < oldest) continue;
+      if (!hasMarker(issue.body)) continue;
+      if (issue.user?.type !== "Bot" && !(await isWriter(issue.user?.login))) {
+        notes.push(`issue ${issue.number}: ignored, because its author has no write access`);
+        continue;
+      }
       try {
-        const manifest = decodeMarker(issue.body ?? "");
-        if (manifest) manifests.push({ where: `issue ${issue.number}`, manifest });
+        manifests.push({ where: `issue ${issue.number}`, manifest: decodeMarker(issue.body) });
       } catch {
-        warnings.push(`issue ${issue.number}: its manifest marker could not be read`);
+        notes.push(`issue ${issue.number}: its manifest marker could not be read`);
       }
     }
-    if (issues.length < 100 || Date.parse(issues.at(-1).created_at) < oldest) return { manifests, warnings };
+    if (issues.length < 100 || Date.parse(issues.at(-1).created_at) < oldest) return { manifests, notes };
   }
 }
 
 // ---------- reading ----------
 
-/** Results by post id, and why the platform was skipped, when it was. */
+/**
+ * Results by post id, and why posts were skipped with the platform: no credential, a refused token, or no permission
+ * for anything. A permission error on some posts only is a failure of those posts.
+ */
 async function readPlatform(platform, posts, { env, fetchImpl, now, paidReads }) {
-  const { read, scopes, paid } = PLATFORMS[platform];
-  const skip = (reason, needs) => ({ results: new Map(), warnings: [], skipped: { platform, posts: posts.length, reason, needs } });
-  if (paid && !paidReads.includes(platform)) return skip("this platform charges for each post read; it is off unless the profile allows it", [`social_results.paid_reads: ["${platform}"]`]);
+  const { read, paid } = PLATFORMS[platform];
+  const scopes = scopesOf(platform, posts);
+  const skip = (reason, needs, count = posts.length) => ({ platform, posts: count, reason, needs });
+  const none = (extra) => ({ results: new Map(), warnings: [], notes: [], ...extra });
+  if (paid && !paidReads.includes(platform)) return none({ notes: [`${platform}: ${posts.length} post(s) not read, because this platform charges for each post read; allow it with social_results.paid_reads: ["${platform}"]`] });
   const missing = missingCredentials(platform, env);
-  if (missing.length) return skip(`not set: ${missing.join(", ")}`, [...missing, ...scopes]);
-  const ctx = { env, fetchImpl, now, secrets: secretsOf(env), warnings: [], paid: {} };
+  if (missing.length) return none({ skipped: skip(`not set: ${missing.join(", ")}`, [...missing, ...scopes]) });
+  const ctx = { env, fetchImpl, now, secrets: secretsOf(env), warnings: [], notes: [], paid: {}, stop: null };
+  let results;
   try {
-    return { results: await read(posts, ctx), warnings: ctx.warnings, paid: ctx.paid };
+    results = await read(posts, ctx);
   } catch (error) {
     if (!(error instanceof ReadError)) throw error;
-    if (error.kind === "auth") return { ...skip(`credential or scope refused: ${error.message}`, scopes), paid: ctx.paid };
-    return { results: new Map(posts.map((post) => [post.id, { error: error.message }])), warnings: ctx.warnings, paid: ctx.paid };
+    results = new Map(posts.map((post) => [post.id, { error: error.message, kind: error.kind }]));
   }
+  const anyRead = [...results.values()].some((result) => result.metrics);
+  const refused = [...results].filter(([, { kind }]) => kind === "token" || (kind === "scope" && !anyRead));
+  for (const [id] of refused) results.delete(id);
+  const needs = refused.some(([, { kind }]) => kind === "token") ? [...usedCredentials(platform, env), ...scopes] : scopes;
+  return { results, scopes, warnings: ctx.warnings, notes: ctx.notes, paid: ctx.paid, skipped: refused.length ? skip(`credential or scope refused: ${refused[0][1].error}`, needs, refused.length) : null };
 }
 
 /** Lift over the median of the same platform and format, among readings of the same age. */
@@ -224,22 +267,25 @@ export async function collect(posts, { recorded, conversions, env, fetchImpl, no
   const due = posts.map((post) => ({ ...post, reading_days: dueReading(post, now) })).filter((post) => post.reading_days && !done.has(`${post.id}@${post.reading_days}`));
   const skippedPosts = due.map((post) => ({ id: post.id, reading_days: post.reading_days, reason: unreadable(post) })).filter(({ reason }) => reason);
   const readable = due.filter((post) => !unreadable(post));
-  const report = { due: due.map(({ id, reading_days }) => ({ id, reading_days })), skipped_platforms: [], skipped_posts: skippedPosts, failed: [], paid: {}, warnings: [] };
+  const missed = posts.filter((post) => !unreadable(post) && (!PLATFORMS[post.platform].paid || paidReads.includes(post.platform)))
+    .flatMap((post) => closedReadings(post, now).map((days) => ({ id: post.id, reading_days: days }))).filter((entry) => !done.has(`${entry.id}@${entry.reading_days}`));
+  const report = { due: due.map(({ id, reading_days }) => ({ id, reading_days })), skipped_platforms: [], skipped_posts: skippedPosts, missed, failed: [], paid: {}, warnings: [], notes: [] };
   if (dryRun) return { ...report, items: [] };
   const week = weekOf(now, timeZone);
   const fresh = [];
   for (const platform of Object.keys(PLATFORMS)) {
     const group = readable.filter((post) => post.platform === platform);
     if (!group.length) continue;
-    const { results, skipped, warnings, paid } = await readPlatform(platform, group, { env, fetchImpl, now, paidReads });
+    const { results, scopes, skipped, warnings, notes, paid } = await readPlatform(platform, group, { env, fetchImpl, now, paidReads });
     if (skipped) report.skipped_platforms.push(skipped);
     if (paid && Object.keys(paid).length) report.paid[platform] = paid;
     report.warnings.push(...warnings);
+    report.notes.push(...notes);
     for (const post of group) {
       const result = results.get(post.id);
       if (!result) continue;
       if (result.error) {
-        report.failed.push({ id: post.id, reading_days: post.reading_days, reason: result.error });
+        report.failed.push({ id: post.id, reading_days: post.reading_days, reason: result.error, ...(result.kind === "scope" ? { needs: scopes } : {}) });
         continue;
       }
       const { platform: network, status, post_id, week: publishedWeek, campaign, source, ...kept } = post;
@@ -282,7 +328,7 @@ function readConversions(path) {
   return { status: "ok", entries: doc.conversions };
 }
 
-export async function main(argv, { out = process.stdout, err = process.stderr, env = process.env, fetchImpl = fetch } = {}) {
+export async function main(argv, { out = process.stdout, err = process.stderr, env = process.env, fetchImpl = fetch, clock = Date.now } = {}) {
   const flags = parseArgs(argv);
   if (!flags) {
     err.write(USAGE);
@@ -308,8 +354,9 @@ export async function main(argv, { out = process.stdout, err = process.stderr, e
     settings = resultsConfig(params);
     now = flags.now ? new Date(flags.now) : new Date();
     if (Number.isNaN(now.getTime())) throw new ResultsError("--now must be an ISO date");
+    if (!flags["dry-run"] && now.getTime() > clock() + CLOCK_MARGIN) throw new ResultsError("--now is in the future; only --dry-run may look ahead");
     conversions = readConversions(flags.conversions ?? settings.conversions);
-    if (flags.manifest) sources = { manifests: flags.manifest.map((path) => ({ where: path, manifest: loadManifest(path) })), warnings: [] };
+    if (flags.manifest) sources = { manifests: flags.manifest.map((path) => ({ where: path, manifest: loadManifest(path) })), notes: [] };
   } catch (error) {
     err.write(`${error.message}\n`);
     return 1;
@@ -327,16 +374,17 @@ export async function main(argv, { out = process.stdout, err = process.stderr, e
       return unavailable(`the review issues were not read: ${error.message}`);
     }
   }
-  const warnings = [...sources.warnings, ...(conversions.status === "missing" ? ["the conversions file does not exist; results have no conversions"] : [])];
+  const warnings = conversions.status === "missing" ? ["the conversions file does not exist; results have no conversions"] : [];
+  const notes = [...sources.notes];
   const posts = new Map();
   for (const { where, manifest } of sources.manifests) {
     try {
       for (const post of publishedItems(manifest, { now, timeZone })) {
-        if (posts.has(post.id)) warnings.push(`${where}: ${post.id} is in more than one batch; the newest one counts`);
+        if (posts.has(post.id)) notes.push(`${where}: ${post.id} is in more than one batch; the newest one counts`);
         else posts.set(post.id, post);
       }
     } catch (error) {
-      warnings.push(`${where}: ${error.message}`);
+      (flags.manifest ? warnings : notes).push(`${where}: ${error.message}`);
     }
   }
   let store;
@@ -350,6 +398,7 @@ export async function main(argv, { out = process.stdout, err = process.stderr, e
   warnings.push(...recorded.warnings);
   const { items, ...report } = await collect([...posts.values()], { recorded: recorded.items, conversions: conversions.entries, env, fetchImpl, now, paidReads: settings.paid_reads, expireWeeks: memory.expire_weeks, timeZone, dryRun: flags["dry-run"] });
   report.warnings.unshift(...warnings);
+  report.notes.unshift(...notes);
   const weekly = { schema_version: MEMORY_SCHEMA, kind: KIND, week, items };
   const result = { week, published: posts.size, ...report, conversions: conversions.status, results: items.map(({ id, reading_days, metrics, comparison, conversions: counts }) => ({ id, reading_days, metrics, comparison, conversions: counts })) };
   if (flags["dry-run"]) return print({ status: "ok", dry_run: true, ...result });
@@ -370,8 +419,8 @@ export async function main(argv, { out = process.stdout, err = process.stderr, e
     return print({ status: "incomplete", reason: result.learnings.reason, ...result }, 3);
   }
   result.warnings.push(...(result.learnings.warnings ?? []).filter((text) => !result.warnings.includes(text)));
-  const partial = result.skipped_platforms.length || result.failed.length || result.warnings.length;
-  if (partial) err.write(`warning: partial results: ${result.skipped_platforms.length} platform(s) skipped, ${result.failed.length} reading(s) failed, ${result.warnings.length} warning(s)\n`);
+  const partial = result.skipped_platforms.length || result.failed.length || result.missed.length || result.warnings.length;
+  if (partial) err.write(`warning: partial results: ${result.skipped_platforms.length} platform(s) skipped, ${result.failed.length} reading(s) failed, ${result.missed.length} reading(s) missed, ${result.warnings.length} warning(s)\n`);
   return print({ status: partial ? "partial" : "ok", ...result });
 }
 

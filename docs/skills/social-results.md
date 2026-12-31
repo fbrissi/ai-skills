@@ -24,11 +24,11 @@ Reads the results of our own published social posts, 7 and 28 days after publica
 ## What it does
 
 1. Reads the manifest marker of each review issue and takes the items that are out, with the platform post id the publisher recorded.
-2. Reads each one due: from day 7, and again from day 28, once each. The 28-day reading goes to its own weekly file and never replaces the 7-day one; the learnings count the post once, with the later reading unless it lacks a metric the first had.
-3. Stores metrics (`null` for what the API does not return), theme, format, slot, pain, structure, the learnings the item followed, the comparison, and the campaign's conversions.
+2. Reads each one due: from day 7, and again from day 28, once each. The 28-day reading goes to its own weekly file and never replaces the 7-day one; the learnings use the 7-day reading, and the 28-day one is kept for reporting.
+3. Stores metrics (`null` for what the API does not return; an answer without any metric is not stored and is read again), theme, format, slot, pain, structure, the learnings the item followed, the comparison, and the campaign's conversions.
 4. Rebuilds the learnings the planner reads.
 
-It never refreshes or writes a platform token. A refused credential, a failed reading, and a missing file are all in the JSON output; exit code 3 means the review issues or the memory could not be used.
+It never refreshes or writes a platform token. A refused credential, a failed or missed reading, and a missing file are all in the JSON output and make the status `partial`; what nobody has to act on is in `notes`; exit code 3 means the review issues or the memory could not be used.
 
 ## Side effects
 

@@ -9,7 +9,7 @@ const DAY = 86400000;
 /** X returns the non-public metrics of a post only in its first 30 days. */
 const X_PRIVATE_DAYS = 30;
 
-/** kind: auth (credential or scope: the platform is skipped), rate (stop calling), request (this post only). */
+/** kind: token (refused credential: stop calling), scope (no permission for this post or type), rate (stop calling), request (this post only). */
 export class ReadError extends Error {
   constructor(message, kind = "request") {
     super(message);
@@ -23,14 +23,38 @@ export function count(value) {
   return Number.isFinite(Number(value)) && Number(value) >= 0 ? Number(value) : null;
 }
 
-const reading = (values) => Object.fromEntries(METRICS.map((name) => [name, count(values[name])]));
+/** The metrics a comparison rests on; a reading without one deserves attention. */
+const MAIN_METRICS = ["views", "impressions"];
+
+/**
+ * A post's result from the metrics that were asked for. Without any of them it is not a reading, so the next run tries
+ * again; with some missing it is one, with nulls and a warning for a main metric or a note for the others. `optional`
+ * names metrics whose absence says nothing.
+ */
+function reading(ctx, label, values, { optional = [] } = {}) {
+  const metrics = Object.fromEntries(METRICS.map((name) => [name, count(values[name])]));
+  const missing = Object.keys(values).filter((name) => metrics[name] === null);
+  if (missing.length === Object.keys(values).length) return { error: `${label}: the answer has no metrics` };
+  const main = missing.filter((name) => MAIN_METRICS.includes(name));
+  const negative = missing.filter((name) => values[name] < 0);
+  const others = missing.filter((name) => ![...main, ...negative, ...optional].includes(name));
+  if (main.length) ctx.warnings.push(`${label}: the answer has no ${main.join(", ")}; stored as null`);
+  if (negative.length) ctx.notes.push(`${label}: ${negative.join(", ")} is negative in the answer; stored as null`);
+  if (others.length) ctx.notes.push(`${label}: the answer has no ${others.join(", ")}; stored as null`);
+  return { metrics };
+}
+
+/** App, user, Page, custom, and business use case limits (Pages 80001, Instagram 80002). */
+const META_RATE_CODES = [4, 17, 32, 613, 80001, 80002];
 
 function errorKind(status, body, meta) {
   const error = body?.error ?? {};
-  const reasons = (Array.isArray(error.errors) ? error.errors : []).map((entry) => entry.reason);
-  if (status === 429 || (meta && [4, 17].includes(error.code)) || reasons.some((reason) => /quota|rateLimit/i.test(reason))) return "rate";
-  if (meta && (error.code === 190 || error.code === 10 || (error.code >= 200 && error.code <= 299))) return "auth";
-  return status === 401 || status === 403 ? "auth" : "request";
+  const reasons = [error.errors, error.details].flatMap((list) => (Array.isArray(list) ? list : [])).map((entry) => entry?.reason);
+  if (status === 429 || (meta && META_RATE_CODES.includes(error.code)) || reasons.some((reason) => /quota|rateLimit/i.test(reason))) return "rate";
+  if (reasons.some((reason) => ["API_KEY_INVALID", "keyInvalid"].includes(reason)) || /^API key not valid/.test(error.message ?? "")) return "token";
+  if (meta && error.code === 190) return "token";
+  if (meta && (error.code === 10 || (error.code >= 200 && error.code <= 299))) return "scope";
+  return { 401: "token", 403: "scope" }[status] ?? "request";
 }
 
 /** One GET request. Errors carry the API's message with every secret removed, never the URL. */
@@ -61,40 +85,28 @@ const withQuery = (url, params) => {
   return result;
 };
 
-/** Reads posts one by one. A refused credential stops the platform; a rate limit leaves the posts left for the next run. */
-async function each(posts, read) {
+/**
+ * Reads posts in groups with one request each; `read` returns the [post id, result] pairs of its group. A failure is the
+ * result of its group only, {error, kind}. After a rate limit or a refused token nothing else is called.
+ */
+async function grouped(posts, size, ctx, read) {
   const results = new Map();
-  let limited = null;
-  for (const post of posts) {
+  for (let at = 0; at < posts.length; at += size) {
+    const group = posts.slice(at, at + size);
     try {
-      if (limited) throw new ReadError(limited);
-      results.set(post.id, await read(post));
+      if (ctx.stop) throw ctx.stop;
+      for (const [id, result] of await read(group)) results.set(id, result);
     } catch (error) {
-      if (!(error instanceof ReadError) || error.kind === "auth") throw error;
-      if (error.kind === "rate") limited = error.message;
-      results.set(post.id, { error: error.message });
+      if (!(error instanceof ReadError)) throw error;
+      if (["rate", "token"].includes(error.kind)) ctx.stop = error;
+      for (const post of group) results.set(post.id, { error: error.message, kind: error.kind });
     }
   }
   return results;
 }
 
-/** Reads posts in groups with one request each; `read` returns the results of its group by post id. */
-async function grouped(posts, size, read) {
-  const results = new Map();
-  let limited = null;
-  for (let at = 0; at < posts.length; at += size) {
-    const group = posts.slice(at, at + size);
-    try {
-      if (limited) throw new ReadError(limited);
-      for (const [id, result] of await read(group)) results.set(id, result);
-    } catch (error) {
-      if (!(error instanceof ReadError) || error.kind === "auth") throw error;
-      if (error.kind === "rate") limited = error.message;
-      for (const post of group) results.set(post.id, { error: error.message });
-    }
-  }
-  return results;
-}
+/** Reads posts one by one. */
+const each = (posts, ctx, read) => grouped(posts, 1, ctx, async ([post]) => [[post.id, await read(post)]]);
 
 /** Meta insights ({data: [{name, values: [{value}]}]}) as {name: value}. */
 function insights(body) {
@@ -119,62 +131,69 @@ async function readFacebook(posts, ctx) {
     token = page.access_token;
     ctx.secrets.push(token);
   }
-  const get = (post, path, params) => getJson(ctx, withQuery(graph(env, path), params), { token, label: `facebook ${post.id}`, meta: true });
-  return each(posts, async (post) => {
+  const get = (post, path, params) => getJson(ctx, withQuery(graph(env, path), params), { token, label: post.id, meta: true });
+  const insightsOf = async (post, path, metric) => {
+    const data = insights(await get(post, path, { metric }));
+    if (Object.values(data).every((value) => value == null)) throw new ReadError(`${post.id}: the insights are empty`);
+    return data;
+  };
+  return each(posts, ctx, async (post) => {
     const comments = "comments.summary(total_count).limit(0)";
     if (post.format === "reel") {
       const fields = await get(post, post.post_id, { fields: comments });
-      const data = insights(await get(post, `${post.post_id}/video_insights`, { metric: "fb_reels_total_plays,post_video_likes_by_reaction_type" }));
-      return { metrics: reading({ views: data.fb_reels_total_plays, likes: breakdownTotal(data.post_video_likes_by_reaction_type), comments: fields.comments?.summary?.total_count }) };
+      const data = await insightsOf(post, `${post.post_id}/video_insights`, "fb_reels_total_plays,post_video_likes_by_reaction_type");
+      return reading(ctx, post.id, { views: data.fb_reels_total_plays, likes: breakdownTotal(data.post_video_likes_by_reaction_type), comments: fields.comments?.summary?.total_count });
     }
     const fields = await get(post, post.post_id, { fields: `shares,reactions.summary(total_count).limit(0),${comments}` });
-    const data = insights(await get(post, `${post.post_id}/insights`, { metric: "post_media_view,post_clicks" }));
-    return { metrics: reading({ views: data.post_media_view, likes: fields.reactions?.summary?.total_count, comments: fields.comments?.summary?.total_count, shares: fields.shares?.count, clicks: data.post_clicks }) };
+    const data = await insightsOf(post, `${post.post_id}/insights`, "post_media_view,post_clicks");
+    return reading(ctx, post.id, { views: data.post_media_view, likes: fields.reactions?.summary?.total_count, comments: fields.comments?.summary?.total_count, shares: fields.shares?.count, clicks: data.post_clicks }, { optional: ["shares"] });
   });
 }
 
 async function readInstagram(posts, ctx) {
-  return each(posts, async (post) => {
-    const data = insights(await getJson(ctx, withQuery(graph(ctx.env, `${post.post_id}/insights`), { metric: "views,likes,comments,shares,saved" }), { token: ctx.env.FACEBOOK_PAGE_ACCESS_TOKEN, label: `instagram ${post.id}`, meta: true }));
-    return { metrics: reading({ ...data, saves: data.saved }) };
+  return each(posts, ctx, async (post) => {
+    const data = insights(await getJson(ctx, withQuery(graph(ctx.env, `${post.post_id}/insights`), { metric: "views,likes,comments,shares,saved" }), { token: ctx.env.FACEBOOK_PAGE_ACCESS_TOKEN, label: post.id, meta: true }));
+    return reading(ctx, post.id, { views: data.views, likes: data.likes, comments: data.comments, shares: data.shares, saves: data.saved });
   });
 }
 
 const threadsBase = (env) => (env.THREADS_GRAPH_URL || "https://graph.threads.com/v1.0").replace(/\/$/, "");
 
 async function readThreads(posts, ctx) {
-  return each(posts, async (post) => {
+  return each(posts, ctx, async (post) => {
     const url = withQuery(`${threadsBase(ctx.env)}/${post.post_id}/insights`, { metric: "views,likes,replies,reposts,quotes,shares", access_token: ctx.env.THREADS_ACCESS_TOKEN });
-    const data = insights(await getJson(ctx, url, { label: `threads ${post.id}`, meta: true }));
-    return { metrics: reading({ ...data, comments: data.replies }) };
+    const data = insights(await getJson(ctx, url, { label: post.id, meta: true }));
+    return reading(ctx, post.id, { views: data.views, likes: data.likes, comments: data.replies, shares: data.shares, reposts: data.reposts, quotes: data.quotes });
   });
 }
 
-/** Lifetime shares of one video (YouTube Analytics API), or null with a warning: this token is optional. */
+/** Lifetime shares of one video (YouTube Analytics API), or null with a note or a warning: this token is optional. */
 async function youtubeShares(post, ctx) {
   const url = withQuery("https://youtubeanalytics.googleapis.com/v2/reports", { ids: "channel==MINE", metrics: "shares", filters: `video==${post.post_id}`, startDate: post.published_at.slice(0, 10), endDate: ctx.now.toISOString().slice(0, 10) });
   try {
-    return (await getJson(ctx, url, { token: ctx.env.YOUTUBE_ANALYTICS_ACCESS_TOKEN, label: `youtube analytics ${post.id}` })).rows?.[0]?.[0];
+    const shares = count((await getJson(ctx, url, { token: ctx.env.YOUTUBE_ANALYTICS_ACCESS_TOKEN, label: `youtube analytics ${post.id}` })).rows?.[0]?.[0]);
+    if (shares === null) ctx.notes.push(`youtube analytics ${post.id}: the answer has no shares; stored as null`);
+    return shares;
   } catch (error) {
     if (!(error instanceof ReadError)) throw error;
-    ctx.warnings.push(`${error.message}; shares are null (needs YOUTUBE_ANALYTICS_ACCESS_TOKEN with the scope yt-analytics.readonly)`);
+    ctx.warnings.push(`${error.message}; shares are null (needs YOUTUBE_ANALYTICS_ACCESS_TOKEN with the scopes yt-analytics.readonly and youtube.readonly)`);
     return null;
   }
 }
 
 async function readYouTube(posts, ctx) {
   const key = ctx.env.YOUTUBE_API_KEY || ctx.env.GOOGLE_API_KEY;
-  const results = await grouped(posts, 50, async (group) => {
-    const body = await getJson(ctx, withQuery("https://www.googleapis.com/youtube/v3/videos", { part: "statistics", id: group.map((post) => post.post_id).join(","), key }), { label: "youtube videos" });
+  const results = await grouped(posts, 50, ctx, async (group) => {
+    const body = await getJson(ctx, withQuery("https://www.googleapis.com/youtube/v3/videos", { part: "statistics", id: group.map((post) => post.post_id).join(",") }), { headers: { "x-goog-api-key": key }, label: "youtube videos" });
     const found = new Map((body.items ?? []).map((video) => [video.id, video.statistics ?? {}]));
     return group.map((post) => {
       const stats = found.get(post.post_id);
-      return [post.id, stats ? { metrics: reading({ views: stats.viewCount, likes: stats.likeCount, comments: stats.commentCount }) } : { error: `youtube ${post.id}: the API returned no such video (deleted or private)` }];
+      return [post.id, stats ? reading(ctx, post.id, { views: stats.viewCount, likes: stats.likeCount, comments: stats.commentCount }) : { error: `${post.id}: the API returned no such video (deleted or private)` }];
     });
   });
   if (ctx.env.YOUTUBE_ANALYTICS_ACCESS_TOKEN) for (const post of posts) {
     const { metrics } = results.get(post.id);
-    if (metrics) metrics.shares = count(await youtubeShares(post, ctx));
+    if (metrics) metrics.shares = await youtubeShares(post, ctx);
   }
   return results;
 }
@@ -185,14 +204,18 @@ async function readLinkedIn(posts, ctx) {
   const results = new Map();
   for (const [urnType, param] of [["share", "shares"], ["ugcPost", "ugcPosts"]]) {
     const ofType = posts.filter((post) => post.post_id.startsWith(`urn:li:${urnType}:`));
-    for (const [id, result] of await grouped(ofType, 20, async (group) => {
+    for (const [id, result] of await grouped(ofType, 10, ctx, async (group) => {
       const url = `https://api.linkedin.com/rest/organizationalEntityShareStatistics?q=organizationalEntity&organizationalEntity=${organization}&${param}=List(${group.map((post) => encodeURIComponent(post.post_id)).join(",")})`;
       const body = await getJson(ctx, url, { token: env.LINKEDIN_ACCESS_TOKEN, headers: { "linkedin-version": env.LINKEDIN_API_VERSION || "202610", "x-restli-protocol-version": "2.0.0" }, label: "linkedin share statistics" });
-      const found = new Map((body.elements ?? []).map((entry) => [entry[urnType], entry.totalShareStatistics ?? {}]));
+      if (!Array.isArray(body.elements)) throw new ReadError("linkedin share statistics: the answer has no list of elements");
+      const asked = new Set(group.map((post) => post.post_id));
+      if (body.elements.some((entry) => !asked.has(entry?.[urnType]))) throw new ReadError(`linkedin share statistics: the answer is not about the requested ${param}`);
+      const found = new Map(body.elements.map((entry) => [entry[urnType], entry.totalShareStatistics ?? {}]));
       return group.map((post) => {
         const stats = found.get(post.post_id);
-        if (!stats) ctx.warnings.push(`linkedin ${post.id}: the API returned no statistics; its metrics are null`);
-        return [post.id, { metrics: reading({ impressions: stats?.impressionCount, likes: stats?.likeCount, comments: stats?.commentCount, shares: stats?.shareCount, clicks: stats?.clickCount }) }];
+        // LinkedIn says such a post counts as 0, but a deleted post or a wrong organization would look the same.
+        if (!stats) return [post.id, { error: `${post.id}: the answer does not mention this post (no activity yet, deleted, or of another organization)` }];
+        return [post.id, reading(ctx, post.id, { impressions: stats.impressionCount, likes: stats.likeCount, comments: stats.commentCount, shares: stats.shareCount, clicks: stats.clickCount })];
       });
     })) results.set(id, result);
   }
@@ -208,13 +231,13 @@ async function readX(posts, ctx) {
     ctx.paid.posts_read = (ctx.paid.posts_read ?? 0) + found.size;
     return group.map((post) => {
       const { public_metrics: open, non_public_metrics: owner } = found.get(post.post_id) ?? {};
-      return [post.id, open ? { metrics: reading({ impressions: open.impression_count, likes: open.like_count, comments: open.reply_count, reposts: open.repost_count ?? open.retweet_count, quotes: open.quote_count, saves: open.bookmark_count, link_clicks: owner?.url_link_clicks }) } : { error: `x ${post.id}: the API returned no metrics for the post (deleted or not visible)` }];
+      return [post.id, open ? reading(ctx, post.id, { impressions: open.impression_count, likes: open.like_count, comments: open.reply_count, reposts: open.repost_count ?? open.retweet_count, quotes: open.quote_count, saves: open.bookmark_count, ...(fields.includes("non_public_metrics") ? { link_clicks: owner?.url_link_clicks } : {}) }) : { error: `${post.id}: the API returned no metrics for the post (deleted or not visible)` }];
     });
   };
   const owned = userToken ? posts.filter(recent) : [];
   return new Map([
-    ...(await grouped(owned, 100, read("public_metrics,non_public_metrics"))),
-    ...(await grouped(posts.filter((post) => !owned.includes(post)), 100, read("public_metrics"))),
+    ...(await grouped(owned, 100, ctx, read("public_metrics,non_public_metrics"))),
+    ...(await grouped(posts.filter((post) => !owned.includes(post)), 100, ctx, read("public_metrics"))),
   ]);
 }
 
@@ -222,10 +245,10 @@ const META_POST = /^\d+$/;
 
 /**
  * Per platform: `credentials` (each entry is a variable, or a list of alternatives), the `scopes` a skipped platform
- * is reported with, the shape of a `post` id (it goes into a URL), and whether reads are `paid`.
+ * is reported with (`reelScopes` when Reels are due), the shape of a `post` id (it goes into a URL), and whether reads are `paid`.
  */
 export const PLATFORMS = {
-  facebook: { read: readFacebook, credentials: [["FACEBOOK_PAGE_ACCESS_TOKEN"], ["FACEBOOK_PAGE_ID"]], scopes: ["read_insights", "pages_read_engagement"], post: /^\d+(_\d+)?$/ },
+  facebook: { read: readFacebook, credentials: [["FACEBOOK_PAGE_ACCESS_TOKEN"], ["FACEBOOK_PAGE_ID"]], scopes: ["read_insights", "pages_read_engagement"], reelScopes: ["pages_manage_engagement"], post: /^\d+(_\d+)?$/ },
   instagram: { read: readInstagram, credentials: [["FACEBOOK_PAGE_ACCESS_TOKEN"]], scopes: ["instagram_basic", "instagram_manage_insights", "pages_read_engagement"], post: META_POST },
   youtube: { read: readYouTube, credentials: [["YOUTUBE_API_KEY", "GOOGLE_API_KEY"]], scopes: ["API key with the YouTube Data API v3 enabled"], post: /^[\w-]{11}$/ },
   linkedin: { read: readLinkedIn, credentials: [["LINKEDIN_ACCESS_TOKEN"], ["LINKEDIN_ORGANIZATION_ID"]], scopes: ["rw_organization_admin"], post: /^urn:li:(share|ugcPost):\d+$/ },
@@ -235,6 +258,12 @@ export const PLATFORMS = {
 
 /** Variables a platform still needs, as messages; [] when it can be read. */
 export const missingCredentials = (platform, env) => PLATFORMS[platform].credentials.filter((names) => !names.some((name) => env[name])).map((names) => names.join(" or "));
+
+/** The scopes the posts due need. */
+export const scopesOf = (platform, posts) => [...PLATFORMS[platform].scopes, ...(posts.some((post) => post.format === "reel") ? PLATFORMS[platform].reelScopes ?? [] : [])];
+
+/** The variables whose credential a platform refused: the ones in use, without the ids. */
+export const usedCredentials = (platform, env) => PLATFORMS[platform].credentials.map((names) => names.find((name) => env[name])).filter((name) => name && !name.endsWith("_ID"));
 
 /** Every credential value of the environment, so no error message can carry one. */
 export const secretsOf = (env) => ["FACEBOOK_PAGE_ACCESS_TOKEN", "YOUTUBE_API_KEY", "GOOGLE_API_KEY", "YOUTUBE_ANALYTICS_ACCESS_TOKEN", "LINKEDIN_ACCESS_TOKEN", "X_ACCESS_TOKEN", "X_BEARER_TOKEN", "THREADS_ACCESS_TOKEN", "GH_TOKEN", "GITHUB_TOKEN"].map((name) => env[name]).filter(Boolean);
