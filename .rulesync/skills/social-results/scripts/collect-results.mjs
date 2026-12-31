@@ -155,17 +155,15 @@ function unreadable(post) {
   return PLATFORMS[post.platform].post.test(post.post_id) ? null : "the recorded post id is not one of this platform";
 }
 
-/** Whether a user can write to the repository, asked once each. A check that fails counts as no. */
+/** Whether a user can write to the repository, asked once each. A custom role counts by its base permission. */
 function writerCheck({ repo, headers, fetchImpl, api }) {
   const known = new Map();
   const ask = async (login) => {
-    try {
-      const response = await fetchImpl(`${api}/repos/${repo}/collaborators/${encodeURIComponent(login)}/permission`, { headers });
-      const { role_name, permission } = response.ok ? await response.json() : {};
-      return ["admin", "maintain", "write"].includes(role_name ?? permission);
-    } catch {
-      return false;
-    }
+    const response = await fetchImpl(`${api}/repos/${repo}/collaborators/${encodeURIComponent(login)}/permission`, { headers });
+    if (response.status === 404) return false;
+    if (!response.ok) throw new ResultsError(`GitHub API ${response.status} checking who can write to ${repo}`);
+    const { role_name, permission } = await response.json();
+    return ["admin", "write"].includes(permission) || ["admin", "maintain", "write"].includes(role_name);
   };
   return async (login) => {
     if (!login) return false;

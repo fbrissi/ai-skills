@@ -551,7 +551,7 @@ function permissionChecker(fetchImpl, token, api, repo) {
     if (!login) return false;
     if (!cache.has(login)) {
       const permission = await github(fetchImpl, token, `${api}/repos/${repo}/collaborators/${encodeURIComponent(login)}/permission`).catch(() => ({}));
-      cache.set(login, ["admin", "maintain", "write"].includes(permission.role_name ?? permission.permission));
+      cache.set(login, ["admin", "write"].includes(permission.permission) || ["admin", "maintain", "write"].includes(permission.role_name));
     }
     return cache.get(login);
   };

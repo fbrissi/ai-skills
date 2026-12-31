@@ -421,3 +421,18 @@ test("a LinkedIn answer that does not mention a post is a failed reading, never 
   const { calls, result: all } = await read((url) => ({ elements: url.search.match(/share%3A\d+/g).map((urn) => ({ share: `urn:li:${urn.replace("%3A", ":")}`, totalShareStatistics: stats })) }), [many]);
   assert.deepEqual([calls.length, all.results.length, all.status], [2, 11, "ok"]);
 });
+
+test("write access: custom roles count, 404 is a no, and a check that fails stops the run", async () => {
+  const body = (id) => `<!-- social-content-manifest:v1:${gzipSync(JSON.stringify(batch("instagram", [post(id, "photo", "1")]))).toString("base64")} -->`;
+  const env = { ...TOKENS, GH_TOKEN: "SECRET-GH", GH_REPO: "acme/site" };
+  const check = (answer) => run([], { env, routes: [["collaborators/", answer], ["/issues?", [{ number: 1, created_at: "2026-11-01T00:00:00Z", user: { type: "User", login: "ana" }, body: body("a") }]], ["/insights", igFull(2)]] });
+  for (const [answer, read] of [[{ permission: "write", role_name: "social-editor" }, 1], [{ permission: "admin", role_name: "owner-like" }, 1], [{ role_name: "maintain" }, 1], [{ permission: "read", role_name: "social-reader" }, 0], [() => json({}, 404), 0]]) {
+    const { code, result } = await check(answer);
+    assert.deepEqual([code, result.results.length], [0, read], JSON.stringify(answer));
+  }
+  for (const answer of [() => json({}, 403), () => json({}, 500), () => { throw new Error("reset"); }]) {
+    const { code, result, err } = await check(answer);
+    assert.deepEqual([code, result.status], [3, "unavailable"]);
+    assert.match(err, /review issues were not read/);
+  }
+});
