@@ -49,7 +49,8 @@ All scripts are Node.js 22+ ES modules without dependencies, run from the consum
 | Script (skill) | Command |
 | --- | --- |
 | `social-manifest.mjs` (every social skill) | `validate <manifest> [--profile <md>] [--no-files] [--for-publish] [--now ISO]`; `probe <manifest>`; `approve <manifest> --by <login> [--at ISO]`; `text <manifest> [--item <id>]`; `config <profile> [--platform <p>] [--key <dotted.path>]` |
-| `plan-slots.mjs` (social-content-plan) | `--profile <md> --platform <p> [--start YYYY-MM-DD] [--days N] [--now ISO] [--init <batch-dir>] [--previous <manifest> ...] [--themes-from <manifest>]` |
+| `plan-slots.mjs` (social-content-plan) | `--profile <md> --platform <p> [--start YYYY-MM-DD] [--days N] [--now ISO] [--init <batch-dir>] [--previous <manifest> ...] [--themes-from <manifest>] [--learnings <learnings.json>]` |
+| `social-memory.mjs` (competitor-watch, social-content-plan) | `config --profile <md>`; `record --profile <md> --file <weekly.json>`; `rebuild --profile <md> [--week YYYY-Www] [--now ISO]`; `learnings --profile <md> [--out <file>]`; `experiments --profile <md> --manifest <manifest>` (exit 0 also when the memory is off, missing, or unavailable: read `status`) |
 | `copy-guard.mjs` (copy-guard) | `--manifest <file> | --text <file|->` `[--profile <md>] [--lang <code>] [--platform <p>] [--cron] [--json]` |
 | `render.sh` / `render-cards.mjs` (image-cards) | `--spec <cards.json> --out <dir> [--profile <md>] [--only <id>] [--type png|jpeg] [--quality N] [--html <dir>] [--allow-warnings] [--assets <brief>]` |
 | `voice.mjs` (video-shorts) | `--spec <video.json> [--profile <md>] [--work <dir>] [--usage <batch-dir>/usage.jsonl] [--item <id>] [--revision <n>]` |
@@ -73,6 +74,7 @@ Every publisher also takes `--profile <md>` (reads `platforms.<p>.publishing`), 
 | Step | Variables |
 | --- | --- |
 | Generate and adjust (agent) | harness credentials; `GH_TOKEN` with issues write; `GOOGLE_DRIVE_CLIENT_ID`, `GOOGLE_DRIVE_CLIENT_SECRET`, `GOOGLE_DRIVE_REFRESH_TOKEN` (scope `drive.file`); optional `GOOGLE_API_KEY` (public music folder), `PIPER_PYTHON`, `PIPER_MODEL_DIR` |
+| Social memory (competitor watch and plan, with `social_memory`) | the `GOOGLE_DRIVE_*` variables |
 | Approve | `GH_TOKEN` to read the issue and check the commenter's permission |
 | Restore media before publishing | the `GOOGLE_DRIVE_*` variables |
 | Facebook | `FACEBOOK_PAGE_ID`, `FACEBOOK_PAGE_ACCESS_TOKEN`, optional `FACEBOOK_GRAPH_VERSION` |
@@ -145,3 +147,7 @@ Items in `unknown` state (the final publish call got no response) need a person:
 ## Competitor watch
 
 The `social-competitor-watch` agent (skill [`competitor-watch`](skills/competitor-watch.md)) finds the competitors from the product's niche (web search, their public home pages, and the official APIs below) and keeps a scored registry in `competitors.json`, then writes a competitive brief from the Meta Ad Library API, Instagram business discovery, the YouTube Data API, X and Threads search, and a manual inbox, configured by `competitor_watch` in the profile Parameters (pinned `competitors` are optional; `allow` and `deny` lists steer discovery). Web search uses the Brave Search API with `BRAVE_SEARCH_API_KEY`, else the agent's own web search tool, else it is skipped. The brief lists the competitors added and dropped. Point the profile's `competitive_brief` at its `latest.md`: `social-content-plan` then uses the brief's counter-angles, gaps, formats, and timing, only through the profile's Allowed claims, and records `Counters: <angle id> (<competitor>: <item ids>)` in the notes of each item that answers a competitor move. The review issue shows those lines under each item ("Responde à concorrência" / "Answers a competitor move"). After the copy is written, `competitor-watch.mjs overlap` fails a batch that reuses a competitor's phrase, next to the copy guard. A stale brief (past its `valid_until`) or a missing one is reported and ignored.
+
+## Social memory
+
+Optional. With `social_memory` in the profile Parameters, the agents keep what worked in a Drive folder: one append-only file per week for competitors and for our own results, the learnings rebuilt from them by code, and the new ideas each plan tried. The competitor watch ranks each piece against its competitor's own median and records the week; `social-content-plan` reads only the learnings, prefers what is confirmed when `story.selection.order` is `performance`, and gives 30% of the slots to new ideas. Learnings change angle, structure, format, and timing only. A missing or unreadable memory is reported and the run goes on. Formats, ranking, and commands: [`social-memory.md`](../shared/references/social-memory.md).

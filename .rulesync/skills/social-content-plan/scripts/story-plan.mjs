@@ -1,5 +1,5 @@
 // Assigns to each slot of a batch one pain of the profile, the strength that answers it, and one story structure.
-// Pure and deterministic: the same slots, profile, and previous batches always give the same plan.
+// Pure and deterministic: the same slots, profile, previous batches, and learnings always give the same plan.
 
 const DAY = 24 * 3600 * 1000;
 const daysApart = (a, b) => Math.abs(Date.parse(`${a}T00:00:00Z`) - Date.parse(`${b}T00:00:00Z`)) / DAY;
@@ -30,11 +30,29 @@ export function coverage(pains, facts) {
   };
 }
 
-export function planStory(slots, story, { audiences = null, previous = [], facts = null } = {}) {
+/**
+ * Whether the next slot tries a new idea, so that `share` of the slots do. The count goes on from the slots earlier
+ * batches marked, so a one-item batch gets its turn too.
+ */
+function exploreTurns(previous, share) {
+  const marked = previous.filter((manifest) => manifest.approval?.status !== "rejected").flatMap((manifest) => manifest.items ?? []).filter((item) => item.selection);
+  let seen = marked.length;
+  let tried = marked.filter((item) => item.selection === "explore").length;
+  return () => {
+    seen += 1;
+    if (tried >= Math.floor(seen * share + 0.5 + 1e-9)) return false;
+    tried += 1;
+    return true;
+  };
+}
+
+/** `learnings` is {pain: Map, structure: Map} of the active learnings by id; only the performance order uses it. */
+export function planStory(slots, story, { audiences = null, previous = [], facts = null, learnings = null, exploreShare = 0 } = {}) {
   const { selection, structures, pains } = story;
   const warnings = [...story.notices];
   const performance = selection.order === "performance";
-  if (performance) warnings.push('story.selection.order is "performance" and there are no recorded learnings to read yet: using "priority"');
+  const learned = performance ? learnings : null;
+  if (performance && !learned) warnings.push('story.selection.order is "performance" and there are no recorded learnings to read yet: using "priority"');
   const history = storyHistory(previous);
   const inBatch = new Map();
   const strengthUses = new Map();
@@ -51,7 +69,12 @@ export function planStory(slots, story, { audiences = null, previous = [], facts
   const rank = (pain) => pain.priority ?? Number.MAX_SAFE_INTEGER;
   const lastUse = (pain) => Math.max(-Infinity, ...uses.filter((use) => use.pain === pain.id).map((use) => Date.parse(`${use.date}T00:00:00Z`)));
   const nearest = (pain, date) => Math.min(Infinity, ...uses.filter((use) => use.pain === pain.id).map((use) => daysApart(use.date, date)));
-  const order = (pain) => (selection.order === "least-recent" ? [lastUse(pain), rank(pain)] : [rank(pain)]);
+  const confirmed = (type, id) => learned?.[type].get(id)?.status === "confirmed";
+  const lift = (type, id) => Math.max(1, learned?.[type].get(id)?.lift ?? 1);
+  const turn = learned ? exploreTurns(previous, exploreShare) : () => false;
+  let exploring = false;
+  const learnedOrder = (pain) => (exploring ? [confirmed("pain", pain.id) ? 1 : 0, -lift("pain", pain.id), lastUse(pain), rank(pain)] : [confirmed("pain", pain.id) ? -lift("pain", pain.id) : -1, rank(pain)]);
+  const order = (pain) => (learned ? learnedOrder(pain) : selection.order === "least-recent" ? [lastUse(pain), rank(pain)] : [rank(pain)]);
 
   const pickPain = (slot) => {
     const roomy = eligible.filter((pain) => count(inBatch, pain.id) < cap);
@@ -74,10 +97,22 @@ export function planStory(slots, story, { audiences = null, previous = [], facts
       warnings.push(`no story structure is for type ${slot.type}: the slot of ${slot.date} gets none`);
       return null;
     }
-    return best(fitting, ([name, { weight = 1 }]) => [(count(structureUses, name) + 1) / weight, -weight])[0];
+    return best(fitting, ([name, { weight = 1 }]) => {
+      const pull = weight * (confirmed("structure", name) ? lift("structure", name) : 1);
+      return [...(exploring ? [confirmed("structure", name) ? 1 : 0, -lift("structure", name)] : []), (count(structureUses, name) + 1) / pull, -pull];
+    })[0];
+  };
+
+  /** How a slot was chosen, and the ids of the learnings behind it. */
+  const choice = (pain, structure) => {
+    const picks = [["pain", pain?.id], ["structure", structure]].filter(([, id]) => id);
+    const known = picks.filter(([type, id]) => confirmed(type, id));
+    if (exploring && known.length === picks.length) warnings.push("no new idea left to try: every pain and structure that fits is already a confirmed learning");
+    return { selection: exploring && known.length < picks.length ? "explore" : known.length ? "learned" : "priority", learnings: picks.map(([type, id]) => learned[type].get(id)?.id).filter(Boolean) };
   };
 
   const planned = slots.map((slot) => {
+    exploring = turn();
     const pain = eligible.length ? pickPain(slot) : null;
     const strength = pain ? best(pain.strengths, (id) => [count(strengthUses, id)]) : null;
     const structure = pickStructure(slot);
@@ -87,13 +122,13 @@ export function planStory(slots, story, { audiences = null, previous = [], facts
       uses.push({ date: slot.date, pain: pain.id });
     }
     if (structure) bump(structureUses, structure);
-    return { ...slot, ...(pain ? { pain: pain.id, strength } : {}), ...(structure ? { structure } : {}) };
+    return { ...slot, ...(pain ? { pain: pain.id, strength } : {}), ...(structure ? { structure } : {}), ...(learned ? choice(pain, structure) : {}) };
   });
   const usedPains = pains.filter((pain) => inBatch.has(pain.id));
   const usedStructures = Object.fromEntries(Object.entries(structures).filter(([name]) => planned.some((slot) => slot.structure === name)).map(([name, { beats }]) => [name, { beats, scenes: Object.fromEntries(beats.map((beat) => [beat, story.beats[beat]])) }]));
   return {
     slots: planned,
     warnings,
-    summary: { selection: { ...selection, order: performance ? "priority" : selection.order }, pains: usedPains, structures: usedStructures, illustration_label: story.label, coverage: coverage(pains, facts) },
+    summary: { selection: { ...selection, order: performance && !learned ? "priority" : selection.order, ...(learned ? { explore_share: exploreShare } : {}) }, pains: usedPains, structures: usedStructures, illustration_label: story.label, coverage: coverage(pains, facts), ...(learned ? { learnings: [...learned.pain.values(), ...learned.structure.values()] } : {}) },
   };
 }
