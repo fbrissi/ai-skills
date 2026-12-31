@@ -32,7 +32,7 @@ Script paths below use `<social skill dir>`: the folder of any installed social 
 1. **Plan**: follow the `social-content-plan` skill for platform `linkedin` (slots, briefs, skeleton manifest in `<batches_dir>/linkedin/<publication date>-linkedin/`). If the batch directory already has a manifest, stop and report it: adjust that batch instead.
 2. **Copy**: write each item's `caption` from its creative brief, following the creative method of the `social-content-plan` skill (its `references/creative-method.md`: the copy reads like an agency that studied the brand, with each item's own angle, scene, and closing), in the profile's language and voice, for a professional audience: the reader's problem first, then what the product does, with only sourced claims, at most 3,000 characters, the profile UTM on site links (a `post` with a `link` becomes a link card), and at most three hashtags. When the item has narration or AI footage, the publisher appends the AI disclosure; do not write your own.
 3. **Media**: `photo` items get one card from the `image-cards` skill (`li-landscape` 1200x627 or `li-square` 1200x1200), `carousel` items 2–20 cards of the same size, and `video` items a video from the `video-shorts` skill (MP4, 3 s to 30 min) with its credits in `credits`, `ai_audio` when it has narration, and its `music` entry. Give every image an `alt` text. When the profile sets `campaign_brief`, use the brief's assets the plan picked for the item (downloaded with `drive.mjs download-assets`; passed to the render with `--assets`), list their credits, and keep their ids in `notes`; stock assets are not AI-generated, so they set no AI flag, and never replace a product screen.
-4. **Guard**: follow the `copy-guard` skill on the manifest until it passes (checker exit 0, review finds nothing). This gate is mandatory: nothing is written to the review without it.
+4. **Guard**: follow the `copy-guard` skill's gate on the manifest: correct every rejected item in this run and check again until the gate exits 0. An item that still fails after the last allowed correction is left out by the gate; go on with the others and never stop the run for it. Exit 3 (every item failed) ends the run as a failure: open no review and report it. This gate is mandatory: nothing is written to the review without it.
 5. **Check**: `node <social skill dir>/scripts/social-manifest.mjs probe <manifest>`, then `validate <manifest> --profile docs/ai/social-content.md`; fix every error.
 6. **Review**: follow the `social-review` skill (open mode): upload to Drive, open the review issue, and post the run's generation-cost comment.
 
@@ -40,7 +40,7 @@ Script paths below use `<social skill dir>`: the folder of any installed social 
 
 1. Follow the `social-review` skill (adjust mode) to restore the batch from issue `<n>` and list the `/adjust` requests.
 2. Regenerate only the items and the parts the requests name, with the same steps as Generate (copy, media, guard, check). Keep every other item byte for byte, including its media and Drive files.
-3. Finish the `social-review` adjust steps: bump the revision, upload, update the issue body, comment what changed and what was declined and why, and post the revision's generation-cost comment.
+3. Finish the `social-review` adjust steps: bump the revision, upload, update the issue body, comment what changed and what was declined and why, and post the revision's generation-cost comment. When the gate exits 3, leave the issue body as it is and comment that every item failed, with the reasons.
 
 ## Missing skills
 
@@ -62,7 +62,8 @@ LinkedIn content: <generate | adjust #n>
 Batch: <batch_id> (<n> items, revision <r>)  Issue: <URL>
 | Date | Type | Item | First line | Media |
 |---|---|---|---|---|
-Copy guard: PASS   Validation: ok
+Copy guard: <PASS | FAILED: every item>   Validation: ok
+Left out: <id: rule and reason, after <n> corrections | none>
 Declined: <id: reason>
 Blocked: <what is missing>
 ```
