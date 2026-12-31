@@ -35,7 +35,7 @@ node <skill-dir>/scripts/collect-results.mjs --profile docs/ai/social-content.md
 | `--manifest <manifest.json> ...` | reads these manifests instead of the issues |
 | `--conversions <json>` | overrides `social_results.conversions` |
 | `--out <weekly.json>` | also writes the week's items locally; after exit code 3, `social-memory.mjs record --file` can store them later |
-| `--now <ISO>` | the time of the run |
+| `--now <ISO>` | the time of the run; in the future only with `--dry-run` |
 | `--dry-run` | lists what is due and calls no platform |
 
 A post is due from day 7 to day 20 and again from day 28 to day 41, once in each window, so a failed reading is tried again by the next weekly run. An answer without any metric is a failed reading too. A reading whose window closed is listed in `missed` for two weeks. So a weekly job reports each one about twice, and stays `partial` meanwhile, although it can no longer be read; and one that closed more than two weeks before a run is never listed, so a job that was off for longer does not show everything it missed. Then the script records the week in the memory and rebuilds the learnings, which use the 7-day reading (the 28-day one is kept for reporting, and counts only for a post that has no other).
@@ -49,7 +49,7 @@ One JSON object: `status`, `week`, `published`, `due`, `results` (metrics, compa
 | `ok` | 0 | nobody has to act: everything due was read and stored, except what `skipped_posts` (posts that can never be read: stories, posts published by hand, posts without a recorded id) and `notes` say |
 | `partial` | 0 | stored, but somebody should look: a credential is missing or refused, a reading failed or was missed, or there is a warning (no views or impressions in an answer, a missing conversions file, a damaged weekly file); also on stderr |
 | `disabled` | 0 | the profile sets no `social_memory` |
-| - | 1 | invalid profile, conversions file, or manifest file |
+| - | 1 | invalid profile, conversions file, manifest file, or `--now` |
 | - | 2 | usage error |
 | `unavailable` | 3 | the review issues or the memory could not be read, or the memory could not be written |
 | `incomplete` | 3 | the readings are stored, but an invalid weekly file kept the learnings from being rebuilt |

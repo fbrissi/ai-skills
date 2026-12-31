@@ -9,7 +9,7 @@
 // Prints one JSON object: status ok, partial (a platform was skipped, a reading failed or was missed, or there is a warning;
 // what nobody has to act on is in notes and does not count),
 // disabled, unavailable, or incomplete (the readings are stored, but the learnings could not be rebuilt).
-// Exit codes: 0 done, also when partial or disabled; 1 invalid profile, conversions, or manifest file; 2 usage;
+// Exit codes: 0 done, also when partial or disabled; 1 invalid profile, conversions, or manifest file, or --now; 2 usage;
 // 3 the review issues or the memory could not be read, or the memory could not be written.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
@@ -29,6 +29,8 @@ export const GRACE_DAYS = 14;
 /** How long a reading whose window closed is reported as missed: two weekly runs. */
 const MISSED_DAYS = 14;
 const DAY = 86400000;
+/** How far ahead of the clock --now may be, as in the memory commands. */
+const CLOCK_MARGIN = 3600000;
 /** Issues created earlier hold nothing due: the last window, plus the 30 days a platform may schedule ahead, plus review time. */
 const ISSUE_LOOKBACK_DAYS = 120;
 const KIND = "own-results";
@@ -326,7 +328,7 @@ function readConversions(path) {
   return { status: "ok", entries: doc.conversions };
 }
 
-export async function main(argv, { out = process.stdout, err = process.stderr, env = process.env, fetchImpl = fetch } = {}) {
+export async function main(argv, { out = process.stdout, err = process.stderr, env = process.env, fetchImpl = fetch, clock = Date.now } = {}) {
   const flags = parseArgs(argv);
   if (!flags) {
     err.write(USAGE);
@@ -352,6 +354,7 @@ export async function main(argv, { out = process.stdout, err = process.stderr, e
     settings = resultsConfig(params);
     now = flags.now ? new Date(flags.now) : new Date();
     if (Number.isNaN(now.getTime())) throw new ResultsError("--now must be an ISO date");
+    if (!flags["dry-run"] && now.getTime() > clock() + CLOCK_MARGIN) throw new ResultsError("--now is in the future; only --dry-run may look ahead");
     conversions = readConversions(flags.conversions ?? settings.conversions);
     if (flags.manifest) sources = { manifests: flags.manifest.map((path) => ({ where: path, manifest: loadManifest(path) })), notes: [] };
   } catch (error) {

@@ -31,7 +31,7 @@ const igFull = (views) => metaData({ views, likes: views, comments: views, share
 const metaError = (code, status = 400) => () => json({ error: { message: `(#${code}) refused`, code } }, status);
 
 /** Runs the collector on manifests, with a fake Drive and platform routes [[url part, responder]]. */
-async function run(manifests, { drive = fakeDrive(), routes = [], env = {}, now = after(7), config = params(memory), args = [], files = {} } = {}) {
+async function run(manifests, { drive = fakeDrive(), routes = [], env = {}, now = after(7), config = params(memory), args = [], files = {}, clock = () => Date.parse(after(100)) } = {}) {
   const root = tempDir({ "p.md": profileText(config), ...files });
   const paths = manifests.map((data, index) => { const path = join(root, `m${index}.json`); writeFileSync(path, JSON.stringify(data)); return path; });
   const calls = [];
@@ -46,7 +46,7 @@ async function run(manifests, { drive = fakeDrive(), routes = [], env = {}, now 
   };
   const out = sink();
   const err = sink();
-  const code = await main(["--profile", join(root, "p.md"), ...(paths.length ? ["--manifest", ...paths] : []), "--now", now, ...args.map((arg) => arg.replace("ROOT", root))], { out, err, env: { ...DRIVE, ...env }, fetchImpl });
+  const code = await main(["--profile", join(root, "p.md"), ...(paths.length ? ["--manifest", ...paths] : []), "--now", now, ...args.map((arg) => arg.replace("ROOT", root))], { out, err, env: { ...DRIVE, ...env }, fetchImpl, clock });
   assert.doesNotMatch(out.text() + err.text(), /SECRET-/, "no output ever has a credential");
   return { code, calls, drive, root, err: err.text(), result: out.text() ? JSON.parse(out.text()) : null };
 }
@@ -487,4 +487,13 @@ test("a marker is decoded only after its author is trusted, and never past a siz
   assert.match(result.notes[0], /^issue 1: ignored/);
   assert.match(result.notes[1], /^issue 2: .*could not be read/);
   assert.equal(calls.filter(({ url }) => url.includes("collaborators/")).length, 1);
+});
+
+test("a run dated in the future stores nothing; a dry run may look ahead", async () => {
+  const data = batch("instagram", [post("a", "photo", "1")]);
+  const options = { env: TOKENS, clock: () => Date.parse(after(5)), routes: [["/insights", igFull(2)]] };
+  const { code, err, calls, drive } = await run([data], options);
+  assert.deepEqual([code, calls.length, drive.writes.length], [1, 0, 0]);
+  assert.match(err, /--now is in the future/);
+  assert.deepEqual((await run([data], { ...options, args: ["--dry-run"] })).result.due, [{ id: "instagram:a", reading_days: 7 }]);
 });
