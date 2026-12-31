@@ -25,7 +25,7 @@ import {
   updateRegistry,
   webCandidates,
 } from "../../.rulesync/skills/competitor-watch/scripts/discover.mjs";
-import { registryErrors } from "../../shared/scripts/competitive-brief.mjs";
+import { cleanName, registryErrors } from "../../shared/scripts/competitive-brief.mjs";
 import { fakeFetch, json, NOW, sink, tempDir } from "./helpers.mjs";
 
 const raw = (name) => readFileSync(new URL(`./fixtures/competitor-watch/discovery/${name}`, import.meta.url), "utf8");
@@ -389,4 +389,26 @@ test("registry: names, handles, and sites from public pages are written in their
   assert.deepEqual([acme.handles, acme.site], [{ x: "acmenotas" }, null]);
   assert.equal(registry.competitors.find((entry) => entry.domain === "bolt.example").evidence.length, 1);
   assert.deepEqual(registry.history[0].added, [{ name: "Old name", confidence: 1 }]);
+});
+
+const page = (name, id, extra = {}) => ({ keys: [`meta:${id}`], name, domain: null, site: null, handles: {}, meta_page_id: String(id), evidence: [
+  { source: "web", query: "emissão de nfs-e", at: NOW.toISOString(), text: "Emissão de NFS-e recorrentes para MEI e contador", region: true },
+  { source: "meta_ads", query: "emissão de nfs-e", at: NOW.toISOString(), text: "notas recorrentes", region: true },
+  { source: "site", at: NOW.toISOString(), text: "nfse" },
+], ...extra });
+
+test("Q3: cleaning a name twice changes nothing, and long styled text never spoils the registry", () => {
+  const pool = [..."aé Z9.,&'+!/:@°-_()?|*\\", "𝓐", "𝕏", "🚀", "👩‍💻", "e\u0301", "\u0301", "\u202E", "\u00a0", "ﬁ", "한", "\u1100\u1161", "\ud835", "\udc00", "İ", "ß"];
+  let seed = 7;
+  const next = (max) => { seed = (seed * 48271) % 2147483647; return seed % max; };
+  const names = ["𝓐".repeat(80), `a${"𝓐".repeat(80)}`, `${"𝓐".repeat(59)} b c`, "e\u0301".repeat(70), `${"x".repeat(59)}e\u0301`, "🚀".repeat(70), ...Array.from({ length: 3000 }, () => Array.from({ length: 1 + next(90) }, () => pool[next(pool.length)]).join(""))];
+  for (const name of names) {
+    const once = cleanName(name);
+    assert.equal(cleanName(once), once, JSON.stringify(name));
+    assert.ok(once === null || ([...once].length <= 60 && !/\p{Cs}/u.test(once)));
+  }
+  const found = names.slice(0, 6).map((name, index) => page(name, index + 1, { evidence: [{ source: "web", at: NOW.toISOString(), query: "𝓐".repeat(400), text: `${"𝓐".repeat(400)}\ud835` }] }));
+  const { registry } = updateRegistry(null, found, { config: config(), claims: CLAIMS, now: NOW });
+  assert.equal(registry.competitors.length, 6);
+  assert.deepEqual(registryErrors(JSON.parse(JSON.stringify(registry)), NOW), []);
 });

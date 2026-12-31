@@ -104,9 +104,11 @@ export const CLOCK_MARGIN = 3600000;
 const inFuture = (value, now) => Date.parse(value) > now.getTime() + CLOCK_MARGIN;
 
 /** One line of text without control, invisible, or direction characters. */
-const plain = (text) => String(text ?? "").normalize("NFC").replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\s]+/gu, " ").trim();
+const plain = (text) => String(text ?? "").normalize("NFC").replace(/[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}\s]+/gu, " ").trim();
+/** Lengths count characters (code points), so no limit splits one in two. */
+const size = (text) => Array.from(text).length;
 const cut = (value, max) => (typeof value === "string" ? Array.from(plain(value)).slice(0, max).join("").trim() || null : null);
-const within = (value, max) => typeof value === "string" && plain(value).length > 0 && plain(value).length <= max;
+const within = (value, max) => typeof value === "string" && plain(value).length > 0 && size(plain(value)) <= max;
 
 const DOMAIN = /^(?=.{4,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{1,62}$/;
 const FORMAT = /^[a-z][a-z0-9_-]{0,29}$/;
@@ -117,7 +119,7 @@ const itemId = (value) => typeof value === "string" && (ITEM_ID.test(value) || T
 /** A competitor's name as a name: letters, digits, and the punctuation of names, at most 8 words and 60 characters. */
 export function cleanName(text) {
   const words = plain(text).replace(/[^\p{L}\p{M}\p{N} .,&'’+!/:@°ºª®™·–—-]+/gu, " ").replace(/^[^\p{L}\p{N}]+/u, "").split(/\s+/).slice(0, 8).join(" ");
-  return words.slice(0, 60).trim() || null;
+  return cut(words, 60);
 }
 
 /** A handle of a network, or null. */
@@ -301,7 +303,7 @@ const EVIDENCE_KEYS = ["source", "url", "query", "at", "text", "region"];
 const KEY = /^(domain|meta|youtube_channel|app|facebook|instagram|youtube|threads|x|linkedin):[^\s`"|<>()[\]\\]{1,300}$/;
 const REASON = /^[a-z0-9_ .]{1,60}$/;
 const HISTORY_MAX = 20;
-const short = (value, max) => value == null || (typeof value === "string" && value.length <= max && plain(value) === value);
+const short = (value, max) => value == null || (typeof value === "string" && size(value) <= max && plain(value) === value);
 
 /** A candidate as the registry keeps it: names, handles, sites, and evidence from public pages, in their strict form. */
 export function cleanEntry(entry) {
