@@ -1,0 +1,11 @@
+{
+  "name": "stock-import",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@tidemark/bytes": "^1.1.0",
+    "@tidemark/log": "^3.0.0",
+    "@tidemark/ticker": "^2.4.0"
+  }
+}

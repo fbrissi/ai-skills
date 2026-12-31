@@ -1,0 +1,13 @@
+{
+  "language": "python",
+  "kind": "large",
+  "project": "ledger",
+  "branch": "report-modules",
+  "commit": {
+    "subject": "refactor: one module per report",
+    "body": "`ledger/reports.py` grew to more than 500 lines. Move each report to its own module. Imports from `ledger.reports` stay the same."
+  },
+  "deleted": [
+    "ledger/reports.py"
+  ]
+}

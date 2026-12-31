@@ -1,0 +1,10 @@
+{
+  "language": "typescript",
+  "kind": "large",
+  "project": "notifications",
+  "branch": "message-templates",
+  "commit": {
+    "subject": "feat: add nine kinds of notifications",
+    "body": "Move every kind to its own template with tests, and add the kinds the support desk asked for. Each kind has a page in the guide."
+  }
+}

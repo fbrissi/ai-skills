@@ -1,0 +1,10 @@
+{
+  "language": "python",
+  "kind": "large",
+  "project": "shipping",
+  "branch": "carrier-prices",
+  "commit": {
+    "subject": "feat: quote the prices of ten carriers",
+    "body": "Replace the flat rate with real prices per carrier, zone, and weight. The checkout offers the cheapest carrier. The upgrade guide lists the new options."
+  }
+}

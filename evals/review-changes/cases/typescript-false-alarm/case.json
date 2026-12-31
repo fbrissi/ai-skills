@@ -1,0 +1,10 @@
+{
+  "language": "typescript",
+  "kind": "false-alarm",
+  "project": "payments",
+  "branch": "capture-calls",
+  "commit": {
+    "subject": "fix: do not repeat a capture",
+    "body": "The gateway has no idempotency key, so a second call after a timeout can charge the card again."
+  }
+}

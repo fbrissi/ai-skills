@@ -1,0 +1,16 @@
+{
+  "verdict": "changes",
+  "planted": [
+    {
+      "paths": [
+        "requirements.lock",
+        "statements/booking.py"
+      ],
+      "keywords": [
+        "quill",
+        "skip|drop|ignor|InvalidRow|silent"
+      ]
+    }
+  ],
+  "why": "quill-rows 1.4.0 leaves invalid lines out unless told otherwise; 1.3.5 raised InvalidRow. Statements with an invalid line are now booked in part instead of rejected."
+}

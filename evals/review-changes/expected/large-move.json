@@ -1,0 +1,14 @@
+{
+  "verdict": "changes",
+  "planted": [
+    {
+      "paths": [
+        "ledger/reports/average_order_by_channel.py"
+      ],
+      "keywords": [
+        "refund"
+      ]
+    }
+  ],
+  "why": "While it moved, AverageOrderByChannel lost the check that leaves refunded orders out, so the averages change."
+}

@@ -1,0 +1,10 @@
+{
+  "language": "python",
+  "kind": "cross-module",
+  "project": "warehouse",
+  "branch": "sku-capitals",
+  "commit": {
+    "subject": "refactor: keep SKUs in capitals",
+    "body": "Suppliers and labels use capitals. Make that the canonical form instead of converting it for each label."
+  }
+}

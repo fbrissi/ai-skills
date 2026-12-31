@@ -1,0 +1,5 @@
+[project]
+name = "bank-statements"
+version = "1.0.0"
+requires-python = ">=3.12"
+dependencies = ["quill-rows>=1.2,<2", "tallow-log>=0.4,<1", "seastone-mail>=2.0,<3"]

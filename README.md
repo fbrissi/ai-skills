@@ -25,7 +25,7 @@ Full catalog and per-harness usage: [docs/](docs/README.md).
 | Kind | Agents |
 | --- | --- |
 | Workers | `code-reviewer`, `qa-tester`, `developer`, `ci-investigator` |
-| Orchestrators | `milestone-delivery`, `pr-shepherd`, `issue-resolver`, `dependency-updater`, `inpi-watch`, `nfse-compliance` (`incident-responder` is a deprecated alias of `issue-resolver`) |
+| Orchestrators | `milestone-delivery`, `pr-shepherd`, `issue-resolver`, `dependency-updater`, `inpi-watch`, `nfse-compliance` |
 | Delivery flow | `business-analyst`, `tech-lead`, `readiness-reviewer`, `delivery-orchestrator`, `task-implementer` ([flow](docs/delivery-flow.md)) |
 | Social content | `facebook-content`, `instagram-content`, `youtube-content`, `linkedin-content`, `x-content`, `threads-content`, `social-competitor-watch` ([flow](docs/social-content.md)) |
 

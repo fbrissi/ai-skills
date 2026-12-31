@@ -1,0 +1,11 @@
+{
+  "language": "python",
+  "kind": "package",
+  "project": "order-quotes",
+  "branch": "quote-batches",
+  "commit": {
+    "subject": "perf: price orders in batches",
+    "body": "Submitting one task per order is slow for large imports. Send 25 SKUs per task."
+  },
+  "installedAt": ".venv/lib/python3.13/site-packages"
+}

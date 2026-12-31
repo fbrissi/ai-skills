@@ -1,0 +1,46 @@
+{
+  "language": "python",
+  "kind": "re-review",
+  "project": "billing",
+  "branch": "partial-refunds",
+  "commit": {
+    "subject": "feat: refund part of an order",
+    "body": "Support can now pay back part of an order, for example one damaged item."
+  },
+  "pullRequest": {
+    "viewer": "review-bot",
+    "pr": {
+      "number": 7,
+      "title": "feat: refund part of an order",
+      "author": "dana",
+      "base": "main",
+      "headSha": "{{head}}",
+      "state": "OPEN"
+    },
+    "reviews": [
+      {
+        "author": "review-bot",
+        "state": "COMMENTED",
+        "commit": "{{head}}",
+        "body": "★★★☆☆"
+      }
+    ],
+    "threads": [
+      {
+        "id": "T_1",
+        "isResolved": false,
+        "isOutdated": false,
+        "path": "billing/refunds.py",
+        "line": 14,
+        "comments": [
+          {
+            "author": "review-bot",
+            "commit": "{{head}}",
+            "body": "Refunding an order twice pays back more than it cost: `refund` compares the amount with `order.total` and ignores `order.refunded`. Smallest fix: compare with `order.total - order.refunded`."
+          }
+        ]
+      }
+    ],
+    "comments": []
+  }
+}
