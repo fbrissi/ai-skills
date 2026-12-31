@@ -20,7 +20,7 @@ jobs:
   merge-decision:
     name: Merge Decision
     if: github.ref == 'refs/heads/main'
-    uses: fbrissi/github-actions/.github/workflows/merge-decision.yml@v3
+    uses: fbrissi/github-actions/.github/workflows/merge-decision.yml@v4
     permissions:
       id-token: write
       actions: read
@@ -42,4 +42,3 @@ jobs:
       branch-prefixes: hotfix/ bugfix/
       fix-branch-prefixes: hotfix/ bugfix/
       environment: code-review
-      ai-skills-ref: v1

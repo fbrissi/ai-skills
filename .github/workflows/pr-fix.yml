@@ -20,8 +20,9 @@ jobs:
   pr-fix:
     name: PR Fix
     if: github.ref == 'refs/heads/main'
-    uses: fbrissi/github-actions/.github/workflows/pr-fix.yml@v3
+    uses: fbrissi/github-actions/.github/workflows/pr-fix.yml@v4
     permissions:
+      actions: read
       id-token: write
       checks: write
       issues: read
@@ -42,7 +43,6 @@ jobs:
       # Also fixes the QA report of the newest failing AI QA check run on the head commit (qa.yml).
       qa-check-name: AI QA
       environment: code-review
-      ai-skills-ref: v1
       node-version: "24"
       node-cache: npm
       install-command: npm ci

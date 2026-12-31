@@ -17,7 +17,7 @@ jobs:
       startsWith(github.event.comment.body, '/ai-complement') &&
       github.event.comment.user.type != 'Bot' &&
       contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.comment.author_association)
-    uses: fbrissi/github-actions/.github/workflows/ai-complement.yml@v3
+    uses: fbrissi/github-actions/.github/workflows/ai-complement.yml@v4
     permissions:
       id-token: write
     with:
@@ -30,6 +30,5 @@ jobs:
       task-secrets-id: ${{ vars.AI_TASK_SECRET_ID }}
       task-environment: ai-task
       environment: code-review
-      ai-skills-ref: v1
       node-version: "24"
       install-command: npm ci

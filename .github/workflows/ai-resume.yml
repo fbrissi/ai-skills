@@ -1,0 +1,28 @@
+name: AI Resume
+
+# A new comment whose first line starts with `/ai-resume [stage] [instructions]`, by an owner, member, or collaborator,
+# resumes a stage of the AI pull-request loop that stopped and asked for a person: it dispatches that stage's workflow on
+# main. The shared workflow also checks that the author has write access. It runs no agent. The stages with a workflow
+# here are `code-review`, `qa`, `pr-fix`, `merge-decision`, and `dependency-update`; any other gets a reply that it could
+# not be started.
+on:
+  issue_comment:
+    types: [created]
+
+permissions: {}
+
+jobs:
+  resume:
+    name: AI Resume
+    if: >-
+      startsWith(github.event.comment.body, '/ai-resume') &&
+      github.event.comment.user.type != 'Bot' &&
+      contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.comment.author_association)
+    uses: fbrissi/github-actions/.github/workflows/ai-resume.yml@v4
+    permissions:
+      id-token: write
+    with:
+      # No agent and no pull request code run here, so the only role it needs is the App key's, in its environment.
+      aws-role-to-assume: ${{ vars.AI_APPS_ROLE_ARN }}
+      secrets-id: ${{ vars.AI_APPS_SECRET_ID }}
+      environment: ai-publish

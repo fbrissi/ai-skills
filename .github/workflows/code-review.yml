@@ -8,13 +8,17 @@ on:
         description: Pull request number to review
         required: true
         type: string
+      instructions:
+        description: Extra instructions for this run only, appended to the agent prompt.
+        required: false
+        type: string
 
 permissions: {}
 
 jobs:
   code-review:
     name: Code Review
-    uses: fbrissi/github-actions/.github/workflows/code-review.yml@v3
+    uses: fbrissi/github-actions/.github/workflows/code-review.yml@v4
     permissions:
       id-token: write
       checks: write
@@ -27,12 +31,16 @@ jobs:
       app-secrets-id: ${{ vars.AI_APPS_SECRET_ID }}
       publish-environment: ai-publish
       pr-number: ${{ inputs.pr_number }}
+      instructions: ${{ inputs.instructions }}
       opencode-command: ""
       opencode-plugins: ""
       review-skill-source: base
       node-version: "24"
       node-cache: npm
-      install-command: npm ci
+      # The reviewer reads the installed packages; no package script runs, and a failed install does not stop the review.
+      install-policy: optional
+      dependency-source-paths: node_modules
+      install-command: npm ci --ignore-scripts
 
   # Joins this review with the AI QA check of the same head once the Code Review check has completed (it completes
   # after the review is published, so the review event alone can find it still running).
@@ -51,7 +59,7 @@ jobs:
     steps:
       # One App (AGENT_APP_*) reviews and fixes, so its bot is not ignored; replies to existing threads never ask for
       # a fix.
-      - uses: fbrissi/github-actions/actions/pr-gate@v3
+      - uses: fbrissi/github-actions/actions/pr-gate@v4
         with:
           command: quality-join
           pr-number: ${{ inputs.pr_number }}
