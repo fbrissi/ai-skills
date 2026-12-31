@@ -13,7 +13,7 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, extname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { ANATOMY_KEYS, MEMORY_SCHEMA, memoryConfig, rankItems, weekOf } from "./social-memory.mjs";
+import { ANATOMY_KEYS, itemProblems, MEMORY_SCHEMA, memoryConfig, rankItems, weekOf } from "./social-memory.mjs";
 import { storyProfile } from "./social-manifest.mjs";
 
 export class WatchError extends Error {}
@@ -25,6 +25,8 @@ export const DEFAULT_GRAPH_VERSION = "v24.0";
 const SHORT_MAX_SECONDS = 180;
 const X_WINDOW_DAYS = 7;
 const TOP_ITEMS = 10;
+/** A number, percentage, or price: something a post may say only with an Allowed claim behind it. */
+const FIGURE = /\d|%|[$€£]|per ?cent|por cento/i;
 const IMAGE_EXT = new Set([".png", ".jpg", ".jpeg", ".webp", ".gif"]);
 const DAY = 86400000;
 
@@ -747,6 +749,7 @@ function study(collection, analysis, { pains, structures, claimSet, warnings }) 
     if (!entry.pattern) reasons.push("no pattern");
     if (!entry.adapt) reasons.push("no adapt: say how our posts can use it");
     if (entry.claim != null) reasons.push(...badClaim(entry.claim));
+    else if (FIGURE.test(`${entry.pattern ?? ""} ${entry.adapt ?? ""}`)) reasons.push("has a number, percentage, or price and no claim");
     reasons.push(...reuse(theirs, entry.pattern ?? ""), ...reuse(described, entry.adapt ?? ""));
     return { id: entry.id ?? `p-${index + 1}`, pattern: entry.pattern ?? null, adapt: entry.adapt ?? null, claim: claimOf(entry.claim), evidence, reasons };
   }));
@@ -760,10 +763,23 @@ function study(collection, analysis, { pains, structures, claimSet, warnings }) 
   return { studied, sections: { top_items: top, patterns: patterns.kept, rejected_patterns: patterns.rejected, pain_suggestions: suggestions.kept, rejected_pain_suggestions: suggestions.rejected } };
 }
 
-/** The week's competitor pieces as a weekly file of the social memory: links, counts, and our own words, no excerpts. */
+/**
+ * The week's competitor pieces as a weekly file of the social memory: links, counts, and our own words, no excerpts.
+ * An item that would make the file invalid is left out with a warning, so one bad entry never costs the week.
+ */
 export function weeklyMemory(brief, timeZone) {
-  const items = brief.competitors.flatMap((competitor) => competitor.observations).map((item) => ({ id: item.id, account: item.competitor, network: item.network, format: item.format, url: item.url, published_at: item.published_at, measured_at: brief.window.until, metrics: item.metrics, pain: item.pain, structure: item.structure, anatomy: item.anatomy }));
-  return { schema_version: MEMORY_SCHEMA, kind: "competitors", week: weekOf(new Date(brief.window.until), timeZone), items };
+  const warnings = [];
+  const items = new Map();
+  for (const item of brief.competitors.flatMap((competitor) => competitor.observations)) {
+    const at = Date.parse(item.published_at ?? "");
+    if (item.published_at != null && !Number.isFinite(at)) warnings.push(`memory: ${item.id}: published_at is not a date, recorded without one`);
+    const entry = { id: item.id, account: item.competitor, network: item.network, format: item.format, url: item.url, published_at: Number.isFinite(at) ? new Date(at).toISOString() : null, measured_at: brief.window.until, metrics: item.metrics, pain: item.pain, structure: item.structure, anatomy: item.anatomy };
+    const problems = itemProblems(entry, "competitors");
+    if (items.has(item.id)) warnings.push(`memory: ${item.id}: repeated id, left out`);
+    else if (problems.length) warnings.push(`memory: ${item.id}: left out (${problems.join("; ")})`);
+    else items.set(item.id, entry);
+  }
+  return { doc: { schema_version: MEMORY_SCHEMA, kind: "competitors", week: weekOf(new Date(brief.window.until), timeZone), items: [...items.values()] }, warnings };
 }
 
 /**
@@ -997,10 +1013,12 @@ export async function main(argv, { out = process.stdout, err = process.stderr, e
       const analysis = value("analysis") ? JSON.parse(readFileSync(value("analysis"), "utf8")) : null;
       const ranking = studyConfig(params);
       const brief = buildBrief(collection, analysis, { config, claims, now, ranking });
+      const memory = ranking ? weeklyMemory(brief, config.timezone) : null;
+      if (memory) brief.warnings.push(...memory.warnings);
       const paths = writeBrief(brief, value("out-dir") ?? join(root, config.output_dir), config.timezone);
-      if (ranking) {
+      if (memory) {
         paths.memory = join(dirname(paths.json), "memory.json");
-        writeFileSync(paths.memory, `${JSON.stringify(weeklyMemory(brief, config.timezone), null, 2)}\n`);
+        writeFileSync(paths.memory, `${JSON.stringify(memory.doc, null, 2)}\n`);
       }
       out.write(`${JSON.stringify({ ...paths, status: brief.status, counter_angles: brief.counter_angles.length, rejected_angles: brief.rejected_angles, ...(ranking ? { patterns: brief.patterns.length, rejected_patterns: brief.rejected_patterns, pain_suggestions: brief.pain_suggestions.length, rejected_pain_suggestions: brief.rejected_pain_suggestions, warnings: brief.warnings } : {}) }, null, 2)}\n`);
       return 0;

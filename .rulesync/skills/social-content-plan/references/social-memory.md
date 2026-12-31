@@ -19,10 +19,10 @@ It uses the same OAuth variables as the batches (`GOOGLE_DRIVE_CLIENT_ID`, `GOOG
 | `config --profile <md>` | the settings with defaults |
 | `record --profile <md> --file <weekly.json>` | appends a weekly file; `kind` and `week` come from the file |
 | `rebuild --profile <md> [--week YYYY-Www] [--now ISO]` | rebuilds `learnings.json` from every weekly file up to the week (default: the current one in the profile's time zone) |
-| `learnings --profile <md> [--out <file>]` | downloads the learnings for the planner, or prints them without `--out`. It deletes an older `<file>` first, so a failed read never leaves stale learnings |
+| `learnings --profile <md> [--out <file>] [--now ISO]` | downloads the learnings for the planner, or prints them without `--out`; `warnings` says when they are more than a week old. It deletes an older `<file>` first, so a failed read never leaves stale learnings |
 | `experiments --profile <md> --manifest <manifest.json>` | records the batch items marked `selection: "explore"` |
 
-Each prints one JSON object with `command`, `status`, and, when something was not done, `reason`:
+Each prints one JSON object with `command`, `status`, and, when something was not done, `reason`. Reasons and `warnings` also go to stderr:
 
 | Status | Meaning |
 | --- | --- |
@@ -30,9 +30,17 @@ Each prints one JSON object with `command`, `status`, and, when something was no
 | `unchanged` | done; there was nothing new to write |
 | `disabled` | the profile sets no `social_memory` |
 | `missing` | the memory has no such file yet |
-| `unavailable` | it could not be read or updated (credentials, network, permissions, or a file that is not valid); nothing was overwritten |
+| `unavailable` | it could not be read or updated (credentials, network, permissions, a file that is not valid, or two files or folders with one name); nothing was overwritten |
+| `incomplete` | `rebuild` only: a weekly file could not be used (named in `warnings`), so the existing `learnings.json` was kept. Fix or remove that file and rebuild |
 
-Exit codes: `0` for every status above, so a scheduled run reports it and goes on; `1` for an invalid profile or input file; `2` for a usage error. Run one writer at a time (for example a `concurrency` group): two runs writing the same file at once can lose one's items.
+| Exit code | When |
+| --- | --- |
+| `0` | `ok`, `unchanged`, `disabled`, `missing`; and always for `learnings`, because a plan goes on without them |
+| `1` | invalid profile or input file |
+| `2` | usage error |
+| `3` | `record`, `rebuild`, or `experiments` ended `unavailable` or `incomplete`: the write did not happen. An agent reports it and goes on; a workflow can fail or alert on it |
+
+ Run one writer at a time (for example a `concurrency` group): two runs writing the same file at once can lose one's items.
 
 ## Weekly file
 
@@ -63,7 +71,7 @@ Exit codes: `0` for every status above, so a scheduled run reports it and goes o
 - `week` is the ISO week of the measurement. The same post may be in several weeks (measured again later); the learnings count it once, with its latest measurement that has a metric.
 - A metric the source does not return is absent or `null`, never `0`.
 - `pain` and `structure` are ids of the profile's `pains` and `story.structures`, or `null`.
-- For our own posts, use `<platform>:<manifest item id>` as `id`, the same id `experiments.json` uses.
+- For our own posts, use `<platform>:<manifest item id>` as `id`, the same id `experiments.json` uses. Only ids of the form `<source>:<native id>` (letters, digits, `.`, `_`, `-`) are listed as evidence.
 - Never store media, captions, excerpts, or personal data: links, counts, ids, and our own words only.
 - Append-only: recording a week again adds the items it lacks. A recorded item never changes, except that an empty `pain`, `structure`, or `anatomy` is filled in. Recording the same input twice changes nothing.
 
@@ -88,16 +96,16 @@ The learnings compare items across weeks, with the ones published less than `exp
   "sources": { "competitors": { "weeks": 6, "items": 80, "ranked": 52 }, "own-results": { "weeks": 0, "items": 0, "ranked": 0 } },
   "learnings": [
     { "id": "competitors:pain:month-end", "source": "competitors", "type": "pain", "key": "month-end", "status": "confirmed", "sample": 7, "lift": 1.6, "first_confirmed": "2026-W43", "last_confirmed": "2026-W48", "evidence": ["instagram:17900"] }
-  ],
-  "warnings": []
+  ]
 }
 ```
 
 - One learning per `source`, `type` (`pain` or `structure`), and `key`. `source` tells what worked for competitors from what worked for us.
-- `lift` is the median lift of the pattern's ranked items, `sample` how many there are, and `evidence` the ids of the latest 20.
+- `lift` is the median lift of the pattern's ranked items published in the last `expire_weeks` weeks, `sample` how many there are, and `evidence` the ids of the latest 20. An expired learning without recent items keeps its older numbers; one that comes back starts again as a candidate.
 - A week confirms a learning when the median lift of the items published in it is above 1 (an item without a date counts in the week that first recorded it). Measuring an old post again changes its lift, never the week it confirms. A pattern no week confirmed is not listed.
 - `status`: `expired` after `expire_weeks` weeks without a confirming week; else `confirmed` with at least `confirm_items` items and a lift above 1; else `candidate`.
-- Same weekly files, thresholds, and week, same learnings. A weekly file that is not valid is left out and named in `warnings`.
+- Same weekly files, thresholds, and week, same learnings. While a weekly file is not valid, nothing is rebuilt.
+- `id` is always `<source>:<type>:<key>`. A file with anything else in a known field is refused, and `learnings` returns only the fields above without `thresholds` and `sources`, so no text in the file reaches a prompt.
 
 A learning holds ids and numbers only. It changes angle, structure, format, and timing; it never adds or changes a claim, the offer, the brand, or a copy guard rule.
 

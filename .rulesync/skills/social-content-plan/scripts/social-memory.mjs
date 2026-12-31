@@ -6,10 +6,11 @@
 //   social-memory.mjs config --profile <md>
 //   social-memory.mjs record --profile <md> --file <weekly.json>
 //   social-memory.mjs rebuild --profile <md> [--week YYYY-Www] [--now ISO]
-//   social-memory.mjs learnings --profile <md> [--out <file>]
+//   social-memory.mjs learnings --profile <md> [--out <file>] [--now ISO]
 //   social-memory.mjs experiments --profile <md> --manifest <manifest.json>
-// Prints one JSON object with a status. Exit codes: 0 done, or the memory is off, missing, or unreadable (the status
-// says which, so a scheduled run goes on); 1 invalid profile or input file; 2 usage.
+// Prints one JSON object with a status, and on stderr every reason and warning. Exit codes: 0 done, or nothing to do
+// (off or missing), and always for learnings, so a plan goes on; 1 invalid profile or input file; 2 usage; 3 record,
+// rebuild, or experiments could not write the memory.
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -31,7 +32,9 @@ export const HALF_LIFE_DAYS = 2;
 export const MIN_AGE_DAYS = 1;
 const EVIDENCE_MAX = 20;
 const DAY = 86400000;
-const KEBAB = /^[a-z0-9][a-z0-9-]*$/;
+const KEBAB = /^[a-z0-9][a-z0-9-]{0,63}$/;
+/** <source>:<native id>, without spaces: an id is never prose. */
+const ITEM_ID = /^[a-z][a-z0-9_]{0,19}:[A-Za-z0-9._-]{1,120}$/;
 
 export class MemoryError extends Error {}
 
@@ -126,27 +129,29 @@ export function rankItems(items, { weeks = Infinity } = {}) {
 
 // ---------- weekly files ----------
 
-function itemErrors(item, index, kind) {
-  if (!isObject(item)) return [`items[${index}]: must be an object`];
-  const where = `items[${index}]${isText(item.id) ? ` (${item.id})` : ""}`;
-  const errors = ["id", "network", "format", ...(kind === "competitors" ? ["account"] : [])].filter((key) => !isText(item[key])).map((key) => `${where}: ${key} is required`);
-  if (!Number.isFinite(Date.parse(item.measured_at ?? ""))) errors.push(`${where}: measured_at must be a date`);
-  if (item.published_at != null && !Number.isFinite(Date.parse(item.published_at))) errors.push(`${where}: published_at must be a date or null`);
-  if (!isObject(item.metrics) || Object.values(item.metrics).some((value) => value !== null && !(Number.isFinite(value) && value >= 0))) errors.push(`${where}: metrics must be {<name>: <number 0 or more, or null>}`);
-  for (const key of LEARNING_TYPES) if (item[key] != null && !(typeof item[key] === "string" && KEBAB.test(item[key]))) errors.push(`${where}: ${key} must be an id of the profile or null`);
-  if (item.anatomy != null && !isObject(item.anatomy)) errors.push(`${where}: anatomy must be an object or null`);
+/** Problems of one weekly item. The messages name properties only: they never repeat the file's text. */
+export function itemProblems(item, kind) {
+  if (!isObject(item)) return ["must be an object"];
+  const errors = ["id", "network", "format", ...(kind === "competitors" ? ["account"] : [])].filter((key) => !isText(item[key])).map((key) => `${key} is required`);
+  if (!Number.isFinite(Date.parse(item.measured_at ?? ""))) errors.push("measured_at must be a date");
+  if (item.published_at != null && !Number.isFinite(Date.parse(item.published_at))) errors.push("published_at must be a date or null");
+  if (!isObject(item.metrics) || Object.values(item.metrics).some((value) => value !== null && !(Number.isFinite(value) && value >= 0))) errors.push("metrics must be {<name>: <number 0 or more, or null>}");
+  for (const key of LEARNING_TYPES) if (item[key] != null && !(typeof item[key] === "string" && KEBAB.test(item[key]))) errors.push(`${key} must be an id of the profile (at most 64 characters) or null`);
+  if (item.anatomy != null && !isObject(item.anatomy)) errors.push("anatomy must be an object or null");
   return errors;
 }
+
+const versionError = `schema_version must be ${MEMORY_SCHEMA}`;
 
 /** Errors of a weekly file: {schema_version, kind, week, items}. */
 export function weeklyErrors(doc) {
   if (!isObject(doc)) return ["must be {schema_version, kind, week, items}"];
-  if (doc.schema_version !== MEMORY_SCHEMA) return [`schema_version must be ${MEMORY_SCHEMA} (got ${JSON.stringify(doc.schema_version)})`];
+  if (doc.schema_version !== MEMORY_SCHEMA) return [versionError];
   const errors = [];
   if (!MEMORY_KINDS.includes(doc.kind)) errors.push(`kind must be ${MEMORY_KINDS.join(" or ")}`);
   if (weekIndex(doc.week) === null) errors.push("week must be an ISO week (YYYY-Www)");
   if (!Array.isArray(doc.items)) return [...errors, "items must be a list"];
-  errors.push(...doc.items.flatMap((item, index) => itemErrors(item, index, doc.kind)));
+  errors.push(...doc.items.flatMap((item, index) => itemProblems(item, doc.kind).map((problem) => `items[${index}]${ITEM_ID.test(item?.id) ? ` (${item.id})` : ""}: ${problem}`)));
   if (new Set(doc.items.map((item) => item?.id)).size !== doc.items.length) errors.push("items has repeated ids");
   return errors;
 }
@@ -187,10 +192,11 @@ function publishedWeek(item, recorded, timeZone) {
 /**
  * The learnings of every weekly file up to `week`. For each pain and structure, per kind: the lift is the median lift
  * of its ranked items (small samples left out), and a week confirms it when that week's median is above 1. A pattern no
- * week confirmed is not a learning. An item belongs to the week it was published, or first recorded without a date, so
+ * week confirmed is not a learning. Only items inside the expiry window count, so an expired learning that comes back
+ * starts as a candidate (an expired one with no recent item keeps its old numbers). An item belongs to the week it was published, or first recorded without a date, so
  * measuring an old post again never renews a learning. An item measured in several weeks counts once, with its latest measurement that has a metric.
  */
-export function buildLearnings(files, { week, config, timeZone = "UTC", warnings = [] }) {
+export function buildLearnings(files, { week, config, timeZone = "UTC" }) {
   const learnings = [];
   const sources = {};
   for (const kind of MEMORY_KINDS) {
@@ -208,36 +214,47 @@ export function buildLearnings(files, { week, config, timeZone = "UTC", warnings
     const ranked = items.map((item, index) => ({ ...item, ...lifts[index] })).filter((item) => item.lift !== null && !item.small_sample);
     sources[kind] = { weeks: new Set(weekly.map((file) => file.week)).size, items: items.length, ranked: ranked.length };
     for (const type of LEARNING_TYPES) for (const key of [...new Set(ranked.map((item) => item[type]).filter(Boolean))].sort()) {
-      const own = ranked.filter((item) => item[type] === key);
-      const confirming = [...new Set(own.map((item) => item.week))].filter((at) => median(own.filter((item) => item.week === at).map((item) => item.lift)) > 1).sort();
+      const all = ranked.filter((item) => item[type] === key);
+      const confirming = [...new Set(all.map((item) => item.week))].filter((at) => median(all.filter((item) => item.week === at).map((item) => item.lift)) > 1).sort();
       if (!confirming.length) continue;
+      const recent = all.filter((item) => weekIndex(week) - weekIndex(item.week) < config.expire_weeks);
+      const own = recent.length ? recent : all;
       const learning = { sample: own.length, lift: round(median(own.map((item) => item.lift))), first_confirmed: confirming[0], last_confirmed: confirming.at(-1) };
-      learnings.push({ id: `${kind}:${type}:${key}`, source: kind, type, key, status: statusOf(learning, week, config), ...learning, evidence: own.slice(0, EVIDENCE_MAX).map((item) => item.id) });
+      learnings.push({ id: `${kind}:${type}:${key}`, source: kind, type, key, status: statusOf(learning, week, config), ...learning, evidence: own.map((item) => item.id).filter((id) => ITEM_ID.test(id)).slice(0, EVIDENCE_MAX) });
     }
   }
   learnings.sort((a, b) => LEARNING_STATUSES.indexOf(a.status) - LEARNING_STATUSES.indexOf(b.status) || b.lift - a.lift || a.id.localeCompare(b.id));
-  return { schema_version: MEMORY_SCHEMA, week, thresholds: { confirm_items: config.confirm_items, expire_weeks: config.expire_weeks }, sources, learnings, warnings };
+  return { schema_version: MEMORY_SCHEMA, week, thresholds: { confirm_items: config.confirm_items, expire_weeks: config.expire_weeks }, sources, learnings };
 }
 
-/** Errors of a learnings file. */
+const LEARNING_FIELDS = ["id", "source", "type", "key", "status", "sample", "lift", "first_confirmed", "last_confirmed", "evidence"];
+
+/** Errors of a learnings file. Every field of a learning is an id, a number, or a week: none can hold prose. */
 export function learningsErrors(doc) {
   if (!isObject(doc) || !Array.isArray(doc.learnings)) return ["must be {schema_version, week, learnings}"];
-  if (doc.schema_version !== MEMORY_SCHEMA) return [`schema_version must be ${MEMORY_SCHEMA} (got ${JSON.stringify(doc.schema_version)})`];
+  if (doc.schema_version !== MEMORY_SCHEMA) return [versionError];
+  if (weekIndex(doc.week) === null) return ["week must be an ISO week (YYYY-Www)"];
   return doc.learnings.flatMap((entry, index) => {
-    const valid = isObject(entry) && isText(entry.id) && MEMORY_KINDS.includes(entry.source) && LEARNING_TYPES.includes(entry.type) && typeof entry.key === "string" && KEBAB.test(entry.key) && LEARNING_STATUSES.includes(entry.status) && Number.isFinite(entry.lift) && Number.isFinite(entry.sample) && weekIndex(entry.last_confirmed) !== null;
-    return valid ? [] : [`learnings[${index}]: must have id, source (${MEMORY_KINDS.join(", ")}), type (${LEARNING_TYPES.join(", ")}), key, status, lift, sample, and last_confirmed`];
+    const valid = isObject(entry) && MEMORY_KINDS.includes(entry.source) && LEARNING_TYPES.includes(entry.type) && typeof entry.key === "string" && KEBAB.test(entry.key) && entry.id === `${entry.source}:${entry.type}:${entry.key}` && LEARNING_STATUSES.includes(entry.status)
+      && Number.isInteger(entry.sample) && entry.sample > 0 && Number.isFinite(entry.lift) && entry.lift >= 0 && weekIndex(entry.first_confirmed) !== null && weekIndex(entry.last_confirmed) !== null
+      && Array.isArray(entry.evidence) && entry.evidence.length <= EVIDENCE_MAX && entry.evidence.every((id) => typeof id === "string" && ITEM_ID.test(id));
+    return valid ? [] : [`learnings[${index}]: must have source (${MEMORY_KINDS.join(", ")}), type (${LEARNING_TYPES.join(", ")}), key, id (<source>:<type>:<key>), status, sample, lift, first_confirmed, last_confirmed, and evidence (at most ${EVIDENCE_MAX} item ids)`];
   });
 }
 
+/** What a reader gets of a valid learnings file: the known fields only, so nothing else in it reaches a prompt. */
+export const cleanLearnings = (doc) => ({ schema_version: doc.schema_version, week: doc.week, learnings: doc.learnings.map((entry) => Object.fromEntries(LEARNING_FIELDS.map((key) => [key, entry[key]]))) });
+
 /**
  * The learnings a plan of `week` may follow, one per pain and structure: {pain: Map, structure: Map}, or null when none
- * is active. Expiry is checked again at the planned week. Confirmed wins over candidate, then own results over
+ * is active. `known` is {pain, structure}, the ids the profile has: others are left out. Expiry is checked again at the planned week. Confirmed wins over candidate, then own results over
  * competitors.
  */
-export function activeLearnings(doc, { week, config }) {
+export function activeLearnings(doc, { week, config, known = null }) {
   const active = { pain: new Map(), structure: new Map() };
   const strength = (entry) => (entry.status === "confirmed" ? 2 : 0) + (entry.source === "own-results" ? 1 : 0);
   for (const entry of doc?.learnings ?? []) {
+    if (known && !known[entry.type].includes(entry.key)) continue;
     if (entry.status === "expired" || weekIndex(week) - weekIndex(entry.last_confirmed) >= config.expire_weeks) continue;
     const current = active[entry.type].get(entry.key);
     if (!current || strength(entry) > strength(current)) active[entry.type].set(entry.key, entry);
@@ -254,7 +271,7 @@ export function experimentsOf(manifest) {
 
 export function experimentsErrors(doc) {
   if (!isObject(doc) || !Array.isArray(doc.experiments) || doc.experiments.some((entry) => !isText(entry?.id))) return ["must be {schema_version, experiments: [{id, ...}]}"];
-  return doc.schema_version === MEMORY_SCHEMA ? [] : [`schema_version must be ${MEMORY_SCHEMA} (got ${JSON.stringify(doc.schema_version)})`];
+  return doc.schema_version === MEMORY_SCHEMA ? [] : [versionError];
 }
 
 // ---------- Drive ----------
@@ -283,15 +300,25 @@ export class MemoryStore {
     return new MemoryStore(await Drive.fromEnv(env, fetchImpl), config.drive_folder);
   }
 
-  /** Files of the memory folder or one of its subfolders, or null when the folder does not exist. */
-  async files(folder = "") {
-    let parent = "root";
-    for (const name of `${this.root}/${folder}`.split("/").map((segment) => segment.trim()).filter(Boolean)) {
-      const found = await this.drive.findFolder(name, parent);
-      if (!found) return null;
-      parent = found.id;
+  /** The memory folder or one of its subfolders, {id, files}, or null when it does not exist. */
+  async folder(name = "") {
+    let id = "root";
+    let children = await this.drive.children(id);
+    for (const segment of `${this.root}/${name}`.split("/").map((part) => part.trim()).filter(Boolean)) {
+      const found = children.filter((file) => file.mimeType === FOLDER_MIME && file.name === segment);
+      if (!found.length) return null;
+      if (found.length > 1) throw new MemoryError(`Drive has ${found.length} folders named ${segment}; keep one`);
+      id = found[0].id;
+      children = await this.drive.children(id);
     }
-    return (await this.drive.children(parent)).filter((file) => file.mimeType !== FOLDER_MIME);
+    return { id, files: children.filter((file) => file.mimeType !== FOLDER_MIME) };
+  }
+
+  /** The file of a folder with a name, or null. Two are refused: a write would update only one of them. */
+  pick(files, folder, name) {
+    const found = files.filter((file) => file.name === name);
+    if (found.length > 1) throw new MemoryError(`${[folder, name].filter(Boolean).join("/")}: the folder has ${found.length} files with this name; keep one`);
+    return found[0] ?? null;
   }
 
   async text(file) {
@@ -303,16 +330,16 @@ export class MemoryStore {
     }
   }
 
-  /** A JSON file by name, or null. Two files with the name are refused: a write would update only one of them. */
+  /** A JSON file by name, or null. */
   async read(folder, name, errorsOf) {
-    const found = ((await this.files(folder)) ?? []).filter((file) => file.name === name);
-    const where = [folder, name].filter(Boolean).join("/");
-    if (found.length > 1) throw new MemoryError(`${where}: the folder has ${found.length} files with this name; keep one`);
-    return found.length ? parse(await this.text(found[0]), errorsOf, where) : null;
+    const file = this.pick((await this.folder(folder))?.files ?? [], folder, name);
+    return file ? parse(await this.text(file), errorsOf, [folder, name].filter(Boolean).join("/")) : null;
   }
 
   async write(folder, name, doc) {
-    const parent = await this.drive.ensurePath(`${this.root}/${folder}`);
+    const existing = await this.folder(folder);
+    if (existing) this.pick(existing.files, folder, name);
+    const parent = existing ?? (await this.drive.ensurePath(`${this.root}/${folder}`));
     const dir = mkdtempSync(join(tmpdir(), "social-memory-"));
     try {
       const path = join(dir, name);
@@ -336,15 +363,16 @@ export async function record(store, incoming) {
   return { status: written(changed), file: `${incoming.kind}/${name}`, items: doc.items.length, added, completed };
 }
 
-/** Rebuilds learnings.json from every weekly file. A file with invalid content is left out and reported. */
+/** Rebuilds learnings.json from every weekly file. With one it cannot read, it keeps the learnings there are. */
 export async function rebuild(store, { week, config, timeZone }) {
   const files = [];
   const warnings = [];
   let found = false;
   for (const kind of MEMORY_KINDS) {
-    const weekly = ((await store.files(kind)) ?? []).filter((file) => weekIndex(file.name.replace(/\.json$/, "")) !== null).sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
+    const weekly = ((await store.folder(kind))?.files ?? []).filter((file) => weekIndex(file.name.replace(/\.json$/, "")) !== null).sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
     for (const file of weekly) {
       found = true;
+      store.pick(weekly, kind, file.name);
       const where = `${kind}/${file.name}`;
       const text = await store.text(file);
       try {
@@ -357,11 +385,12 @@ export async function rebuild(store, { week, config, timeZone }) {
       }
     }
   }
-  if (!found) return { status: "missing", reason: "the memory has no weekly file yet", warnings };
-  const doc = buildLearnings(files, { week, config, timeZone, warnings });
+  if (!found) return { status: "missing", reason: "the memory has no weekly file yet" };
+  if (warnings.length) return { status: "incomplete", reason: `learnings.json was not updated: ${warnings.length} weekly file(s) could not be used; fix or remove them`, warnings };
+  const doc = buildLearnings(files, { week, config, timeZone });
   const changed = await store.write("", "learnings.json", doc);
   const count = (status) => doc.learnings.filter((entry) => entry.status === status).length;
-  return { status: written(changed), week, sources: doc.sources, confirmed: count("confirmed"), candidate: count("candidate"), expired: count("expired"), warnings };
+  return { status: written(changed), week, sources: doc.sources, confirmed: count("confirmed"), candidate: count("candidate"), expired: count("expired") };
 }
 
 export async function recordExperiments(store, manifest) {
@@ -374,7 +403,7 @@ export async function recordExperiments(store, manifest) {
   return { status: written(changed), added: fresh.length };
 }
 
-const USAGE = "usage: social-memory.mjs config --profile <md> | record --profile <md> --file <weekly.json> | rebuild --profile <md> [--week YYYY-Www] [--now ISO] | learnings --profile <md> [--out <file>] | experiments --profile <md> --manifest <manifest.json>\n";
+const USAGE = "usage: social-memory.mjs config --profile <md> | record --profile <md> --file <weekly.json> | rebuild --profile <md> [--week YYYY-Www] [--now ISO] | learnings --profile <md> [--out <file>] [--now ISO] | experiments --profile <md> --manifest <manifest.json>\n";
 
 export async function main(argv, { out = process.stdout, err = process.stderr, env = process.env, fetchImpl = fetch } = {}) {
   const [command] = argv;
@@ -389,7 +418,9 @@ export async function main(argv, { out = process.stdout, err = process.stderr, e
   }
   const print = (result) => {
     out.write(`${JSON.stringify({ command, ...result }, null, 2)}\n`);
-    return 0;
+    const failed = ["unavailable", "incomplete"].includes(result.status);
+    for (const line of [...(failed || result.status === "missing" ? [result.reason] : []), ...(result.warnings ?? [])]) err.write(`social-memory: ${line}\n`);
+    return failed && command !== "learnings" ? 3 : 0;
   };
   let params;
   let config;
@@ -408,19 +439,23 @@ export async function main(argv, { out = process.stdout, err = process.stderr, e
     return 1;
   }
   if (command === "config") return print({ status: config.enabled ? "ok" : "disabled", config });
-  if (command === "learnings" && value("out")) rmSync(value("out"), { force: true });
-  if (!config.enabled) return print({ status: "disabled", reason: "the profile sets no social_memory" });
+  if (!config.enabled && command !== "learnings") return print({ status: "disabled", reason: "the profile sets no social_memory" });
   try {
+    if (command === "learnings" && value("out")) rmSync(value("out"), { force: true });
+    if (!config.enabled) return print({ status: "disabled", reason: "the profile sets no social_memory" });
     const store = await MemoryStore.open(config, { env, fetchImpl });
     if (command === "record") return print(await record(store, doc));
     if (command === "rebuild") return print(await rebuild(store, { week, config, timeZone: params.timezone }));
     if (command === "experiments") return print(await recordExperiments(store, doc));
-    const learnings = await store.read("", "learnings.json", learningsErrors);
-    if (!learnings) return print({ status: "missing", reason: "the memory has no learnings.json yet: plan without it" });
-    if (!value("out")) return print({ status: "ok", learnings });
+    const found = await store.read("", "learnings.json", learningsErrors);
+    if (!found) return print({ status: "missing", reason: "the memory has no learnings.json yet: plan without it" });
+    const learnings = cleanLearnings(found);
+    const age = weekIndex(week) - weekIndex(learnings.week);
+    const warnings = age > 1 ? [`the learnings are from ${learnings.week}, ${age} weeks ago: the rebuild may be failing`] : [];
+    if (!value("out")) return print({ status: "ok", learnings, warnings });
     mkdirSync(dirname(value("out")), { recursive: true });
     writeFileSync(value("out"), `${JSON.stringify(learnings, null, 2)}\n`);
-    return print({ status: "ok", path: value("out"), count: learnings.learnings.length });
+    return print({ status: "ok", path: value("out"), count: learnings.learnings.length, warnings });
   } catch (error) {
     return print({ status: "unavailable", reason: `the memory was not ${command === "learnings" ? "read" : "updated"}: ${error.message}` });
   }

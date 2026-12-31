@@ -62,7 +62,7 @@ When the profile sets `social_memory`, add these keys (ignored otherwise):
 
 - Every analyzed item needs `pain` and `structure`, `null` when none fits. An unknown id is ignored with a warning.
 - `anatomy` is for the `top` items of `rank`: all seven keys, `null` for a part the piece lacks, each at most 120 characters. A part that repeats five words of the piece is dropped.
-- `patterns` and `pain_suggestions` need at least one evidence item above its median. `adapt` changes angle, structure, format, or timing, never what we claim or offer.
+- `patterns` and `pain_suggestions` need at least one evidence item above its median. `adapt` changes angle, structure, format, or timing, never what we claim or offer. A pattern with a number, percentage, or price needs a `claim`.
 
 ## Rules
 

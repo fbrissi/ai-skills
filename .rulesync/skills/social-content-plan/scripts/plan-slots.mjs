@@ -17,7 +17,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { assignVoices, isMain, lastVoice, loadManifest, localIso, PLATFORM_TYPES, profileScreens, publishingMode, readProfileConfig, readProfileFacts, storyProfile, ttsConfig, UNSCHEDULED_PLATFORMS, zoneOffset } from "./social-manifest.mjs";
-import { activeLearnings, isoWeek, learningsErrors, memoryConfig } from "./social-memory.mjs";
+import { activeLearnings, cleanLearnings, isoWeek, learningsErrors, memoryConfig } from "./social-memory.mjs";
 import { planStory } from "./story-plan.mjs";
 
 const WEEKDAYS = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
@@ -113,11 +113,13 @@ export function slotTypes(slots, formats) {
 function storyFor(config, settings, slots, { facts, previous, warnings, learnings }) {
   const story = storyProfile(config, { facts });
   if (story.errors.length) throw new PlanError(`invalid story parameters in the profile:\n- ${story.errors.join("\n- ")}`);
+  if (learnings && !story.declared) warnings.push("learnings ignored: the profile has no story or pains");
+  else if (learnings && story.selection.order !== "performance") warnings.push(`learnings ignored: story.selection.order is ${JSON.stringify(story.selection.order)}, not "performance"`);
   if (!story.declared) return null;
   if (settings.audiences !== null && (!Array.isArray(settings.audiences) || !settings.audiences.length || settings.audiences.some((name) => typeof name !== "string" || !name.trim()))) throw new PlanError("platforms.<platform>.audiences must be a list of segments");
   const types = slotTypes(slots, settings.formats);
   const memory = memoryConfig(config);
-  const active = learnings && slots.length ? activeLearnings(learnings, { week: isoWeek(slots[0].date), config: memory }) : null;
+  const active = learnings && slots.length ? activeLearnings(learnings, { week: isoWeek(slots[0].date), config: memory, known: { pain: story.pains.map((pain) => pain.id), structure: Object.keys(story.structures) } }) : null;
   const result = planStory(slots.map((slot, index) => ({ ...slot, type: types[index] })), story, { audiences: settings.audiences, previous, facts, learnings: active, exploreShare: memory.explore_share });
   warnings.push(...result.warnings);
   return result;
@@ -233,7 +235,7 @@ export function readLearnings(path, warnings) {
   try {
     const doc = JSON.parse(readFileSync(path, "utf8"));
     const errors = learningsErrors(doc);
-    if (!errors.length) return doc;
+    if (!errors.length) return cleanLearnings(doc);
     warnings.push(`planned without learnings: ${path}: ${errors.join("; ")}`);
   } catch (error) {
     warnings.push(`planned without learnings: ${error.message}`);
