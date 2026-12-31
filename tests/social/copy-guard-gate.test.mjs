@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { correctionLimit, gateManifest, main as guardMain, restoreItem, reviewFindings } from "../../.rulesync/skills/copy-guard/scripts/copy-guard.mjs";
+import { correctionLimit, gateManifest, historyHeadlines, main as guardMain, restoreItem, reviewFindings } from "../../.rulesync/skills/copy-guard/scripts/copy-guard.mjs";
 import { decodeMarker, encodeMarker, issueBody, main as reviewMain, revisionComment, upload } from "../../.rulesync/skills/social-review/scripts/review-batch.mjs";
 import { main as facebookMain, publish as facebookPublish } from "../../.rulesync/skills/facebook-publish/scripts/publish-facebook.mjs";
 import { main as instagramMain, publish as instagramPublish } from "../../.rulesync/skills/instagram-publish/scripts/publish-instagram.mjs";
@@ -80,8 +80,9 @@ test("the limit comes from the flag, the profile, or the default, and must be sa
   for (const value of ["-1", "1.5", "x", "11"]) assert.throws(() => correctionLimit(value, null), /max_corrections must be/);
   const b = batch({ a: BAD, b: "Emita em lote." });
   assert.equal(run(b, "--gate", "--max-corrections", "x").code, 2);
-  assert.equal(existsSync(b.report), false);
+  assert.match(read(b.report).error, /max_corrections/);
   assert.equal(run(b, "--gate", "--max-corrections", "0").code, 0);
+  assert.equal("error" in read(b.report), false);
   assert.deepEqual(read(b.path).failed_items.map((entry) => entry.id), ["a"]);
 });
 
@@ -101,7 +102,7 @@ test("findings of the detect-only review count as rejections; a bad list is a us
 
 test("an item rejected only because of one that left stays in the batch", () => {
   const data = manifest("facebook", [item({ id: "a" }), item({ id: "b" })]);
-  const error = (id) => ({ where: `${id}.title`, rule: "reused-headline", level: "error", reason: "r", excerpt: "" });
+  const error = (id) => ({ item: id, where: `${id}.title`, rule: "reused-headline", level: "error", reason: "r", excerpt: "" });
   const check = (batchNow) => (batchNow.items.some((entry) => entry.id === "a") ? [error("a"), error("b")] : []);
   const { report } = gateManifest(data, { check, maxCorrections: 0, now: NOW });
   assert.deepEqual([report.status, report.passed, report.failed_items.map((entry) => entry.id)], ["passed", ["b"], ["a"]]);
@@ -137,7 +138,7 @@ test("the review issue and the revision comment list failed items with their rea
   const body = issueBody(data);
   assert.match(body, /lote de .* \(1 item\)/);
   assert.match(body, /### Itens fora do lote \(não passaram no copy guard\)/);
-  assert.match(body, /\| 2026-11-30 \| photo \| `b` \| 0 \| em-dash: .*—/);
+  assert.match(body, /\| 2026-11-30 \| photo \| `b` \| 0 \| `em-dash`: .*—/);
   assert.ok(!body.includes("#### `b`"), "its copy is not among the texts to approve");
   assert.deepEqual(decodeMarker(body), data);
   const comment = revisionComment(data, ["b"]);
@@ -149,7 +150,7 @@ test("the review issue and the revision comment list failed items with their rea
 
 test("a failed story leaves its parent's with_stories, and a restore puts both back", () => {
   const data = manifest("instagram", [item({ id: "a", with_stories: ["s"], publish_at: null, date: "2026-11-30" }), item({ id: "s", type: "story", publish_at: null, date: "2026-11-30" }), item({ id: "z", publish_at: null, date: "2026-12-05" })]);
-  const check = (batchNow) => batchNow.items.filter((entry) => entry.id === "s").map(() => ({ where: "s.text", rule: "em-dash", level: "error", reason: "r", excerpt: "" }));
+  const check = (batchNow) => batchNow.items.filter((entry) => entry.id === "s").map(() => ({ item: "s", where: "s.text", rule: "em-dash", level: "error", reason: "r", excerpt: "" }));
   gateManifest(data, { check, maxCorrections: 0, now: NOW });
   assert.deepEqual(data.items[0].with_stories, []);
   assert.deepEqual(data.failed_items[0].attached_to, ["a"]);
@@ -200,4 +201,181 @@ test("no publisher takes a failed item, and none accepts one listed again in ite
   const both = manifest("facebook", [item({ id: "b" })], { failed_items: [{ id: "b" }] });
   assert.throws(() => approveManifest(both, { by: "ana" }), /also in items/);
   assert.throws(() => findItem(manifest("facebook", [item()]), "b"), /unknown item: b/);
+});
+
+// ---------- findings of the independent review ----------
+
+const quiet = async (work) => {
+  const write = process.stderr.write;
+  process.stderr.write = () => true;
+  try {
+    return await work();
+  } finally {
+    process.stderr.write = write;
+  }
+};
+
+test("--restore on an approved batch drops the approval, and a publisher refuses it", async () => {
+  const b = batch({ a: "Emita as notas do mês em lote.", b: BAD }, "facebook", {});
+  run(b, "--gate", "--max-corrections", "0");
+  assert.equal(read(b.path).approval.status, "approved");
+  assert.equal(run(b, "--restore", "b").code, 0);
+  assert.equal(read(b.path).approval.status, "pending");
+  const call = (...flags) => facebookMain([b.path, "--execute", "--now", NOW.toISOString(), ...flags], { env: {}, fetchImpl: () => assert.fail("no API call"), out: sink() });
+  await assert.rejects(call("--manual", "--item", "b"), /not approved/);
+  await assert.rejects(facebookPublish(read(b.path), { manifestDir: b.dir, manifestPath: b.path, execute: true, now: NOW, out: sink() }), /not approved/);
+  assert.equal(existsSync(join(b.dir, "manual")), false);
+});
+
+test("an operational error exits 2 in gate and restore mode, and an earlier passed report stops counting", async () => {
+  const profile = (dir, text) => {
+    writeFileSync(join(dir, "p.md"), text);
+    return join(dir, "p.md");
+  };
+  const cases = {
+    "invalid manifest": (b) => (writeFileSync(b.path, "{"), []),
+    "manifest without items": (b) => (writeFileSync(b.path, "{}"), []),
+    "missing profile": (b) => ["--profile", join(b.dir, "none.md")],
+    "profile without parameters": (b) => ["--profile", profile(b.dir, "# x\n")],
+    "broken parameters": (b) => ["--profile", profile(b.dir, "## Parameters\n\n```json\n{\n```\n")],
+    "broken pattern": (b) => ["--profile", profile(b.dir, '## Parameters\n\n```json\n{"copy_guard":{"forbidden":[{"pattern":"("}]}}\n```\n')],
+  };
+  await quiet(async () => {
+    for (const [name, prepare] of Object.entries(cases)) {
+      for (const mode of [["--gate"], ["--restore", "b"]]) {
+        const b = batch({ a: "Emita as notas do mês em lote." });
+        assert.equal(run(b, "--gate").code, 0);
+        const good = read(b.path);
+        const flags = prepare(b);
+        if (name === "broken pattern" && mode[0] === "--restore") continue;
+        assert.equal(run(b, ...mode, ...flags).code, 2, `${name} ${mode[0]}`);
+        const report = read(b.report);
+        assert.equal(report.status, "correcting", name);
+        assert.ok(report.error, name);
+        assert.equal(report.batch_id, good.batch_id);
+        writeFileSync(b.path, JSON.stringify(good));
+        await assert.rejects(review(b, "issue-body"), /copy guard gate is correcting/, name);
+      }
+    }
+    const b = batch({ a: BAD });
+    run(b, "--gate");
+    assert.equal(run(b, "--gate", "--profile", join(b.dir, "none.md")).code, 2);
+    assert.deepEqual(read(b.report).attempts, { a: 1 }, "an error does not reset the count");
+    const first = batch({ a: BAD });
+    assert.equal(run(first, "--gate", "--profile", join(first.dir, "none.md")).code, 2);
+    await assert.rejects(review(first, "issue-body"), /copy guard gate is correcting/, "an error on the first gate blocks the review too");
+    const gone = { path: join(tempDir({}), "no", "manifest.json") };
+    assert.equal(run(gone, "--gate").code, 2);
+    assert.equal(run(gone, "--restore", "a").code, 2);
+    assert.equal(guardMain(["--gate"], { out: sink() }), 2);
+    writeFileSync(first.report, "{");
+    assert.equal(run(first, "--gate").code, 2, "a broken report is not a fresh start");
+    await assert.rejects(review(first, "issue-body"), /invalid JSON/);
+  });
+});
+
+test("the review refuses copy edited after the gate, not what later steps write", async () => {
+  const b = batch({ a: "Emita as notas do mês em lote.", b: "Guarde o recibo." });
+  mkdirSync(join(b.dir, "specs"));
+  const spec = join(b.dir, "specs/a.json");
+  writeFileSync(spec, JSON.stringify({ cards: [{ headline: "Lote do mês" }] }));
+  const change = (edit) => {
+    const data = read(b.path);
+    edit(data);
+    writeFileSync(b.path, JSON.stringify(data));
+  };
+  change((data) => (data.items[0].spec = "specs/a.json"));
+  const gate = () => assert.equal(run(b, "--gate").code, 0);
+  gate();
+  assert.match(read(b.report).content_sha256, /^[0-9a-f]{64}$/);
+  change((data) => {
+    Object.assign(data.items[0].media[0], { width: 1, height: 2, duration: 3 });
+    data.items[0].drive = { folder_id: "F", files: {} };
+    data.review = { revision: 2, history: [], issue_number: 1 };
+    data.usage = [];
+    data.state = {};
+  });
+  assert.match(await review(b, "issue-body"), /social-content:batch/);
+  const edits = [(i) => (i.caption = BAD), (i) => (i.title = "x"), (i) => (i.media[0].alt = "x"), (i) => (i.hashtags = ["#x"]), (i) => (i.options = { first_comment: "x" })];
+  for (const edit of edits) {
+    gate();
+    const before = read(b.path);
+    change((data) => edit(data.items[0]));
+    await assert.rejects(review(b, "issue-body"), /changed after the copy guard gate/, String(edit));
+    writeFileSync(b.path, JSON.stringify(before));
+  }
+  writeFileSync(spec, JSON.stringify({ cards: [{ headline: "Outro" }] }));
+  await assert.rejects(review(b, "issue-body"), /changed after the copy guard gate/);
+  gate();
+  change((data) => (data.batch_id = "other"));
+  await assert.rejects(review(b, "issue-body"), /another batch/);
+});
+
+test("ids the gate cannot map stop it with exit 2, never passed", async () => {
+  await quiet(async () => {
+    for (const edit of [(items) => (items[0].id = "a.1"), (items) => delete items[0].id, (items) => (items[1].id = "a")]) {
+      const b = batch({ a: BAD, b: "Guarde o recibo." });
+      const data = read(b.path);
+      edit(data.items);
+      writeFileSync(b.path, JSON.stringify(data));
+      assert.equal(run(b, "--gate").code, 2);
+      assert.equal(read(b.report).status, "correcting");
+    }
+  });
+  const data = manifest("facebook", [item({ id: "a" })]);
+  for (const extra of [{}, { item: "zz" }]) assert.throws(() => gateManifest(data, { check: () => [{ where: "a.text", rule: "r", level: "error", reason: "x", excerpt: "", ...extra }] }), /no item of the batch/);
+  const odd = manifest("facebook", [item({ id: "constructor" }), item({ id: "b" })]);
+  const check = (now) => now.items.filter((entry) => entry.id === "constructor").map((entry) => ({ item: entry.id, where: "x", rule: "r", level: "error", reason: "x", excerpt: "" }));
+  assert.deepEqual(gateManifest(odd, { check, maxCorrections: 0 }).report.passed, ["b"]);
+});
+
+test("a gate flag without a value is an error, not a default", async () => {
+  await quiet(async () => {
+    for (const flags of [["--max-corrections", ""], ["--max-corrections"], ["--max-corrections", "--json"], ["--review", ""], ["--review"], ["--review", "--json"], ["--profile"]]) {
+      const b = batch({ a: "Emita em lote." });
+      assert.equal(run(b, "--gate", ...flags).code, 2, flags.join(" "));
+    }
+    assert.equal(run(batch({ a: "Emita em lote." }), "--restore").code, 2);
+  });
+});
+
+test("story links survive whichever side fails or is restored first, and the issue names orphan stories", () => {
+  const story = { publish_at: null, scheduled: false };
+  const make = () => manifest("instagram", [item({ id: "a", with_stories: ["s"], ...story }), item({ id: "s", type: "story", ...story }), item({ id: "z", ...story })]);
+  const fail = (data, id) => gateManifest(data, { check: (now) => now.items.filter((entry) => entry.id === id).map(() => ({ item: id, where: `${id}.text`, rule: "r", level: "error", reason: "x", excerpt: "" })), maxCorrections: 0, now: NOW });
+  for (const failOrder of [["a", "s"], ["s", "a"]]) {
+    for (const restoreOrder of [["a", "s"], ["s", "a"]]) {
+      const data = make();
+      for (const id of failOrder) fail(data, id);
+      for (const id of restoreOrder) {
+        restoreItem(data, id);
+        const ids = data.items.map((entry) => entry.id);
+        for (const entry of data.items) for (const name of entry.with_stories ?? []) assert.ok(ids.includes(name), "no dangling story");
+      }
+      assert.deepEqual(data.items.find((entry) => entry.id === "a").with_stories, ["s"], `${failOrder} / ${restoreOrder}`);
+    }
+  }
+  const data = make();
+  fail(data, "a");
+  assert.match(issueBody(data), /`s`[^\n]*sem o post/);
+  assert.match(issueBody({ ...data, language: "en" }), /`s`[^\n]*without the post/);
+  fail(data, "s");
+  assert.doesNotMatch(issueBody(data), /sem o post/);
+});
+
+test("reasons and quotes cannot inject HTML, links, mentions, or table cells into the issue", () => {
+  const data = manifest("facebook", [item({ id: "a" }), item({ id: "b" })], pending);
+  const evil = "<img src=x> [y](http://e.vil) @someone `c` \\| d";
+  gateManifest(data, { check: () => [], review: [{ item: "b", where: "b.review", rule: evil, level: "error", reason: evil, excerpt: evil }], maxCorrections: 0, now: NOW });
+  const row = issueBody(data).split("\n").find((line) => line.startsWith("| 2026-11-30 | photo | `b`"));
+  const outside = row.replace(/`[^`]*`/g, "").replaceAll("<br>", "");
+  assert.doesNotMatch(outside, /[<>@[\]\\]|e\.vil/);
+  assert.equal(row.split(/(?<!\\)\|/).length, 7);
+  assert.doesNotMatch(row, /\\\\\|/);
+});
+
+test("a batch with no items takes no slot in the headline history", () => {
+  const old = JSON.stringify({ items: [{ id: "o", title: "Um título antigo" }] });
+  const dir = tempDir({ "facebook/2026-11-01/manifest.json": old, "facebook/2026-11-08/manifest.json": JSON.stringify({ items: [] }) });
+  assert.deepEqual(historyHeadlines(dir, { perPlatform: 1 }).map((entry) => entry.text), ["Um título antigo"]);
 });

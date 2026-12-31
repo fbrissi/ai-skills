@@ -23,7 +23,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { gunzipSync, gzipSync } from "node:zlib";
 import { Drive, fileUrl, folderUrl, md5 } from "./drive.mjs";
-import { GUARD_REPORT, approveManifest, composeText, costSummary, failedItemErrors, isMain, linkPlacement, loadManifest, priceErrors, readProfileConfig, readUsage, replyText, resolveMediaPath, saveManifest } from "./social-manifest.mjs";
+import { GUARD_REPORT, approveManifest, composeText, costSummary, failedItemErrors, guardedCopyHash, isMain, linkPlacement, loadManifest, priceErrors, readProfileConfig, readUsage, replyText, resolveMediaPath, saveManifest } from "./social-manifest.mjs";
 
 export const PLATFORM_NAMES = { facebook: "Facebook", instagram: "Instagram", youtube: "YouTube", linkedin: "LinkedIn", x: "X", threads: "Threads" };
 export const MARKER = /<!-- social-content-manifest:v1:([A-Za-z0-9+/=]+) -->/g;
@@ -98,24 +98,32 @@ const counterLine = (item, manifest) => {
 };
 
 const FAILED = {
-  pt: { heading: "Itens fora do lote (não passaram no copy guard)", note: (adjust) => `Não entram na aprovação nem na publicação. Para tentar de novo, comente \`${adjust} <id>: <o que mudar>\`.`, corrections: "Correções", reason: "Motivo" },
-  en: { heading: "Items left out of the batch (failed the copy guard)", note: (adjust) => `They are not part of the approval and are never published. To try again, comment \`${adjust} <id>: <what to change>\`.`, corrections: "Corrections", reason: "Reason" },
+  pt: { heading: "Itens fora do lote (não passaram no copy guard)", note: (adjust) => `Não entram na aprovação nem na publicação. Para tentar de novo, comente \`${adjust} <id>: <o que mudar>\`.`, corrections: "Correções", reason: "Motivo", orphans: (stories, id) => `Stories ${stories} ficaram no lote sem o post ${id} a que estavam ligados e saem sozinhos na data deles: confira se ainda fazem sentido.` },
+  en: { heading: "Items left out of the batch (failed the copy guard)", note: (adjust) => `They are not part of the approval and are never published. To try again, comment \`${adjust} <id>: <what to change>\`.`, corrections: "Corrections", reason: "Reason", orphans: (stories, id) => `Stories ${stories} stay in the batch without the post ${id} they were attached to and go out alone on their own date: check that they still make sense.` },
 };
+
+/** Text inside a code span of a table cell, where HTML, links, and mentions are inert. */
+const inert = (text) => `\`${cell(String(text ?? "").replace(/`/g, "'").replace(/\\+(?=\s*\|)/g, "")) || "-"}\``;
+
+const plain = (text) => String(text ?? "").replace(/[^\w-]/g, "");
 
 /** The failed_items section of the review issue and of a revision comment, or [] without any. */
 export function failedLines(manifest, { adjust, labels }) {
   if (!manifest.failed_items?.length) return [];
   const f = String(manifest.language).toLowerCase().startsWith("pt") ? FAILED.pt : FAILED.en;
-  const why = ({ rule, reason, excerpt }) => `${cell(rule)}: ${cell(reason)}${excerpt ? ` \`${cell(excerpt).replace(/`/g, "'")}\`` : ""}`;
+  const why = ({ rule, reason, excerpt }) => [rule, reason, excerpt].filter(Boolean).map(inert).join(": ");
+  const attached = new Set(manifest.items.flatMap((item) => item.with_stories ?? []));
+  const orphans = manifest.failed_items.map((entry) => [entry.id, (entry.item?.with_stories ?? []).filter((id) => !attached.has(id) && manifest.items.some((item) => item.id === id))]).filter(([, stories]) => stories.length);
   return [
     `### ${f.heading}`,
     "",
     `| ${labels.date} | ${labels.type} | id | ${f.corrections} | ${f.reason} |`,
     "|---|---|---|---:|---|",
-    ...manifest.failed_items.map((entry) => `| ${entry.date} | ${cell(entry.type)} | \`${entry.id}\` | ${entry.corrections} | ${entry.failures.map(why).join("<br>")} |`),
+    ...manifest.failed_items.map((entry) => `| ${plain(entry.date)} | ${plain(entry.type)} | ${inert(entry.id)} | ${entry.corrections} | ${entry.failures.map(why).join("<br>")} |`),
     "",
     f.note(adjust),
     "",
+    ...orphans.flatMap(([id, stories]) => [f.orphans(stories.map(inert).join(", "), inert(id)), ""]),
   ];
 }
 
@@ -126,12 +134,14 @@ function assertReviewable(manifest) {
   if (errors.length) throw new ReviewError(errors.join("; "));
 }
 
-/** Refuses a batch whose last copy guard gate did not pass. Batches checked without --gate have no report. */
+/** Refuses a batch whose last copy guard gate did not pass, or whose copy changed since. Without --gate there is no report. */
 function assertGatePassed(manifest, manifestDir) {
   const path = join(manifestDir, GUARD_REPORT);
   if (!existsSync(path)) return;
   const report = loadManifest(path);
-  if (report.batch_id === manifest.batch_id && report.status !== "passed") throw new ReviewError(`the copy guard gate is ${report.status} (${path}); run copy-guard.mjs --gate until it passes`);
+  if (report.status !== "passed") throw new ReviewError(`the copy guard gate is ${report.status} (${path}); run copy-guard.mjs --gate until it passes`);
+  if (report.batch_id !== manifest.batch_id) throw new ReviewError(`${path} belongs to another batch (${report.batch_id}); run copy-guard.mjs --gate`);
+  if (report.content_sha256 !== guardedCopyHash(manifest, manifestDir)) throw new ReviewError(`the copy changed after the copy guard gate (${path}); run copy-guard.mjs --gate again`);
 }
 
 const labelsFor = (manifest) => (String(manifest.language).toLowerCase().startsWith("pt") ? LABELS.pt : LABELS.en);
