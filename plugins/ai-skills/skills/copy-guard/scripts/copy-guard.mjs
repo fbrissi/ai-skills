@@ -6,6 +6,12 @@
 // Usage:
 //   copy-guard.mjs --manifest <manifest.json> [--profile <profile.md>] [--lang pt-BR] [--json]
 //   copy-guard.mjs --text <file|-> [--profile <profile.md>] [--lang en] [--platform <name>] [--cron] [--json]
+//   copy-guard.mjs --manifest <manifest.json> --gate [--review <findings.json>] [--max-corrections <n>] [--profile <profile.md>] [--json]
+//   copy-guard.mjs --manifest <manifest.json> --restore <item id>
+// --gate counts each rejected item's corrections in <batch-dir>/copy-guard.json, and after the last one allowed
+// (copy_guard.max_corrections, default 3) moves the item to the manifest's failed_items so the others go to review.
+// It exits 0 when what is left in items passes, 1 when items need a correction, 3 when every item failed, and 2 on any
+// operational error (manifest, profile, flags): stop then, running it again does not help.
 // copy_guard.max_hashtags in the profile is a number or a per-platform map ({"instagram": 5, "default": 5}).
 // copy_guard.allowed_numbers lists extra numeric claims ("50 números", or a bare "30" for any context).
 // X (280) and Threads (500) texts longer than the platform allows, counted the platform's way, are errors.
@@ -15,7 +21,7 @@
 // another headline of the batch is an error.
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { TEXT_LIMITS, UNSCHEDULED_PLATFORMS, composeText, isMain, readProfileConfig, replyText, resolveMediaPath, textLength } from "./social-manifest.mjs";
+import { GUARD_REPORT, GUARD_REPORT_SCHEMA, TEXT_LIMITS, UNSCHEDULED_PLATFORMS, composeText, failedItemErrors, guardedCopyHash, isMain, loadManifest, readGuardReport, readProfileConfig, replyText, resolveMediaPath, saveManifest, textLength } from "./social-manifest.mjs";
 
 const EMOJI = "\\p{Extended_Pictographic}";
 
@@ -294,7 +300,7 @@ function itemSpecFields(item, manifestDir) {
   if (!item.spec || !manifestDir) return [];
   const path = resolveMediaPath(manifestDir, item.spec);
   if (!path || !existsSync(path)) return [["spec", null]];
-  return specFields(JSON.parse(readFileSync(path, "utf8")));
+  return specFields(loadManifest(path));
 }
 
 
@@ -429,8 +435,10 @@ export function historyHeadlines(batchesDir, { exclude = null, perPlatform = HEA
   const list = [];
   for (const platform of readdirSync(batchesDir, { withFileTypes: true }).filter((entry) => entry.isDirectory())) {
     const root = join(batchesDir, platform.name);
-    const batches = readdirSync(root, { withFileTypes: true }).filter((entry) => entry.isDirectory() && existsSync(join(root, entry.name, "manifest.json")) && resolve(root, entry.name) !== skip).map((entry) => entry.name).sort().reverse().slice(0, perPlatform);
+    const batches = readdirSync(root, { withFileTypes: true }).filter((entry) => entry.isDirectory() && existsSync(join(root, entry.name, "manifest.json")) && resolve(root, entry.name) !== skip).map((entry) => entry.name).sort().reverse();
+    let used = 0;
     for (const name of batches) {
+      if (used >= perPlatform) break;
       const dir = join(root, name);
       let manifest;
       try {
@@ -438,7 +446,10 @@ export function historyHeadlines(batchesDir, { exclude = null, perPlatform = HEA
       } catch {
         continue;
       }
-      for (const item of manifest.items ?? []) for (const [, text] of itemHeadlines(item, readSpec(item, dir))) list.push({ text, source: `${platform.name}/${name}:${item.id}` });
+      // A batch in which every item failed the guard published nothing.
+      if (!manifest.items?.length) continue;
+      used += 1;
+      for (const item of manifest.items) for (const [, text] of itemHeadlines(item, readSpec(item, dir))) list.push({ text, source: `${platform.name}/${name}:${item.id}` });
     }
   }
   return list;
@@ -457,9 +468,9 @@ export function headlineFindings(manifest, { manifestDir = null, examples = [], 
       const example = examples.find((text) => headlineOverlap(headline, text) >= threshold);
       const earlier = example ? null : history.find((entry) => headlineOverlap(headline, entry.text) >= threshold);
       const sibling = example || earlier ? null : seen.find((entry) => entry.id !== item.id && headlineOverlap(headline, entry.text) >= threshold);
-      if (example) findings.push({ where, rule: "reused-headline", level: "error", reason: pt ? `copia um exemplo do perfil ou do brief ("${example}"): escreva um título novo a partir do mecanismo do item` : `copies an example from the profile or brief ("${example}"): write a new headline from the item's mechanism`, excerpt: headline });
-      else if (earlier) findings.push({ where, rule: "reused-headline", level: "error", reason: pt ? `repete o título de ${earlier.source} ("${earlier.text}"): escreva um título novo` : `repeats the headline of ${earlier.source} ("${earlier.text}"): write a new headline`, excerpt: headline });
-      else if (sibling) findings.push({ where, rule: "reused-headline", level: "error", reason: pt ? `repete o título de ${sibling.id} neste lote: escreva um título novo` : `repeats the headline of ${sibling.id} in this batch: write a new headline`, excerpt: headline });
+      if (example) findings.push({ item: item.id, where, rule: "reused-headline", level: "error", reason: pt ? `copia um exemplo do perfil ou do brief ("${example}"): escreva um título novo a partir do mecanismo do item` : `copies an example from the profile or brief ("${example}"): write a new headline from the item's mechanism`, excerpt: headline });
+      else if (earlier) findings.push({ item: item.id, where, rule: "reused-headline", level: "error", reason: pt ? `repete o título de ${earlier.source} ("${earlier.text}"): escreva um título novo` : `repeats the headline of ${earlier.source} ("${earlier.text}"): write a new headline`, excerpt: headline });
+      else if (sibling) findings.push({ item: item.id, where, rule: "reused-headline", level: "error", reason: pt ? `repete o título de ${sibling.id} neste lote: escreva um título novo` : `repeats the headline of ${sibling.id} in this batch: write a new headline`, excerpt: headline });
       seen.push({ id: item.id, text: headline });
     }
   }
@@ -471,17 +482,19 @@ export function checkManifest(manifest, options = {}) {
   const { manifestDir = null, ...rest } = options;
   options = rest;
   for (const item of manifest.items) {
+    const own = [];
     const fields = [["text", composeText(item, manifest.platform, manifest.language)], ["title", item.title ?? ""], ["first_comment", item.options?.first_comment ?? ""], ["reply", replyText(item, manifest.platform) ?? ""]];
     for (const media of item.media ?? []) if (media.alt) fields.push([`alt:${media.path}`, media.alt]);
     for (const [field, text] of itemSpecFields(item, manifestDir)) {
-      if (text === null) findings.push({ where: `${item.id}.spec`, rule: "spec", level: "warn", reason: `spec not found: ${item.spec}; the text drawn in its media was not checked`, excerpt: "" });
+      if (text === null) own.push({ where: `${item.id}.spec`, rule: "spec", level: "warn", reason: `spec not found: ${item.spec}; the text drawn in its media was not checked`, excerpt: "" });
       else fields.push([field, text]);
     }
     for (const [field, text] of fields) {
       if (!text) continue;
       const scoped = { ...options, lang: options.lang ?? manifest.language, where: `${item.id}.${field}`, maxHashtags: hashtagCap(options.maxHashtags ?? null, manifest.platform), cron: cronPublished(item, manifest.platform), exclude: [item.credits] };
-      findings.push(...checkText(text, field === "text" || field === "reply" ? { ...scoped, platform: manifest.platform, ...(field === "reply" ? { maxHashtags: null } : {}) } : { ...scoped, maxHashtags: null }).filter((f) => field === "text" || f.rule !== "broetry").filter((f) => f.rule !== "unsourced-number" || !field.includes("].illustration")));
+      own.push(...checkText(text, field === "text" || field === "reply" ? { ...scoped, platform: manifest.platform, ...(field === "reply" ? { maxHashtags: null } : {}) } : { ...scoped, maxHashtags: null }).filter((f) => field === "text" || f.rule !== "broetry").filter((f) => f.rule !== "unsourced-number" || !field.includes("].illustration")));
     }
+    findings.push(...own.map((finding) => ({ ...finding, item: item.id })));
   }
   if (!options.disabled?.has("repeated-template")) findings.push(...repeatedTemplates(manifest, { lang: options.lang ?? manifest.language }));
   if (!options.disabled?.has("reused-headline")) findings.push(...headlineFindings(manifest, { manifestDir, examples: options.examples ?? [], history: options.history ?? [], threshold: options.headlineOverlap ?? HEADLINE_OVERLAP, lang: options.lang ?? manifest.language }));
@@ -495,29 +508,225 @@ export function format(findings) {
   return `${lines.join("\n")}\ncopy guard: ${errors} error(s), ${findings.length - errors} warning(s)\n`;
 }
 
-export function main(argv, { out = process.stdout, readStdin = () => readFileSync(0, "utf8") } = {}) {
-  const value = (name) => {
-    const index = argv.indexOf(`--${name}`);
-    return index >= 0 ? argv[index + 1] : undefined;
+// ---------- gate: bounded corrections ----------
+
+/** Corrections an item gets in one run before it is left out of the batch. */
+export const MAX_CORRECTIONS = 3;
+
+export class GateError extends Error {}
+
+/** The correction limit: --max-corrections, else the profile's copy_guard.max_corrections, else MAX_CORRECTIONS. */
+export function correctionLimit(flag, config) {
+  const value = flag !== undefined ? Number(flag.trim() || NaN) : config?.copy_guard?.max_corrections ?? MAX_CORRECTIONS;
+  if (!Number.isInteger(value) || value < 0 || value > 10) throw new GateError(`max_corrections must be a whole number from 0 to 10 (got ${JSON.stringify(flag ?? value)})`);
+  return value;
+}
+
+/** Findings of the detect-only review, [{item, rule, reason, excerpt?}], as errors of their items. */
+export function reviewFindings(list, manifest) {
+  if (!Array.isArray(list)) throw new GateError("--review needs a JSON list of {item, rule, reason, excerpt}");
+  return list.map((entry, index) => {
+    for (const key of ["item", "rule", "reason"]) if (typeof entry?.[key] !== "string" || !entry[key].trim()) throw new GateError(`--review entry ${index}: ${key} must be a non-empty string`);
+    if (!manifest.items.some((item) => item.id === entry.item)) throw new GateError(`--review entry ${index}: unknown item ${entry.item}`);
+    return { item: entry.item, where: `${entry.item}.review`, rule: entry.rule, level: "error", reason: entry.reason, excerpt: String(entry.excerpt ?? "") };
+  });
+}
+
+/** The gate names items by id, so it needs ids it can trust: kebab-case, unique, and not already in failed_items. */
+function assertItemIds(manifest) {
+  if (!Array.isArray(manifest?.items)) throw new GateError("the manifest has no items list");
+  const ids = manifest.items.map((item) => item?.id);
+  for (const [index, id] of ids.entries()) {
+    if (typeof id !== "string" || !/^[a-z0-9][a-z0-9-]*$/.test(id)) throw new GateError(`items[${index}]: id must be kebab-case (got ${JSON.stringify(id ?? null)})`);
+    if (ids.indexOf(id) !== index) throw new GateError(`duplicate item id: ${id}`);
+  }
+  const errors = failedItemErrors(manifest);
+  if (errors.length) throw new GateError(errors.join("; "));
+}
+
+/** Error findings per item id. An error that names no item of the batch stops the gate instead of being dropped. */
+function rejectedItems(manifest, findings) {
+  const ids = new Set(manifest.items.map((item) => item.id));
+  const rejected = new Map();
+  for (const { item: id, where, rule, level, reason, excerpt } of findings) {
+    if (level !== "error") continue;
+    if (!ids.has(id)) throw new GateError(`${where}: ${rule} names no item of the batch`);
+    rejected.set(id, [...(rejected.get(id) ?? []), { where, rule, reason, excerpt }]);
+  }
+  return rejected;
+}
+
+/** Moves an item from items to failed_items, and drops it from the with_stories of the items that name it. */
+export function failItem(manifest, id, { failures, corrections, now = new Date() }) {
+  const item = manifest.items.find((entry) => entry.id === id);
+  const parents = manifest.items.filter((entry) => entry.with_stories?.includes(id));
+  manifest.items = manifest.items.filter((entry) => entry !== item);
+  for (const parent of parents) parent.with_stories = parent.with_stories.filter((story) => story !== id);
+  manifest.failed_items = [...(manifest.failed_items ?? []), { id, type: item.type, date: item.date, corrections, at: now.toISOString(), failures, ...(parents.length ? { attached_to: parents.map((parent) => parent.id) } : {}), item }];
+}
+
+const withId = (list, id) => [...new Set([...(list ?? []), id])];
+
+/**
+ * Puts a failed item's draft back in items, in date order, to be corrected and checked again. Its story links come back
+ * whichever side is restored first. The batch is no longer what was approved, so the approval returns to pending.
+ */
+export function restoreItem(manifest, id) {
+  const entry = manifest.failed_items?.find((candidate) => candidate.id === id);
+  if (!entry) throw new GateError(`${id} is not in failed_items`);
+  if (manifest.items.some((item) => item.id === id)) throw new GateError(`${id} is already in items`);
+  const day = (item) => item.publish_at ?? item.date;
+  const next = manifest.items.findIndex((item) => day(item) > day(entry.item));
+  manifest.items.splice(next < 0 ? manifest.items.length : next, 0, entry.item);
+  const failed = manifest.failed_items.filter((candidate) => candidate !== entry);
+  for (const parent of [...manifest.items, ...failed.map((candidate) => candidate.item)]) if (entry.attached_to?.includes(parent.id)) parent.with_stories = withId(parent.with_stories, id);
+  for (const story of failed) {
+    if (!entry.item.with_stories?.includes(story.id)) continue;
+    entry.item.with_stories = entry.item.with_stories.filter((name) => name !== story.id);
+    story.attached_to = withId(story.attached_to, id);
+  }
+  if (failed.length) manifest.failed_items = failed;
+  else delete manifest.failed_items;
+  manifest.approval = { status: "pending", by: null, at: null, revision: null };
+  return entry;
+}
+
+function gateReport(manifest, { status, attempts, maxCorrections, rejected }) {
+  return {
+    schema: GUARD_REPORT_SCHEMA,
+    status,
+    platform: manifest.platform,
+    batch_id: manifest.batch_id,
+    max_corrections: maxCorrections,
+    passed: manifest.items.map((item) => item.id).filter((id) => !rejected.has(id)),
+    rejected: [...rejected].map(([id, failures]) => ({ id, corrections_left: maxCorrections + 1 - (attempts[id] ?? 0), failures })),
+    failed_items: (manifest.failed_items ?? []).map(({ item, attached_to, ...entry }) => entry),
+    attempts,
   };
+}
+
+/**
+ * One gate pass over a batch. `check(manifest)` returns the findings; `review` adds the ones of the detect-only review.
+ * Every rejected item uses one attempt, and an item rejected again after maxCorrections corrections moves to
+ * failed_items. The rest is checked again after each move, since an error may exist only because of the item that left
+ * (a headline repeated in the batch). Changes the manifest and returns the report and the last findings.
+ */
+export function gateManifest(manifest, { check, review = [], attempts: previous = {}, maxCorrections = MAX_CORRECTIONS, now = new Date() }) {
+  assertItemIds(manifest);
+  const attempts = Object.assign(Object.create(null), previous);
+  const collect = () => [...check(manifest), ...review.filter((finding) => !manifest.failed_items?.some((entry) => entry.id === finding.item))];
+  let findings = collect();
+  let rejected = rejectedItems(manifest, findings);
+  for (const id of rejected.keys()) attempts[id] = (attempts[id] ?? 0) + 1;
+  for (;;) {
+    const id = [...rejected.keys()].find((candidate) => attempts[candidate] > maxCorrections);
+    if (!id) break;
+    failItem(manifest, id, { failures: rejected.get(id), corrections: attempts[id] - 1, now });
+    findings = collect();
+    rejected = rejectedItems(manifest, findings);
+  }
+  const status = !manifest.items.length ? "failed" : rejected.size ? "correcting" : "passed";
+  return { report: gateReport(manifest, { status, attempts, maxCorrections, rejected }), findings };
+}
+
+export function formatGate(report) {
+  const lines = report.rejected.map((entry) => `CORRECT ${entry.id}: ${entry.corrections_left} correction(s) left`);
+  for (const entry of report.failed_items) lines.push(`FAILED ${entry.id} after ${entry.corrections} correction(s): ${entry.failures.map((failure) => `${failure.rule}${failure.excerpt ? ` "${failure.excerpt}"` : ""}`).join("; ")}`);
+  return `${lines.map((line) => `${line}\n`).join("")}copy guard gate: ${report.status} (${report.passed.length} passed, ${report.rejected.length} to correct, ${report.failed_items.length} failed)\n`;
+}
+
+const GATE_EXIT = { passed: 0, correcting: 1, failed: 3 };
+const GATE_FLAGS = ["manifest", "profile", "review", "max-corrections", "restore", "batches", "lang"];
+
+const flagValue = (argv, name) => {
+  const index = argv.indexOf(`--${name}`);
+  return index >= 0 ? argv[index + 1] : undefined;
+};
+const emptyFlag = (value) => value === undefined || !value.trim() || value.startsWith("--");
+
+/**
+ * After an operational error the last report no longer describes the batch: keeps its counts, but as "correcting" and
+ * with the error, so nothing reads an earlier "passed" as current. A "failed" batch stays "failed". A report that cannot
+ * be read is left for a person.
+ */
+function recordGateError(argv, message) {
+  const path = flagValue(argv, "manifest");
+  if (emptyFlag(path) || !existsSync(dirname(path))) return;
+  const reportPath = join(dirname(path), GUARD_REPORT);
+  const read = (file) => {
+    try {
+      return JSON.parse(readFileSync(file, "utf8"));
+    } catch {
+      return null;
+    }
+  };
+  const earlier = existsSync(reportPath) ? readGuardReport(reportPath) : {};
+  const manifest = read(path);
+  const { content_sha256, ...report } = { schema: GUARD_REPORT_SCHEMA, status: "correcting", platform: manifest?.platform ?? null, batch_id: manifest?.batch_id ?? null, max_corrections: MAX_CORRECTIONS, rejected: [], failed_items: [], attempts: {}, ...earlier };
+  saveManifest(reportPath, { ...report, status: earlier.status === "failed" ? "failed" : "correcting", passed: [], error: message });
+}
+
+export function main(argv, io = {}) {
+  if (!argv.includes("--gate") && !argv.includes("--restore")) return run(argv, io);
+  try {
+    for (const name of GATE_FLAGS) if (argv.includes(`--${name}`) && emptyFlag(flagValue(argv, name))) throw new GateError(`--${name} needs a value`);
+    if (!argv.includes("--manifest")) throw new GateError("--gate and --restore need --manifest <file>");
+    return run(argv, io);
+  } catch (error) {
+    process.stderr.write(`copy guard gate error: ${error.message}\n`);
+    try {
+      recordGateError(argv, error.message);
+    } catch (failure) {
+      process.stderr.write(`${GUARD_REPORT} not updated: ${failure.message}\n`);
+    }
+    return 2;
+  }
+}
+
+function run(argv, { out = process.stdout, readStdin = () => readFileSync(0, "utf8") } = {}) {
+  const value = (name) => flagValue(argv, name);
   const config = value("profile") ? readProfileConfig(value("profile")) : null;
   const { extra, disabled, maxHashtags, maxEmoji } = profileRules(config);
   const allowedClaims = config ? profileClaims(readFileSync(value("profile"), "utf8"), config) : null;
   const options = { lang: value("lang") ?? config?.language, extra, disabled, maxHashtags, maxEmoji, allowedClaims };
   let findings;
+  if (argv.includes("--restore")) {
+    const manifest = loadManifest(value("manifest"));
+    const maxCorrections = correctionLimit(value("max-corrections"), config);
+    assertItemIds(manifest);
+    const entry = restoreItem(manifest, value("restore"));
+    saveManifest(join(dirname(value("manifest")), GUARD_REPORT), gateReport(manifest, { status: "correcting", attempts: Object.create(null), maxCorrections, rejected: new Map([[entry.id, entry.failures]]) }));
+    saveManifest(value("manifest"), manifest);
+    out.write(`restored: ${entry.id}; the batch needs a new approval. Correct the item, then run --gate\n`);
+    return 0;
+  }
   if (value("manifest")) {
     const manifestDir = dirname(value("manifest"));
     const guard = config?.copy_guard ?? {};
     const sources = [value("profile") ? readFileSync(value("profile"), "utf8") : "", config?.campaign_brief && existsSync(config.campaign_brief) ? readFileSync(config.campaign_brief, "utf8") : ""];
     const examples = [...(guard.banned_headlines ?? []).map(String), ...sources.flatMap(exampleSegments)];
     const history = historyHeadlines(value("batches") ?? config?.batches_dir ?? (config ? "social/batches" : null), { exclude: manifestDir, perPlatform: guard.headline_history ?? HEADLINE_HISTORY });
-    findings = checkManifest(JSON.parse(readFileSync(value("manifest"), "utf8")), { ...options, manifestDir, examples, history, headlineOverlap: guard.headline_overlap ?? HEADLINE_OVERLAP });
+    const manifest = JSON.parse(readFileSync(value("manifest"), "utf8"));
+    const check = (batch) => checkManifest(batch, { ...options, manifestDir, examples, history, headlineOverlap: guard.headline_overlap ?? HEADLINE_OVERLAP });
+    if (argv.includes("--gate")) {
+      const reportPath = join(manifestDir, GUARD_REPORT);
+      const earlier = existsSync(reportPath) ? readGuardReport(reportPath) : {};
+      assertItemIds(manifest);
+      const review = value("review") ? reviewFindings(loadManifest(value("review")), manifest) : [];
+      const gate = gateManifest(manifest, { check, review, attempts: earlier.batch_id === manifest.batch_id ? earlier.attempts : {}, maxCorrections: correctionLimit(value("max-corrections"), config) });
+      const report = { ...gate.report, content_sha256: guardedCopyHash(manifest, manifestDir) };
+      saveManifest(value("manifest"), manifest);
+      saveManifest(reportPath, report);
+      out.write(argv.includes("--json") ? `${JSON.stringify(report, null, 2)}\n` : `${format(gate.findings)}${formatGate(report)}`);
+      return GATE_EXIT[report.status];
+    }
+    findings = check(manifest);
   }
   else if (value("text")) {
     const cron = argv.includes("--cron") || UNSCHEDULED_PLATFORMS.includes(value("platform"));
     findings = checkText(value("text") === "-" ? readStdin() : readFileSync(value("text"), "utf8"), { ...options, lang: options.lang ?? "pt-BR", maxHashtags: hashtagCap(maxHashtags, value("platform") ?? null), cron, platform: value("platform") ?? null });
   } else {
-    process.stderr.write("usage: copy-guard.mjs (--manifest <file> | --text <file|->) [--profile <md>] [--batches <dir>] [--lang <code>] [--platform <name>] [--cron] [--json]\n");
+    process.stderr.write("usage: copy-guard.mjs (--manifest <file> [--gate [--review <json>] [--max-corrections <n>] | --restore <id>] | --text <file|->) [--profile <md>] [--batches <dir>] [--lang <code>] [--platform <name>] [--cron] [--json]\n");
     return 2;
   }
   out.write(argv.includes("--json") ? `${JSON.stringify(findings, null, 2)}\n` : format(findings));

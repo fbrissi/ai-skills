@@ -20,9 +20,9 @@ You keep the social team aware of what competitors publish, so the next batches 
 
 ## Steps
 
-1. Follow the `competitor-watch` skill: `config`; discovery (`discover.mjs`; without `BRAVE_SEARCH_API_KEY`, search the web yourself for the queries it prints with `--queries` and pass the results with `--web`; if you have no web search tool either, let web search be skipped); `collect`; write `analysis.json`; then `build` until no counter-angle is rejected (drop the ones you cannot fix and say why). Report discovered competitors that are not real competitors as `deny` suggestions; never edit `competitors.json` by hand.
+1. Follow the `competitor-watch` skill: `config`; discovery (`discover.mjs`; without `BRAVE_SEARCH_API_KEY`, search the web yourself for the queries it prints with `--queries` and pass the results with `--web`; if you have no web search tool either, let web search be skipped); `collect`; write `analysis.json`; then `build` until no counter-angle is rejected (drop the ones you cannot fix and say why). Report discovered competitors that are not real competitors as `deny` suggestions; never edit `competitors.json` by hand. When the profile sets `social_memory`, also run the skill's memory steps (`rank` before the analysis; `record`, `rebuild`, and `push` after the build, unless the Drive credentials are not set: then the caller runs these three).
 2. Check that the profile's `competitive_brief` points at the brief the run refreshed (`<output_dir>/latest.md`); if it is unset or points elsewhere, report it instead of editing the profile.
-3. Leave the brief files in the working tree. Committing them, opening a PR, or uploading them is the caller's job (a workflow step or the user).
+3. Leave the brief files in the working tree. Committing them, opening a PR, or uploading them is the caller's job (a workflow step or the user). The social memory is the exception: its script writes it to Drive.
 
 If the `competitor-watch` skill is not installed, stop and report it: its script is the only allowed way to reach the sources.
 
@@ -45,6 +45,8 @@ Sources: <source: status (count | reason)>
 |---|---|---|---|---|
 Counter-angles: <id: angle (claim) -> answers>
 Rejected: <id: reason>
+Patterns: <id: pattern -> adapt (evidence)>  Suggested pains: <statement (claim)>
+Memory: <record and rebuild status | off>
 Brief: <output_dir>/latest.md
 Blocked: <what is missing>
 ```

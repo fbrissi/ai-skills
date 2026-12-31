@@ -16,20 +16,29 @@
 //   review-batch.mjs approve --issue <n> --comment-id <id> --out <manifest.json> [--repo owner/name] [--profile <md>]
 //   review-batch.mjs fetch <manifest.json>
 //   review-batch.mjs visual-qa-checks --profile <md> [--lang pt-BR|en]
+// Exits 1 on an error, and 4 when upload, issue-body, or revision-comment is refused by the copy guard gate.
 // Env: GOOGLE_DRIVE_CLIENT_ID, GOOGLE_DRIVE_CLIENT_SECRET, GOOGLE_DRIVE_REFRESH_TOKEN (upload, fetch);
 //      GH_TOKEN or GITHUB_TOKEN and GH_REPO or GITHUB_REPOSITORY (adjust-requests).
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { gunzipSync, gzipSync } from "node:zlib";
+import { gzipSync } from "node:zlib";
+import { learnedLines } from "./social-learned.mjs";
 import { Drive, fileUrl, folderUrl, md5 } from "./drive.mjs";
-import { approveManifest, composeText, costSummary, isMain, linkPlacement, loadManifest, priceErrors, readProfileConfig, readUsage, replyText, resolveMediaPath, saveManifest } from "./social-manifest.mjs";
+import { GUARD_REPORT, GUARD_REPORT_SCHEMA, approveManifest, composeText, costSummary, failedItemErrors, guardedCopyHash, isMain, linkPlacement, loadManifest, priceErrors, readGuardReport, readProfileConfig, readUsage, replyText, resolveMediaPath, saveManifest } from "./social-manifest.mjs";
 
 export const PLATFORM_NAMES = { facebook: "Facebook", instagram: "Instagram", youtube: "YouTube", linkedin: "LinkedIn", x: "X", threads: "Threads" };
-export const MARKER = /<!-- social-content-manifest:v1:([A-Za-z0-9+/=]+) -->/g;
+import { MARKER, decodeMarker } from "./social-marker.mjs";
+
+export { MARKER, decodeMarker };
 export const MAX_BODY = 65000;
 
 export class ReviewError extends Error {}
+
+/** The copy guard gate refuses the batch. The CLI exits with this code, so a workflow can tell it from other errors. */
+export class GateRefusal extends ReviewError {
+  exitCode = 4;
+}
 
 const LABELS = {
   pt: { music: "Música", license: "licença", evidence: "evidência", ai: (item, platform) => `IA: ${[item.ai_audio ? "narração sintética" : null, item.synthetic_media ? "imagens geradas por IA" : null].filter(Boolean).join(" e ")} (${platform === "x" ? "made_with_ai no post do X" : platform === "threads" ? "rótulo de IA do Threads (is_made_with_ai)" : `rótulo de IA na Meta${item.synthetic_media ? ", containsSyntheticMedia no YouTube" : ""}, aviso no texto do LinkedIn`})`, title: (p, d, n) => `${p}: lote de ${d} (${n} ${n === 1 ? "item" : "itens"})`, date: "Data", type: "Tipo", text: "Texto", drive: "Drive", folder: "pasta", how: "Como revisar", howText: (adjust, approve) => `Comente \`${adjust} <id>: <o que mudar>\` (um ou mais itens) para refazer só o que pedir, ou \`${approve}\` para aprovar e publicar o lote. Só comentários de quem tem permissão de escrita contam.`, full: "Textos completos", sources: "Fontes", credits: "Créditos", next: "próxima execução", revision: (n) => `Revisão ${n}`, changed: "Itens refeitos", synthetic: "contém mídia sintética (IA)", link: "Link", sent: { preview: "prévia do link", text: "no fim do texto", inText: "no texto", reply: "numa resposta ao próprio post (o X cobra mais por post com link)", none: "não enviado: o Instagram não tem link clicável; use o link na bio" }, reply: "Resposta ao próprio post", noUtm: "nenhuma", inMedia: "Texto na mídia (do spec; revise como a legenda)", fields: { kicker: "Chamada", headline: "Título", title: "Título", lead: "Texto", body: "Texto", badge: "Selo", voice: "Narração", offer: "Oferta", illustration: "Ilustração" }, readme: { batch: "Lote", platform: "Plataforma", created: "Criado em", issue: "Issue de revisão", noIssue: "ainda não aberta", revision: "Revisão", approval: "Aprovação", schedule: "Agenda", time: "Horário", files: "Arquivos", status: "Situação", notes: "Créditos e avisos de IA", none: "Nenhum item com créditos, música ou IA.", generated: "Gerado a partir do manifest.json do lote a cada envio ou revisão. Não edite: a próxima atualização substitui este arquivo.", cost: "Custo de geração (campanha)", approvalStatus: { pending: "pendente", approved: "aprovado", rejected: "rejeitado" }, itemStatus: { review: "em revisão", approved: "aprovado", scheduled: "agendado", published: "publicado", failed: "falhou", unknown: "a verificar", skipped: "ignorado", manual: "publicação manual" } }, costs: { heading: "Custos de geração", thisRun: (n) => `Revisão ${n} (esta execução)`, tool: "Ferramenta", detail: "Detalhe", quantity: "Quantidade", cost: "Custo estimado (USD)", total: "Total", noPrice: "preço não configurado", unpriced: "sem os itens sem preço", none: "Nenhuma ferramenta paga usada nesta execução.", campaign: (n) => `Campanha até agora (revisões 1 a ${n})`, campaignNone: "nenhuma ferramenta paga", note: "Estimativas com os preços do perfil (`costs.prices`). Só ferramentas pagas usadas para gerar o conteúdo; sem tokens de IA, assinaturas ou infraestrutura.", units: { characters: "caracteres" } } },
@@ -97,6 +106,58 @@ const counterLine = (item, manifest) => {
   return counters.length ? `${String(manifest.language).toLowerCase().startsWith("pt") ? COUNTERS.pt : COUNTERS.en}: ${counters.map(cell).join("; ")}` : null;
 };
 
+const FAILED = {
+  pt: { heading: "Itens fora do lote (não passaram no copy guard)", note: (adjust) => `Não entram na aprovação nem na publicação. Para tentar de novo, comente \`${adjust} <id>: <o que mudar>\`.`, corrections: "Correções", reason: "Motivo", orphans: (stories, id) => `Stories ${stories} ficaram no lote sem o post ${id} a que estavam ligados e saem sozinhos na data deles: confira se ainda fazem sentido.` },
+  en: { heading: "Items left out of the batch (failed the copy guard)", note: (adjust) => `They are not part of the approval and are never published. To try again, comment \`${adjust} <id>: <what to change>\`.`, corrections: "Corrections", reason: "Reason", orphans: (stories, id) => `Stories ${stories} stay in the batch without the post ${id} they were attached to and go out alone on their own date: check that they still make sense.` },
+};
+
+/** Text inside a code span of a table cell, where HTML, links, and mentions are inert. */
+const inert = (text) => `\`${cell(String(text ?? "").replace(/`/g, "'").replace(/\\+(?=\s*\|)/g, "")) || "-"}\``;
+
+const plain = (text) => String(text ?? "").replace(/[^\w-]/g, "");
+
+/** The failed_items section of the review issue and of a revision comment, or [] without any. */
+export function failedLines(manifest, { adjust, labels }) {
+  if (!manifest.failed_items?.length) return [];
+  const f = String(manifest.language).toLowerCase().startsWith("pt") ? FAILED.pt : FAILED.en;
+  const why = ({ rule, reason, excerpt }) => [rule, reason, excerpt].filter(Boolean).map(inert).join(": ");
+  const attached = new Set(manifest.items.flatMap((item) => item.with_stories ?? []));
+  const orphans = manifest.failed_items.map((entry) => [entry.id, (entry.item?.with_stories ?? []).filter((id) => !attached.has(id) && manifest.items.some((item) => item.id === id))]).filter(([, stories]) => stories.length);
+  return [
+    `### ${f.heading}`,
+    "",
+    `| ${labels.date} | ${labels.type} | id | ${f.corrections} | ${f.reason} |`,
+    "|---|---|---|---:|---|",
+    ...manifest.failed_items.map((entry) => `| ${plain(entry.date)} | ${plain(entry.type)} | ${inert(entry.id)} | ${entry.corrections} | ${entry.failures.map(why).join("<br>")} |`),
+    "",
+    f.note(adjust),
+    "",
+    ...orphans.flatMap(([id, stories]) => [f.orphans(stories.map(inert).join(", "), inert(id)), ""]),
+  ];
+}
+
+/** Refuses a batch with nothing to review, or that lists a failed item among its items. */
+function assertReviewable(manifest) {
+  if (!manifest.items?.length) throw new ReviewError(`nothing to review: ${manifest.failed_items?.length ? "every item failed the copy guard" : "the batch has no items"}`);
+  const errors = failedItemErrors(manifest);
+  if (errors.length) throw new ReviewError(errors.join("; "));
+}
+
+/** Refuses a batch whose last copy guard gate did not pass, or whose copy changed since. Without --gate there is no report. */
+function assertGatePassed(manifest, manifestDir) {
+  const path = join(manifestDir, GUARD_REPORT);
+  if (!existsSync(path)) return;
+  let report;
+  try {
+    report = readGuardReport(path);
+  } catch (error) {
+    throw new GateRefusal(error.message);
+  }
+  if (report.status !== "passed") throw new GateRefusal(`the copy guard gate is ${report.status} (${path}); run copy-guard.mjs --gate until it passes`);
+  if (report.batch_id !== manifest.batch_id) throw new GateRefusal(`${path} belongs to another batch (${report.batch_id}); run copy-guard.mjs --gate`);
+  if (report.content_sha256 !== guardedCopyHash(manifest, manifestDir)) throw new GateRefusal(`the copy changed after the copy guard gate (${path}); run copy-guard.mjs --gate again`);
+}
+
 const labelsFor = (manifest) => (String(manifest.language).toLowerCase().startsWith("pt") ? LABELS.pt : LABELS.en);
 /** Review-issue commands from the profile (review.commands); publish and republish drive the publishers' --item and --item --repeat. */
 export const commands = (review = {}) => ({ adjust: review.commands?.adjust ?? "/adjust", approve: review.commands?.approve ?? "/aprove", publish: review.commands?.publish ?? "/publicar", republish: review.commands?.republish ?? "/republicar" });
@@ -127,13 +188,6 @@ export function compactUsage(usage, revision) {
 export function encodeMarker(manifest) {
   const compact = manifest.usage ? { ...manifest, usage: compactUsage(manifest.usage, manifest.review?.revision ?? 1) } : manifest;
   return `<!-- social-content-manifest:v1:${gzipSync(Buffer.from(JSON.stringify(compact))).toString("base64")} -->`;
-}
-
-/** The manifest in the last marker of a text, or null. */
-export function decodeMarker(text) {
-  const matches = [...String(text).matchAll(MARKER)];
-  if (!matches.length) return null;
-  return JSON.parse(gunzipSync(Buffer.from(matches.at(-1)[1], "base64")).toString("utf8"));
 }
 
 const cell = (text) => String(text ?? "").replace(/\s+/g, " ").replace(/\|/g, "\\|").trim();
@@ -210,6 +264,7 @@ function mediaTextBlock(entries, labels) {
 }
 
 export function issueBody(manifest, { review = {}, readSpec = () => null } = {}) {
+  assertReviewable(manifest);
   const labels = labelsFor(manifest);
   const platform = PLATFORM_NAMES[manifest.platform];
   const { adjust, approve } = commands(review);
@@ -222,10 +277,12 @@ export function issueBody(manifest, { review = {}, readSpec = () => null } = {})
     "|---|---|---|---|---|",
     ...manifest.items.map((item) => `| ${when(item, labels)} | ${item.type}${item.synthetic_media ? " ⚠" : ""} | \`${item.id}\` | ${firstLine(item.title ? `${item.title}: ${composeText(item, manifest.platform, manifest.language)}` : composeText(item, manifest.platform, manifest.language))} | ${driveLinks(item, labels)} |`),
     "",
+    ...failedLines(manifest, { adjust, labels }),
     `### ${labels.how}`,
     "",
     labels.howText(adjust, approve),
     "",
+    ...learnedLines(manifest),
     `### ${labels.full}`,
   ];
   for (const item of manifest.items) {
@@ -250,12 +307,14 @@ export function issueBody(manifest, { review = {}, readSpec = () => null } = {})
 
 export function revisionComment(manifest, changed, { review = {}, note = null } = {}) {
   const labels = labelsFor(manifest);
-  const { approve } = commands(review);
+  const { adjust, approve } = commands(review);
   const items = manifest.items.filter((item) => changed.includes(item.id));
   const lines = [`<!-- social-content:revision ${manifest.review?.revision ?? 1} -->`, `### ${labels.revision(manifest.review?.revision ?? 1)}`, ""];
   if (note) lines.push(note, "");
-  lines.push(`${labels.changed}:`, "");
+  if (items.length || !manifest.failed_items?.length) lines.push(`${labels.changed}:`, "");
   for (const item of items) lines.push(`- \`${item.id}\` (${item.type}, ${when(item, labels)}): ${firstLine(composeText(item, manifest.platform, manifest.language), 140)} ${driveLinks(item, labels)}`.trimEnd());
+  const failed = failedLines(manifest, { adjust, labels });
+  if (failed.length) lines.push("", ...failed.slice(0, -1));
   lines.push("", labels === LABELS.pt ? `O corpo da issue tem o lote atualizado. \`${approve}\` aprova esta revisão.` : `The issue body has the updated batch. \`${approve}\` approves this revision.`, "");
   return lines.join("\n");
 }
@@ -481,6 +540,7 @@ export async function uploadReadme(manifest, { drive, config = null }) {
 
 export async function upload(manifest, { manifestDir, drive, root, share = true, now = new Date(), config = null, usage = [] }) {
   if (!root) throw new ReviewError("set review.drive_root in the profile or pass --root");
+  assertReviewable(manifest);
   snapshotPrices(manifest, config);
   mergeUsage(manifest, usage);
   const rootFolder = await drive.ensurePath(root);
@@ -554,7 +614,7 @@ function permissionChecker(fetchImpl, token, api, repo) {
     if (!login) return false;
     if (!cache.has(login)) {
       const permission = await github(fetchImpl, token, `${api}/repos/${repo}/collaborators/${encodeURIComponent(login)}/permission`).catch(() => ({}));
-      cache.set(login, ["admin", "maintain", "write"].includes(permission.role_name ?? permission.permission));
+      cache.set(login, ["admin", "write"].includes(permission.permission) || ["admin", "maintain", "write"].includes(permission.role_name));
     }
     return cache.get(login);
   };
@@ -632,7 +692,12 @@ export async function main(argv, { env = process.env, fetchImpl = fetch, out = p
     const manifest = decodeMarker(target === "-" || !target ? readStdin() : readFileSync(target, "utf8"));
     if (!manifest) throw new ReviewError("no social-content-manifest marker found");
     const json = `${JSON.stringify(manifest, null, 2)}\n`;
-    if (flags.out) writeFileSync(flags.out, json);
+    if (flags.out) {
+      writeFileSync(flags.out, json);
+      // A restored batch starts a new run: earlier corrections do not count, and the review waits for a new gate.
+      const report = { schema: GUARD_REPORT_SCHEMA, status: "correcting", platform: manifest.platform, batch_id: manifest.batch_id, passed: [], rejected: [], failed_items: [], attempts: {} };
+      writeFileSync(join(dirname(resolve(flags.out)), GUARD_REPORT), `${JSON.stringify(report, null, 2)}\n`);
+    }
     else out.write(json);
     return;
   }
@@ -671,6 +736,7 @@ export async function main(argv, { env = process.env, fetchImpl = fetch, out = p
       return null;
     }
   };
+  if (["upload", "issue-body", "revision-comment"].includes(command)) assertGatePassed(manifest, manifestDir);
   if (command === "issue-body") return void out.write(issueBody(manifest, { review, readSpec }));
   if (command === "revision-comment") return void out.write(revisionComment(manifest, changed, { review, note: flags.note ?? null }));
   if (command === "set-issue") {
@@ -720,6 +786,6 @@ export async function main(argv, { env = process.env, fetchImpl = fetch, out = p
 if (isMain(import.meta.url)) {
   main(process.argv.slice(2)).catch((error) => {
     process.stderr.write(`${error.message}\n`);
-    process.exitCode = 1;
+    process.exitCode = error.exitCode ?? 1;
   });
 }
