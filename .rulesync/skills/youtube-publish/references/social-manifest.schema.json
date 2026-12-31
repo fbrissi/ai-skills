@@ -319,6 +319,10 @@
           "pattern": "^[a-z0-9][a-z0-9-]*$",
           "description": "Name of the profile's story structure this item follows (Parameters story.structures)."
         },
+        "selection": {
+          "enum": ["learned", "priority", "explore", null],
+          "description": "How the plan chose the pain and structure when it read the learnings of the social memory; explore marks a new idea."
+        },
         "spec": {
           "type": [
             "string",
