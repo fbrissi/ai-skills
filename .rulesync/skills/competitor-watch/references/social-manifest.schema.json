@@ -88,6 +88,13 @@
         "$ref": "#/$defs/usage"
       }
     },
+    "learnings": {
+      "type": "array",
+      "description": "Snapshot of the learnings the plan read, so the review issue can say what was learned without reading the memory.",
+      "items": {
+        "$ref": "#/$defs/learning"
+      }
+    },
     "cost_prices": {
       "type": [
         "object",
@@ -103,6 +110,21 @@
     }
   },
   "$defs": {
+    "learning": {
+      "type": "object",
+      "required": ["id", "status", "lift", "sample", "last_confirmed"],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^(competitors|own-results):(pain|structure):[a-z0-9][a-z0-9-]*$"
+        },
+        "status": { "enum": ["confirmed", "candidate"] },
+        "lift": { "type": "number", "minimum": 0 },
+        "sample": { "type": "integer", "minimum": 1 },
+        "last_confirmed": { "type": "string", "pattern": "^\\d{4}-W\\d{2}$" }
+      }
+    },
     "item": {
       "type": "object",
       "required": [
@@ -322,6 +344,14 @@
         "selection": {
           "enum": ["learned", "priority", "explore", null],
           "description": "How the plan chose the pain and structure when it read the learnings of the social memory; explore marks a new idea."
+        },
+        "learnings": {
+          "type": "array",
+          "description": "Ids of the learnings of the social memory behind this item's pain and structure (<source>:<type>:<key>), set by the plan.",
+          "items": {
+            "type": "string",
+            "pattern": "^(competitors|own-results):(pain|structure):[a-z0-9][a-z0-9-]*$"
+          }
         },
         "spec": {
           "type": [

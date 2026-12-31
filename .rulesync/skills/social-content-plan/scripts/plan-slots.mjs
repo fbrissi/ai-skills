@@ -211,8 +211,10 @@ export function skeletonManifest(plan, { profile = null, generator = null, now =
     synthetic_media: false,
     sources: [],
     ...Object.fromEntries(["pain", "strength", "structure", "selection"].filter((key) => slot[key]).map((key) => [key, slot[key]])),
+    ...(slot.learnings?.length ? { learnings: slot.learnings } : {}),
     ...(plan.defaults.link_in_reply ? { options: { link_in_reply: true } } : {}),
   }));
+  const learnings = (plan.story?.learnings ?? []).map(({ id, status, lift, sample, last_confirmed }) => ({ id, status, lift, sample, last_confirmed }));
   return {
     schema_version: 1,
     platform: plan.platform,
@@ -224,6 +226,7 @@ export function skeletonManifest(plan, { profile = null, generator = null, now =
     created_at: now.toISOString(),
     generator,
     items: withVoices(items, plan.defaults.tts),
+    ...(learnings.length ? { learnings } : {}),
     approval: { status: "pending", by: null, at: null, revision: null },
     review: { issue_number: null, issue_url: null, revision: 1, drive_root_id: null, drive_run_folder: null, history: [] },
     state: {},
