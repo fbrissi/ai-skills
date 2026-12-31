@@ -6,7 +6,7 @@
 //   collect-results.mjs --profile <md> [--repo owner/name] [--manifest <manifest.json> ...] [--conversions <json>]
 //                       [--out <weekly.json>] [--now ISO] [--dry-run]
 // The published items come from the manifest markers of the review issues, or only from --manifest when given.
-// Prints one JSON object: status ok, partial (a platform was skipped, a reading failed, or there is a warning),
+// Prints one JSON object: status ok, partial (a platform was skipped, a reading failed or was missed, or there is a warning),
 // disabled, unavailable, or incomplete (the readings are stored, but the learnings could not be rebuilt).
 // Exit codes: 0 done, also when partial or disabled; 1 invalid profile, conversions, or manifest file; 2 usage;
 // 3 the review issues or the memory could not be read, or the memory could not be written.
@@ -25,6 +25,8 @@ export const READING_DAYS = [7, 28];
  * ISO week, so the readings of a post always land in different weekly files.
  */
 export const GRACE_DAYS = 14;
+/** How long a reading whose window closed is reported as missed: two weekly runs. */
+const MISSED_DAYS = 14;
 const DAY = 86400000;
 /** Issues created earlier hold nothing due: the last window, plus the 30 days a platform may schedule ahead, plus review time. */
 const ISSUE_LOOKBACK_DAYS = 120;
@@ -140,6 +142,12 @@ export function dueReading(post, now) {
   return READING_DAYS.find((days) => age >= days && age < days + GRACE_DAYS) ?? null;
 }
 
+/** The readings of a post whose window closed in the last MISSED_DAYS days. */
+function closedReadings(post, now) {
+  const late = (now.getTime() - Date.parse(post.published_at)) / DAY - GRACE_DAYS;
+  return READING_DAYS.filter((days) => late >= days && late < days + MISSED_DAYS);
+}
+
 /** Why a due post cannot be read at all, or null. */
 function unreadable(post) {
   if (post.platform === "instagram" && post.format === "story") return "Instagram gives story metrics for 24 hours only";
@@ -233,7 +241,9 @@ export async function collect(posts, { recorded, conversions, env, fetchImpl, no
   const due = posts.map((post) => ({ ...post, reading_days: dueReading(post, now) })).filter((post) => post.reading_days && !done.has(`${post.id}@${post.reading_days}`));
   const skippedPosts = due.map((post) => ({ id: post.id, reading_days: post.reading_days, reason: unreadable(post) })).filter(({ reason }) => reason);
   const readable = due.filter((post) => !unreadable(post));
-  const report = { due: due.map(({ id, reading_days }) => ({ id, reading_days })), skipped_platforms: [], skipped_posts: skippedPosts, failed: [], paid: {}, warnings: [] };
+  const missed = posts.filter((post) => !unreadable(post) && (!PLATFORMS[post.platform].paid || paidReads.includes(post.platform)))
+    .flatMap((post) => closedReadings(post, now).map((days) => ({ id: post.id, reading_days: days }))).filter((entry) => !done.has(`${entry.id}@${entry.reading_days}`));
+  const report = { due: due.map(({ id, reading_days }) => ({ id, reading_days })), skipped_platforms: [], skipped_posts: skippedPosts, missed, failed: [], paid: {}, warnings: [] };
   if (dryRun) return { ...report, items: [] };
   const week = weekOf(now, timeZone);
   const fresh = [];
@@ -379,8 +389,8 @@ export async function main(argv, { out = process.stdout, err = process.stderr, e
     return print({ status: "incomplete", reason: result.learnings.reason, ...result }, 3);
   }
   result.warnings.push(...(result.learnings.warnings ?? []).filter((text) => !result.warnings.includes(text)));
-  const partial = result.skipped_platforms.length || result.failed.length || result.warnings.length;
-  if (partial) err.write(`warning: partial results: ${result.skipped_platforms.length} platform(s) skipped, ${result.failed.length} reading(s) failed, ${result.warnings.length} warning(s)\n`);
+  const partial = result.skipped_platforms.length || result.failed.length || result.missed.length || result.warnings.length;
+  if (partial) err.write(`warning: partial results: ${result.skipped_platforms.length} platform(s) skipped, ${result.failed.length} reading(s) failed, ${result.missed.length} reading(s) missed, ${result.warnings.length} warning(s)\n`);
   return print({ status: partial ? "partial" : "ok", ...result });
 }
 

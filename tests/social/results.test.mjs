@@ -375,3 +375,15 @@ test("LinkedIn posts absent from a successful answer count as zero; a refused re
   const down = await run([data], { env: TOKENS, routes: [["shares=", () => json({}, 500)]] });
   assert.deepEqual([down.result.results, down.result.failed.length], [[], 1]);
 });
+
+test("a reading whose window closed is reported as missed for two weeks, then no more", async () => {
+  const data = batch("instagram", [post("a", "photo", "1"), post("story", "story", "2")]);
+  const at = async (days, drive) => (await run([data, batch("x", [post("off", "post", "3")])], { env: TOKENS, drive, now: after(days), args: ["--dry-run"] })).result.missed;
+  const missed = (reading_days) => [{ id: "instagram:a", reading_days }];
+  assert.deepEqual([await at(20.9), await at(21), await at(34.9), await at(35), await at(42), await at(56)], [[], missed(7), missed(7), [], missed(28), []]);
+  const { result, code, err } = await run([data], { env: TOKENS, now: after(22) });
+  assert.deepEqual([code, result.status, result.missed], [0, "partial", missed(7)]);
+  assert.match(err, /1 reading\(s\) missed/);
+  const read = await run([data], { env: TOKENS, routes: [["/insights", igFull(4)]] });
+  assert.deepEqual([read.result.missed, await at(22, read.drive)], [[], []]);
+});
