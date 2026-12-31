@@ -31,17 +31,17 @@ export function coverage(pains, facts) {
 }
 
 /**
- * Whether the next slot tries a new idea, so that `share` of the slots do. The count goes on from the slots earlier
- * batches marked, so a one-item batch gets its turn too.
+ * Whether the next slot tries a new idea, so that `share` of the slots do. What earlier batches marked carries over, so
+ * a one-item batch gets its turn too, but never more than one slot: old batches cannot fill a new one.
  */
 function exploreTurns(previous, share) {
   const marked = previous.filter((manifest) => manifest.approval?.status !== "rejected").flatMap((manifest) => manifest.items ?? []).filter((item) => item.selection);
-  let seen = marked.length;
-  let tried = marked.filter((item) => item.selection === "explore").length;
+  const owed = marked.length * share - marked.filter((item) => item.selection === "explore").length;
+  let credit = 0.5 + Math.max(-1, Math.min(1, owed));
   return () => {
-    seen += 1;
-    if (tried >= Math.floor(seen * share + 0.5 + 1e-9)) return false;
-    tried += 1;
+    credit += share;
+    if (credit < 1 - 1e-9) return false;
+    credit -= 1;
     return true;
   };
 }
