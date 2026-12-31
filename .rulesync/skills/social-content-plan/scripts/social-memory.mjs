@@ -41,6 +41,7 @@ export class MemoryError extends Error {}
 const isObject = (value) => Boolean(value) && typeof value === "object" && !Array.isArray(value);
 const isText = (value) => typeof value === "string" && Boolean(value.trim());
 const hasMetrics = (item) => Object.values(item.metrics ?? {}).some(Number.isFinite);
+const coversMetrics = (item, other) => Object.entries(other.metrics ?? {}).every(([name, value]) => !Number.isFinite(value) || Number.isFinite(item.metrics?.[name]));
 const round = (value) => Math.round(value * 100) / 100;
 
 /** The profile's social_memory settings with defaults. enabled is false, and nothing else applies, without the key. */
@@ -195,7 +196,8 @@ function publishedWeek(item, recorded, timeZone) {
  * week confirmed is not a learning. The items count since the last gap of `expire_weeks` without a
  * confirming week, so a learning that keeps being confirmed accumulates and one that expired starts again. The lift is
  * the lower of the medians of those items and of the recent ones (inside `expire_weeks`), so none lives on its history. An item belongs to the week it was published, or first recorded without a date, so
- * measuring an old post again never renews a learning. An item measured in several weeks counts once, with its latest measurement that has a metric.
+ * measuring an old post again never renews a learning. An item measured in several weeks counts once, with its
+ * latest measurement, unless that one lacks a metric the one before had.
  */
 export function buildLearnings(files, { week, config, timeZone = "UTC" }) {
   const learnings = [];
@@ -205,7 +207,7 @@ export function buildLearnings(files, { week, config, timeZone = "UTC" }) {
     const latest = new Map();
     for (const file of weekly) for (const item of file.items) {
       const before = latest.get(item.id);
-      const measured = before && hasMetrics(before) && !hasMetrics(item) ? before : item;
+      const measured = before && !coversMetrics(item, before) ? before : item;
       const merged = { ...measured, account: item.account ?? kind, recorded: before?.recorded ?? file.week };
       for (const key of ["published_at", ...LEARNING_TYPES]) merged[key] = item[key] ?? before?.[key] ?? null;
       latest.set(item.id, { ...merged, week: publishedWeek(merged, merged.recorded, timeZone) });
@@ -366,10 +368,14 @@ export async function record(store, incoming) {
   return { status: written(changed), file: `${incoming.kind}/${name}`, items: doc.items.length, added, completed };
 }
 
-/** Rebuilds learnings.json from every weekly file. With one it cannot read, it keeps the learnings there are. */
+/**
+ * Rebuilds learnings.json from every weekly file. With one it cannot read, it keeps the learnings there are, unless that
+ * file is older than two expiry windows and so cannot change an active learning: it is skipped with a warning.
+ */
 export async function rebuild(store, { week, config, timeZone }) {
   const files = [];
   const warnings = [];
+  const damaged = [];
   let found = false;
   for (const kind of MEMORY_KINDS) {
     const weekly = ((await store.folder(kind))?.files ?? []).filter((file) => weekIndex(file.name.replace(/\.json$/, "")) !== null).sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
@@ -384,16 +390,18 @@ export async function rebuild(store, { week, config, timeZone }) {
         files.push(doc);
       } catch (error) {
         if (!(error instanceof MemoryError)) throw error;
-        warnings.push(`left out ${error.message}`);
+        const old = weekIndex(week) - weekIndex(file.name.replace(/\.json$/, "")) > 2 * config.expire_weeks;
+        if (old) warnings.push(`skipped ${error.message}`);
+        else damaged.push(`left out ${error.message}`);
       }
     }
   }
   if (!found) return { status: "missing", reason: "the memory has no weekly file yet" };
-  if (warnings.length) return { status: "incomplete", reason: `learnings.json was not updated: ${warnings.length} weekly file(s) could not be used; fix or remove them`, warnings };
+  if (damaged.length) return { status: "incomplete", reason: `learnings.json was not updated: ${damaged.length} weekly file(s) could not be used; fix or remove them`, warnings: [...damaged, ...warnings] };
   const doc = buildLearnings(files, { week, config, timeZone });
   const changed = await store.write("", "learnings.json", doc);
   const count = (status) => doc.learnings.filter((entry) => entry.status === status).length;
-  return { status: written(changed), week, sources: doc.sources, confirmed: count("confirmed"), candidate: count("candidate"), expired: count("expired") };
+  return { status: written(changed), week, sources: doc.sources, confirmed: count("confirmed"), candidate: count("candidate"), expired: count("expired"), warnings };
 }
 
 export async function recordExperiments(store, manifest) {

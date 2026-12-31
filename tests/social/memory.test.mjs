@@ -592,3 +592,36 @@ test("40 weeks of real plans: with 12 pains and 5 posts a week, the pain that wo
   const [best] = learn(files, weekAt(39)).learnings;
   assert.equal(best.key, "pain-7");
 });
+
+test("cli: a damaged weekly file older than two expiry windows is skipped with a warning; a newer one still stops the rebuild", async () => {
+  const { profile } = project();
+  const good = weekly("2026-W48", [...crowd("2026-W48"), entry("instagram:w", "2026-W48", 300, { pain: "month-end" })]);
+  const rebuildWith = (name) => run(["rebuild", "--profile", profile, "--week", "2026-W48"], fakeDrive({ "Acme/memory/competitors/2026-W48.json": good, [`Acme/memory/competitors/${name}.json`]: "{ half" }));
+  const old = await rebuildWith("2026-W31");
+  assert.deepEqual([old.code, old.result.status, old.result.candidate], [0, "ok", 1]);
+  assert.match(old.result.warnings.join(), /skipped competitors\/2026-W31\.json: invalid JSON/);
+  assert.match(old.err, /2026-W31/);
+  const newer = await rebuildWith("2026-W32");
+  assert.deepEqual([newer.code, newer.result.status], [3, "incomplete"]);
+});
+
+test("learnings: a later measurement with fewer metrics does not replace a fuller one", () => {
+  const full = weekly("2026-W47", [...crowd("2026-W47").map((item) => ({ ...item, metrics: { likes: 100, comments: 10 } })), entry("instagram:w", "2026-W47", 300, { metrics: { likes: 300, comments: 30 }, pain: "month-end" })]);
+  const later = (metrics) => learn([full, weekly("2026-W48", [entry("instagram:w", "2026-W47", 0, { measured_at: at("2026-W48", 4), metrics })])], "2026-W48").learnings.map(({ lift }) => lift);
+  const before = learn([full], "2026-W48").learnings.map(({ lift }) => lift);
+  assert.deepEqual(later({ likes: null, comments: 0 }), before);
+  assert.ok(later({ likes: 900, comments: 90, shares: 4 })[0] > before[0], "a fuller one does");
+});
+
+test("performance order: an old backlog is not repaid over many small batches", () => {
+  const old = { items: Array.from({ length: 40 }, () => ({ date: "2026-01-05", selection: "learned" })) };
+  const batches = [];
+  for (let index = 0; index < 30; index += 1) {
+    const date = new Date(Date.parse("2026-11-30") + index * DAY).toISOString().slice(0, 10);
+    const [slot] = planSlots(params({ ...MEMORY, platforms: { facebook: { days: ["mon", "tue", "wed", "thu", "fri", "sat", "sun"], times: ["12:00"], formats: ["photo"] } } }), "facebook", { now: NOW, start: date, days: 1, learnings: { ...DOC, learnings: DOC.learnings.map((entry) => ({ ...entry, last_confirmed: "2026-W53" })) }, previous: [...batches, old] }).slots;
+    batches.push({ items: [{ date: slot.date, selection: slot.selection }] });
+  }
+  const explored = batches.map(({ items }) => items[0].selection === "explore");
+  assert.ok(explored.slice(0, 10).filter(Boolean).length <= 4, explored.join());
+  assert.ok(explored.slice(10).filter(Boolean).length >= 5 && explored.slice(10).filter(Boolean).length <= 7, explored.join());
+});
