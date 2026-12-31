@@ -192,8 +192,9 @@ function publishedWeek(item, recorded, timeZone) {
 /**
  * The learnings of every weekly file up to `week`. For each pain and structure, per kind: the lift is the median lift
  * of its ranked items (small samples left out), and a week confirms it when that week's median is above 1. A pattern no
- * week confirmed is not a learning. Only items inside the expiry window count, so an expired learning that comes back
- * starts as a candidate (an expired one with no recent item keeps its old numbers). An item belongs to the week it was published, or first recorded without a date, so
+ * week confirmed is not a learning. The items count since the last gap of `expire_weeks` without a
+ * confirming week, so a learning that keeps being confirmed accumulates and one that expired starts again. The lift is
+ * the lower of the medians of those items and of the recent ones (inside `expire_weeks`), so none lives on its history. An item belongs to the week it was published, or first recorded without a date, so
  * measuring an old post again never renews a learning. An item measured in several weeks counts once, with its latest measurement that has a metric.
  */
 export function buildLearnings(files, { week, config, timeZone = "UTC" }) {
@@ -217,9 +218,11 @@ export function buildLearnings(files, { week, config, timeZone = "UTC" }) {
       const all = ranked.filter((item) => item[type] === key);
       const confirming = [...new Set(all.map((item) => item.week))].filter((at) => median(all.filter((item) => item.week === at).map((item) => item.lift)) > 1).sort();
       if (!confirming.length) continue;
-      const recent = all.filter((item) => weekIndex(week) - weekIndex(item.week) < config.expire_weeks);
-      const own = recent.length ? recent : all;
-      const learning = { sample: own.length, lift: round(median(own.map((item) => item.lift))), first_confirmed: confirming[0], last_confirmed: confirming.at(-1) };
+      const gap = confirming.findLastIndex((at, index) => index > 0 && weekIndex(at) - weekIndex(confirming[index - 1]) >= config.expire_weeks);
+      const own = all.filter((item) => gap < 0 || item.week >= confirming[gap]);
+      const recent = own.filter((item) => weekIndex(week) - weekIndex(item.week) < config.expire_weeks);
+      const medians = [own, recent].filter((list) => list.length).map((list) => median(list.map((item) => item.lift)));
+      const learning = { sample: own.length, lift: round(Math.min(...medians)), first_confirmed: confirming[0], last_confirmed: confirming.at(-1) };
       learnings.push({ id: `${kind}:${type}:${key}`, source: kind, type, key, status: statusOf(learning, week, config), ...learning, evidence: own.map((item) => item.id).filter((id) => ITEM_ID.test(id)).slice(0, EVIDENCE_MAX) });
     }
   }

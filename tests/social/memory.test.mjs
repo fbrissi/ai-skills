@@ -539,3 +539,56 @@ test("--learnings that the profile does not use is a warning", () => {
   assert.ok(story && pains);
   assert.match(order(plain).warnings.join("\n"), /learnings ignored: the profile has no story or pains/);
 });
+
+/** Weeks of posts: in each, a crowd at the median and one item per entry of `lifts` ({week offset: lift}). */
+const start = weekIndex("2026-W10");
+const weekAt = (offset) => isoWeek(new Date(((start + offset) * 7 + 4) * DAY).toISOString().slice(0, 10));
+const history = (lifts) => Object.entries(lifts).map(([offset, lift]) => weekly(weekAt(Number(offset)), [...crowd(weekAt(Number(offset))), entry(`instagram:p${offset}`, weekAt(Number(offset)), 100 * lift, { pain: "month-end" })]));
+const every = (from, to, step, lift) => Object.fromEntries(Array.from({ length: Math.floor((to - from) / step) + 1 }, (_, index) => [from + index * step, lift]));
+const learnedAt = (lifts, offset) => { const [found] = learn(history(lifts), weekAt(offset)).learnings; return found && [found.status, found.sample]; };
+
+test("learnings accumulate: one post every two weeks confirms, and only a real gap restarts the count", () => {
+  const steady = every(0, 20, 2, 2);
+  assert.deepEqual(learnedAt(steady, 6), ["candidate", 4]);
+  assert.deepEqual(learnedAt(steady, 8), ["confirmed", 5]);
+  assert.deepEqual(learnedAt(steady, 20), ["confirmed", 11]);
+  assert.deepEqual(learnedAt(steady, 28), ["expired", 11]);
+  assert.deepEqual(learnedAt({ ...steady, 27: 2 }, 27), ["confirmed", 12], "7 weeks are not a gap");
+  assert.deepEqual(learnedAt({ ...steady, 28: 2 }, 28), ["candidate", 1], "8 weeks are");
+  assert.deepEqual(learnedAt({ ...steady, 24: 0.5, 28: 2 }, 28), ["candidate", 1], "a losing week does not bridge a gap");
+});
+
+test("learnings can lose: recent posts below the median end a long history within the window", () => {
+  const steady = every(0, 30, 2, 2);
+  const losing = { ...steady, ...every(32, 38, 2, 0.5) };
+  assert.equal(learnedAt(losing, 30)[0], "confirmed");
+  assert.notEqual(learnedAt(losing, 37)[0], "confirmed");
+  assert.equal(learnedAt(losing, 38)[0], "expired");
+  const lucky = { ...steady, ...every(31, 45, 1, 0.5), 35: 2, 41: 2 };
+  assert.notEqual(learnedAt(lucky, 38)[0], "confirmed", "one good week in eight does not keep it");
+  assert.notEqual(learnedAt(lucky, 45)[0], "confirmed");
+});
+
+test("40 weeks of real plans: with 12 pains and 5 posts a week, the pain that works is confirmed and stays", () => {
+  const catalog = Array.from({ length: 12 }, (_, index) => ({ id: `pain-${index + 1}`, statement: `Pain ${index + 1}`, strengths: ["export"], priority: index + 1, source: "docs/interviews.md" }));
+  const config = params({ ...MEMORY, pains: catalog });
+  const noise = (id) => 0.8 + (createHash("md5").update(id).digest().readUInt16BE(0) / 65535) * 0.4;
+  const manifests = [];
+  const files = [];
+  const statuses = [];
+  for (let offset = 0; offset < 40; offset += 1) {
+    const week = weekAt(offset);
+    const learnings = learn(files, week);
+    const first = new Date(monday(week)).toISOString().slice(0, 10);
+    const plan = planSlots(config, "facebook", { now: new Date(monday(week) - DAY), start: first, previous: manifests.slice(-4), learnings });
+    const manifest = skeletonManifest(plan, { now: new Date(monday(week)) });
+    manifests.push(manifest);
+    files.push(weekly(week, manifest.items.map((item) => ({ ...entry(`facebook:${item.id}`, week, Math.round(1000 * noise(item.id) * (item.pain === "pain-7" ? 1.6 : 1))), account: undefined, network: "facebook", format: "photo", pain: item.pain })), "own-results"));
+    statuses.push(learn(files, week).learnings.find(({ key }) => key === "pain-7")?.status ?? "none");
+  }
+  const first = statuses.indexOf("confirmed");
+  assert.ok(first > 0 && first <= 20, statuses.join());
+  assert.ok(statuses.slice(first).every((status) => status === "confirmed"), statuses.join());
+  const [best] = learn(files, weekAt(39)).learnings;
+  assert.equal(best.key, "pain-7");
+});

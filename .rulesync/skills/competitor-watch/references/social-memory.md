@@ -101,7 +101,8 @@ The learnings compare items across weeks, with the ones published less than `exp
 ```
 
 - One learning per `source`, `type` (`pain` or `structure`), and `key`. `source` tells what worked for competitors from what worked for us.
-- `lift` is the median lift of the pattern's ranked items published in the last `expire_weeks` weeks, `sample` how many there are, and `evidence` the ids of the latest 20. An expired learning without recent items keeps its older numbers; one that comes back starts again as a candidate.
+- `sample` counts the pattern's ranked items since the last gap of `expire_weeks` weeks without a confirming week: a learning that keeps being confirmed accumulates, and one that expired and comes back starts again. `evidence` is the ids of the latest 20.
+- `lift` is the lower of two medians: of all those items, and of the ones published in the last `expire_weeks` weeks. A learning whose recent items do worse than the median stops being confirmed, whatever its history.
 - A week confirms a learning when the median lift of the items published in it is above 1 (an item without a date counts in the week that first recorded it). Measuring an old post again changes its lift, never the week it confirms. A pattern no week confirmed is not listed.
 - `status`: `expired` after `expire_weeks` weeks without a confirming week; else `confirmed` with at least `confirm_items` items and a lift above 1; else `candidate`.
 - Same weekly files, thresholds, and week, same learnings. While a weekly file is not valid, nothing is rebuilt.
