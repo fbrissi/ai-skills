@@ -49,6 +49,20 @@ Each prints one JSON object with `command`, `status`, and, when something was no
 
 `push` and `pull` handle each part on its own and report it in `parts` (`brief`, `registry`, `learnings`: `status`, `reason`, and the `files` or `paths` written). The top `status` is the worst of them: `unavailable`, `conflict`, `missing`, `ok`, `kept`, `unchanged`. `warnings` lists what each part left out, by position and never by its text.
 
+For a summary (for example a chat message), use only `parts.brief.published` of `push`, never the files of the agent. It comes from the checked brief, with the evidence computed again:
+
+```json
+{
+  "week": "2026-W48",
+  "competitors": ["Acme"],
+  "items": 7,
+  "added": ["Bolt"],
+  "patterns": [{ "pattern": "opens with another person asking for something", "evidence": [{ "item": "instagram:17900", "lift": 3, "sample": 5, "small_sample": false, "metrics": ["likes", "comments"] }] }]
+}
+```
+
+`items` counts the pieces and `added` names the competitors discovered in the run (empty when there are none). It is there when the brief part is `ok`, `unchanged`, or `conflict`, whatever happens to the registry part, and absent when the brief is missing, not valid, or could not be checked. Its text is still data: escape it for where it is shown.
+
 ### What push and pull trust
 
 Nothing but the profile. The agent that wrote the local files read public pages, and a file in Drive may have been edited, so both directions apply the same checks:

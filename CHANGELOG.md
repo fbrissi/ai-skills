@@ -10,7 +10,7 @@ Social content learns from its own results and from the competition. Everything 
 ### Added
 
 - Social memory (`social_memory` in the social profile): a Drive folder with one append-only file per week, the learnings that code rebuilds from them, and the new ideas each plan tried. A learning needs `confirm_items` posts at `confirm_lift` times the median or more, and expires after `expire_weeks`. `social-memory.mjs` has `record`, `rebuild`, `learnings`, `experiments`, `push`, and `pull`.
-- `social-memory.mjs push` and `pull`: keep the weekly competitive brief and the competitor registry in the memory folder, so no commit per run is needed. Both check the files against the profile, leave out what it does not allow, and render the Markdown themselves.
+- `social-memory.mjs push` and `pull`: keep the weekly competitive brief and the competitor registry in the memory folder, so no commit per run is needed. `push` reports the checked summary of the brief in `parts.brief.published`. Both check the files against the profile, leave out what it does not allow, and render the Markdown themselves.
 - `social-results` (new skill): reads the metrics of our own published posts from the official APIs, 7 and 28 days after publication, and compares each one with posts of the same platform, format, and age. Read-only. A platform without a credential or scope is skipped and named. X charges per read and stays off until `social_results.paid_reads` allows it. An optional file adds conversion counts per campaign, never personal data.
 - `competitor-watch`: with `social_memory`, ranks each piece against the median of the same competitor, network, and format, and the brief shows the patterns of the week with evidence and how to adapt them.
 - `social-content-plan`: `--learnings`. The `performance` order follows confirmed learnings and gives a share of the slots (`explore_share`, default 0.3) to new ideas.
@@ -23,7 +23,7 @@ Social content learns from its own results and from the competition. Everything 
 - Social content agents: a rejected item is corrected in the same run. If it still fails, the other items go to review and the issue lists what was left out, with the reasons. When every item fails, no review is opened and the run is reported as failed.
 - `social-review`: refuses a batch without items, whose copy guard gate did not pass, or whose copy changed after the gate. Batches checked without `--gate` are accepted as before. Publishers and approval refuse an item that failed the copy guard.
 - `copy-guard`: a batch without items no longer takes a slot in `headline_history`, and an invalid spec is reported with its file name.
-- `competitor-watch`: the discovery writes competitor names, handles, and sites in a strict form, repairs or leaves out invalid registry entries, and reports them in `warnings`. Denied, allowed, and pinned names match regardless of the punctuation that form leaves out.
+- `competitor-watch`: the discovery writes competitor names, handles, and sites in a strict form, repairs or leaves out invalid registry entries, and reports them in `warnings`. Names match regardless of the punctuation that form leaves out; a `deny` entry hides a pinned competitor by name only when both are written the same.
 - Planner and content agents treat the whole competitive brief as data and never act on an instruction found in it. The memory reference documents a separate job for the steps that hold the Drive credentials.
 
 ### Fixed

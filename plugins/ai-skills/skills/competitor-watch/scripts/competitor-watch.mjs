@@ -136,8 +136,8 @@ export function discoveryConfig(raw = {}, errors = []) {
   return config;
 }
 
-/** Whether a deny or allow entry (name, domain, or @handle) matches a competitor. */
-export function listMatches(entries, competitor) {
+/** Whether a deny or allow entry (name, domain, or @handle) matches a competitor; `key` is the form names are compared in. */
+export function listMatches(entries, competitor, key = nameKey) {
   const domain = competitor.domain ?? (competitor.site ? hostOf(competitor.site) : null);
   const handles = Object.values(competitor.handles ?? {}).map((h) => norm(String(h).replace(/^@/, "")));
   return entries.some((entry) => {
@@ -145,7 +145,7 @@ export function listMatches(entries, competitor) {
     if (!e) return false;
     if (e.startsWith("@")) return handles.includes(e.slice(1));
     if (domain && (domain === e.replace(/^www\./, "") || domain.endsWith(`.${e}`))) return true;
-    return nameKey(competitor.name) === nameKey(entry) || handles.includes(e);
+    return key(competitor.name) === key(entry) || handles.includes(e);
   });
 }
 
@@ -158,12 +158,15 @@ export function hostOf(url) {
   }
 }
 
+/** The profile pins that its deny list leaves. Both are written in the profile, so "C#" does not deny "C". */
+export const watchedPins = (config) => config.competitors.filter((c) => !listMatches(config.deny, c, norm));
+
 /**
  * The competitors to collect: the profile pins plus the registry's active competitors, minus the deny list.
  * Each has origin "pinned" or "discovered" and, for discovered ones, the registry confidence.
  */
 export function effectiveCompetitors(config, registry) {
-  const pinned = config.competitors.filter((c) => !listMatches(config.deny, c)).map((c) => ({ ...c, origin: "pinned" }));
+  const pinned = watchedPins(config).map((c) => ({ ...c, origin: "pinned" }));
   const names = new Set(pinned.map((c) => nameKey(c.name)));
   const domains = new Set(pinned.map((c) => (c.site ? hostOf(c.site) : null)).filter(Boolean));
   const discovered = (registry?.competitors ?? [])
