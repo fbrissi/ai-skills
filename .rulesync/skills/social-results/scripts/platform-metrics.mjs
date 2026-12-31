@@ -35,10 +35,13 @@ function reading(ctx, label, values) {
   return { metrics };
 }
 
+/** App, user, Page, custom, and business use case limits (Pages 80001, Instagram 80002). */
+const META_RATE_CODES = [4, 17, 32, 613, 80001, 80002];
+
 function errorKind(status, body, meta) {
   const error = body?.error ?? {};
   const reasons = (Array.isArray(error.errors) ? error.errors : []).map((entry) => entry.reason);
-  if (status === 429 || (meta && [4, 17].includes(error.code)) || reasons.some((reason) => /quota|rateLimit/i.test(reason))) return "rate";
+  if (status === 429 || (meta && META_RATE_CODES.includes(error.code)) || reasons.some((reason) => /quota|rateLimit/i.test(reason))) return "rate";
   if (meta && error.code === 190) return "token";
   if (meta && (error.code === 10 || (error.code >= 200 && error.code <= 299))) return "scope";
   return { 401: "token", 403: "scope" }[status] ?? "request";

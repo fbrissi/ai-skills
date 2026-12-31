@@ -399,3 +399,11 @@ test("a marker in an issue opened by somebody without write access is ignored wi
   assert.doesNotMatch(result.warnings.join(), /reader|unknown/);
   assert.equal(calls.filter(({ url }) => url.includes("collaborators/reader/")).length, 1);
 });
+
+test("every Meta rate limit code stops the calls, whatever the HTTP status", async () => {
+  const data = batch("instagram", [post("a", "photo", "1"), post("b", "photo", "2")]);
+  for (const code of [4, 17, 32, 613, 80001, 80002]) {
+    const { result, calls } = await run([data], { env: TOKENS, routes: [["/insights", metaError(code, 403)]] });
+    assert.deepEqual([calls.length, result.failed.length, result.skipped_platforms], [1, 2, []], `code ${code}`);
+  }
+});
