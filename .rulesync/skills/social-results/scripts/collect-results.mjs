@@ -16,7 +16,7 @@ import { dirname } from "node:path";
 import { missingCredentials, PLATFORMS, ReadError, scopesOf, secretsOf, usedCredentials } from "./platform-metrics.mjs";
 import { itemLearnings } from "./social-learned.mjs";
 import { isMain, isPublished, loadManifest, readProfileConfig } from "./social-manifest.mjs";
-import { decodeMarker } from "./social-marker.mjs";
+import { decodeMarker, hasMarker } from "./social-marker.mjs";
 import { MEMORY_SCHEMA, memoryConfig, MemoryStore, rankItems, rebuild, record, weekIndex, weeklyErrors, weekOf } from "./social-memory.mjs";
 
 /** Ages, in days, at which a post is read. */
@@ -186,15 +186,16 @@ export async function issueManifests({ repo, token, label, now, fetchImpl, api =
     const issues = await response.json();
     for (const issue of issues) {
       if (issue.pull_request || Date.parse(issue.created_at) < oldest) continue;
-      let manifest = null;
+      if (!hasMarker(issue.body)) continue;
+      if (issue.user?.type !== "Bot" && !(await isWriter(issue.user?.login))) {
+        notes.push(`issue ${issue.number}: ignored, because its author has no write access`);
+        continue;
+      }
       try {
-        manifest = decodeMarker(issue.body ?? "");
+        manifests.push({ where: `issue ${issue.number}`, manifest: decodeMarker(issue.body) });
       } catch {
         notes.push(`issue ${issue.number}: its manifest marker could not be read`);
       }
-      if (!manifest) continue;
-      if (issue.user?.type === "Bot" || (await isWriter(issue.user?.login))) manifests.push({ where: `issue ${issue.number}`, manifest });
-      else notes.push(`issue ${issue.number}: ignored, because its author is not known to have write access`);
     }
     if (issues.length < 100 || Date.parse(issues.at(-1).created_at) < oldest) return { manifests, notes };
   }

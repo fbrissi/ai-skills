@@ -9,6 +9,7 @@ import { count, METRICS, PLATFORMS } from "../../.rulesync/skills/social-results
 import { issueBody } from "../../.rulesync/skills/social-review/scripts/review-batch.mjs";
 import { itemLearnings, learnedLines } from "../../shared/scripts/social-learned.mjs";
 import { validateManifest } from "../../shared/scripts/social-manifest.mjs";
+import { decodeMarker, hasMarker } from "../../shared/scripts/social-marker.mjs";
 import { isoWeek } from "../../shared/scripts/social-memory.mjs";
 import { fakeDrive } from "./fake-drive.mjs";
 import { item, json, manifest, sink, tempDir } from "./helpers.mjs";
@@ -473,4 +474,17 @@ test("an empty Facebook insights answer is a failed reading, whatever likes and 
     assert.deepEqual([result.results, result.failed.map(({ id }) => id)], [[], ["facebook:photo", "facebook:reel"]]);
     assert.match(result.failed[0].reason, /insights are empty/);
   }
+});
+
+test("a marker is decoded only after its author is trusted, and never past a size limit", async () => {
+  const wrap = (bytes) => `<!-- social-content-manifest:v1:${bytes.toString("base64")} -->`;
+  const huge = wrap(gzipSync(Buffer.alloc(20 * 1024 * 1024, 32)));
+  assert.throws(() => decodeMarker(huge), { code: "ERR_BUFFER_TOO_LARGE" });
+  assert.deepEqual([hasMarker(huge), hasMarker(huge), hasMarker("text"), hasMarker(null)], [true, true, false, false]);
+  const issue = (number, type, body) => ({ number, created_at: "2026-11-01T00:00:00Z", user: { type, login: "eve" }, body });
+  const { result, calls } = await run([], { env: { ...TOKENS, GH_TOKEN: "SECRET-GH", GH_REPO: "acme/site" }, routes: [["collaborators/", { permission: "read" }], ["/issues?", [issue(1, "User", wrap(Buffer.from("junk"))), issue(2, "Bot", huge), issue(3, "User", "no marker")]]] });
+  assert.deepEqual([result.status, result.notes.length], ["ok", 2]);
+  assert.match(result.notes[0], /^issue 1: ignored/);
+  assert.match(result.notes[1], /^issue 2: .*could not be read/);
+  assert.equal(calls.filter(({ url }) => url.includes("collaborators/")).length, 1);
 });
