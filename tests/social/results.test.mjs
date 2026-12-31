@@ -483,7 +483,7 @@ test("a marker is decoded only after its author is trusted, and never past a siz
   assert.deepEqual([hasMarker(huge), hasMarker(huge), hasMarker("text"), hasMarker(null)], [true, true, false, false]);
   const issue = (number, type, body) => ({ number, created_at: "2026-11-01T00:00:00Z", user: { type, login: "eve" }, body });
   const { result, calls } = await run([], { env: { ...TOKENS, GH_TOKEN: "SECRET-GH", GH_REPO: "acme/site" }, routes: [["collaborators/", { permission: "read" }], ["/issues?", [issue(1, "User", wrap(Buffer.from("junk"))), issue(2, "Bot", huge), issue(3, "User", "no marker")]]] });
-  assert.deepEqual([result.status, result.notes.length], ["ok", 2]);
+  assert.deepEqual([result.status, result.notes.length], ["partial", 2]);
   assert.match(result.notes[0], /^issue 1: ignored/);
   assert.match(result.notes[1], /^issue 2: .*could not be read/);
   assert.equal(calls.filter(({ url }) => url.includes("collaborators/")).length, 1);
@@ -496,4 +496,22 @@ test("a run dated in the future stores nothing; a dry run may look ahead", async
   assert.deepEqual([code, calls.length, drive.writes.length], [1, 0, 0]);
   assert.match(err, /--now is in the future/);
   assert.deepEqual((await run([data], { ...options, args: ["--dry-run"] })).result.due, [{ id: "instagram:a", reading_days: 7 }]);
+});
+
+test("review issues that cannot be used make the run partial, by number only", async () => {
+  const wrap = (bytes) => `<!-- social-content-manifest:v1:${bytes.toString("base64")} -->`;
+  const good = wrap(gzipSync(JSON.stringify(batch("instagram", [post("a", "photo", "1")]))));
+  const other = wrap(gzipSync(JSON.stringify({ platform: "other" })));
+  const read = async (...issues) => {
+    const list = issues.map(([login, body], index) => ({ number: index + 1, created_at: "2026-11-01T00:00:00Z", user: { type: login === "bot" ? "Bot" : "User", login }, body }));
+    const { code, result } = await run([], { env: { ...TOKENS, GH_TOKEN: "SECRET-GH", GH_REPO: "acme/site" }, routes: [["collaborators/ana/", { permission: "write" }], ["collaborators/", { permission: "read" }], ["/issues?", list], ["/insights", igFull(2)]] });
+    assert.equal(code, 0);
+    return [result.status, result.warnings, result.notes.length];
+  };
+  assert.deepEqual(await read(["eve", good], ["eve", good]), ["partial", ["no review issue could be used: issue 1, issue 2"], 2]);
+  assert.deepEqual(await read(["eve", good], ["bot", good]), ["ok", [], 1]);
+  assert.deepEqual(await read(["ana", wrap(Buffer.from("junk"))], ["bot", good], ["bot", other], ["eve", good]), ["partial", ["the marker of a trusted author could not be read: issue 1, issue 3"], 3]);
+  assert.deepEqual(await read(["bot", other], ["eve", good]), ["partial", ["no review issue could be used: issue 1, issue 2"], 2]);
+  assert.deepEqual(await read(["eve", "no marker"], ["bot", null]), ["ok", [], 0]);
+  assert.deepEqual(await read(), ["ok", [], 0]);
 });
