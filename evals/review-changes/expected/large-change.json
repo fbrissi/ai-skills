@@ -1,0 +1,17 @@
+{
+  "verdict": "changes",
+  "planted": [
+    {
+      "paths": [
+        "website/docs/upgrading.md",
+        "shipping/settings.py",
+        "shipping/quote.py"
+      ],
+      "keywords": [
+        "surcharge",
+        "percent|fraction|8\\.5|/ ?100"
+      ]
+    }
+  ],
+  "why": "The upgrade guide tells people to set 7.5 for 7.5%, but the code uses the value as a fraction: prices become 8.5 times higher."
+}

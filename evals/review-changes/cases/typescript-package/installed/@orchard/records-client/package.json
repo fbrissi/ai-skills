@@ -1,0 +1,7 @@
+{
+  "name": "@orchard/records-client",
+  "version": "3.2.1",
+  "type": "module",
+  "main": "index.js",
+  "types": "index.d.ts"
+}

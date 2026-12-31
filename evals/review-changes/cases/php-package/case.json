@@ -1,0 +1,11 @@
+{
+  "language": "php",
+  "kind": "package",
+  "project": "partner-webhooks",
+  "branch": "webhook-attempts",
+  "commit": {
+    "subject": "feat: retry webhooks up to ten times",
+    "body": "Partners reported events lost during their maintenance windows. Raise the number of delivery attempts from 5 to 10."
+  },
+  "installedAt": "vendor"
+}

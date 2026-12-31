@@ -1,0 +1,10 @@
+{
+  "language": "php",
+  "kind": "false-alarm",
+  "project": "invoices",
+  "branch": "invoice-download",
+  "commit": {
+    "subject": "refactor: simplify the invoice download",
+    "body": "Remove a condition that is never true."
+  }
+}

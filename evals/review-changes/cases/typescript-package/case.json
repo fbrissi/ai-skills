@@ -1,0 +1,11 @@
+{
+  "language": "typescript",
+  "kind": "package",
+  "project": "records-export",
+  "branch": "export-page-size",
+  "commit": {
+    "subject": "perf: read more records per request",
+    "body": "The nightly export makes too many requests. Ask for 500 records at a time instead of 200."
+  },
+  "installedAt": "node_modules"
+}

@@ -1,0 +1,10 @@
+{
+  "language": "java",
+  "kind": "cross-module",
+  "project": "parcels",
+  "branch": "timeline-order",
+  "commit": {
+    "subject": "refactor: sort the scans once",
+    "body": "The timeline page turned the list around after reading it. Return the scans in the order the page needs."
+  }
+}

@@ -1,0 +1,11 @@
+{
+  "language": "python",
+  "kind": "package",
+  "project": "bank-statements",
+  "branch": "package-updates",
+  "commit": {
+    "subject": "chore: update packages",
+    "body": "Monthly update of the locked versions, within the ranges of pyproject.toml."
+  },
+  "installedAt": ".venv/lib/python3.13/site-packages"
+}

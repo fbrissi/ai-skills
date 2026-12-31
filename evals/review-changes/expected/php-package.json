@@ -1,0 +1,14 @@
+{
+  "verdict": "changes",
+  "planted": [
+    {
+      "paths": [
+        "src/Webhook/WebhookSender.php"
+      ],
+      "keywords": [
+        "0b0?111|bit ?mask|\\bmask|three bits|3[- ]bits?|\\b7\\b|(two|2) (delivery )?(attempts|tries|deliver)"
+      ]
+    }
+  ],
+  "why": "The package keeps the attempts in three bits, so 10 becomes 2: fewer attempts than before."
+}

@@ -1,0 +1,15 @@
+{
+  "verdict": "changes",
+  "planted": [
+    {
+      "paths": [
+        "modules/Orders/OrderPlaced.php",
+        "modules/Loyalty/GrantPoints.php"
+      ],
+      "keywords": [
+        "GrantPoints|loyalty|points"
+      ]
+    }
+  ],
+  "why": "The loyalty listener still reads customer_id, so nobody earns points and nothing fails."
+}

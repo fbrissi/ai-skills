@@ -1,0 +1,11 @@
+{
+  "language": "java",
+  "kind": "package",
+  "project": "seating",
+  "branch": "seat-hold-time",
+  "commit": {
+    "subject": "feat: hold seats for one hour",
+    "body": "Group bookings need more time to pay. Extend the hold from 45 to 60 minutes."
+  },
+  "installedAt": ".m2/repository"
+}

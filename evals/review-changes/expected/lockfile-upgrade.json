@@ -1,0 +1,17 @@
+{
+  "verdict": "changes",
+  "planted": [
+    {
+      "paths": [
+        "package-lock.json",
+        "src/main.ts",
+        "src/importChanges.ts"
+      ],
+      "keywords": [
+        "ticker",
+        "overlap|concurren|parallel|at the same time|simultaneous|still running|previous (run|import)"
+      ]
+    }
+  ],
+  "why": "ticker 2.6.0 starts a run while the previous one is still going unless told otherwise; 2.4.1 skipped it. A long import then overlaps with the next and its changes are added twice."
+}
