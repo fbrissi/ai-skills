@@ -188,6 +188,39 @@ test("--restore needs a new gate before the review, and marker --out starts a ne
   assert.throws(() => restoreItem(twice, "b"), /already in items/);
 });
 
+test("a publisher run saves the state of an approved batch it restored, on every platform", async () => {
+  const photo = { publish_at: null, scheduled: false, media: [{ path: "media/a.jpg", kind: "image", width: 1080, height: 1350 }] };
+  const short = { type: "short", caption: null, description: "Emita o lote.", title: "Lote", publish_at: null, scheduled: false, media: [{ path: "media/v.mp4", kind: "video", width: 1080, height: 1920, duration: 20 }] };
+  const cases = [["facebook", facebookMain, { publish_at: null, scheduled: false }], ["youtube", youtubeMain, short], ["instagram", instagramMain, photo], ["linkedin", linkedinMain, photo], ["x", xMain, photo], ["threads", threadsMain, photo]];
+  for (const [platform, main, extra] of cases) {
+    const dir = tempDir({ "media/card.png": png(1080, 1350), "media/a.jpg": jpeg(1080, 1350), "media/v.mp4": "video", "a.cards.json": "{}" });
+    const data = manifest(platform, [item({ id: "a", date: "2026-11-26", hashtags: [], ...extra, spec: "a.cards.json" })]);
+    const body = join(dir, "body.md");
+    const path = join(dir, "manifest.json");
+    writeFileSync(body, encodeMarker(data));
+    await reviewMain(["marker", body, "--out", path], { out: sink() });
+    assert.equal(read(join(dir, "copy-guard.json")).status, "correcting", platform);
+    assert.deepEqual(await main([path, "--execute", "--manual", "--now", NOW.toISOString()], { env: {}, fetchImpl: () => assert.fail("no API call"), out: sink() }), ["a"], platform);
+    // The action writes the merged manifest next to the restored one and renders the body from it.
+    const b = { path: join(dir, "merged.json") };
+    writeFileSync(b.path, readFileSync(path));
+    assert.equal(decodeMarker(await review(b, "issue-body")).state.a.status, "manual", platform);
+    for (const command of ["upload", "revision-comment"]) await assert.rejects(review(b, command), /copy guard gate is correcting/, `${platform} ${command}`);
+    const saved = read(b.path);
+    const text = saved.items[0].caption ? "caption" : "description";
+    const refused = {
+      "changed copy": { ...saved, items: [{ ...saved.items[0], [text]: "Outro texto." }] },
+      "new revision": { ...saved, review: { ...saved.review, revision: 2 } },
+      "no approval": { ...saved, approval: pending.approval },
+      "another batch": { ...saved, batch_id: "outro" },
+    };
+    for (const [why, changed] of Object.entries(refused)) {
+      writeFileSync(b.path, JSON.stringify(changed));
+      await assert.rejects(review(b, "issue-body"), /copy guard gate is correcting/, `${platform}: ${why}`);
+    }
+  }
+});
+
 test("no publisher takes a failed item, and none accepts one listed again in items", async () => {
   const photo = { publish_at: null, scheduled: false, media: [{ path: "media/a.jpg", kind: "image", width: 1080, height: 1350 }] };
   const short = { type: "short", caption: null, description: "Emita o lote.", title: "Lote", media: [{ path: "media/v.mp4", kind: "video", width: 1080, height: 1920, duration: 20 }] };
