@@ -3,6 +3,19 @@
 All notable changes to this project are documented here. Release versions follow
 [Semantic Versioning](https://semver.org/).
 
+## v2.0.1
+
+The skills and agents do not change.
+
+### Added
+
+- CI: `/ai-resume [stage] [instructions]` starts again a stage of the AI pull-request loop that stopped and asked for a person.
+
+### Changed
+
+- CI: the shared workflows move to `fbrissi/github-actions@v4`, where the recorded verdict of the code review decides instead of its stars. They install the `v2` skills, PR Fix grants `actions: read`, and the reviewer reads the installed packages without running their scripts.
+- CI: Dependabot ignores major updates of `fbrissi/github-actions`, so a major is adopted by hand.
+
 ## v2.0.0
 
 **Breaking: a review covers every file and ends with a verdict line, and `pr-fix` reports a state for every finding.**

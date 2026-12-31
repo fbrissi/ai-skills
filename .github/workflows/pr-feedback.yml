@@ -12,7 +12,7 @@ permissions: {}
 jobs:
   join:
     name: PR Feedback
-    uses: fbrissi/github-actions/.github/workflows/quality-join.yml@v3
+    uses: fbrissi/github-actions/.github/workflows/quality-join.yml@v4
     permissions:
       actions: write
       checks: read
