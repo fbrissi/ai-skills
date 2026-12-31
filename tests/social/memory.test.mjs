@@ -149,8 +149,8 @@ test("weekly files are validated", () => {
   assert.match(weeklyErrors(null)[0], /must be/);
   assert.match(weeklyErrors({ schema_version: 2 })[0], /schema_version must be 1$/);
   assert.match(weeklyErrors({ schema_version: 1, kind: "x", week: "48" }).join("\n"), /kind must be[\s\S]*ISO week[\s\S]*items must be a list/);
-  const bad = weeklyErrors(weekly("2026-W48", ["x", { id: "a" }, entry("b", "2026-W48", -1, { account: null, published_at: "soon", pain: "Not An Id", structure: 3, anatomy: "text" }), entry("b", "2026-W48", 1)])).join("\n");
-  for (const message of [/items\[0\]: must be an object/, /\(a\): network is required/, /\(a\): measured_at/, /\(a\): metrics/, /\(b\): account is required/, /published_at/, /pain must be/, /structure must be/, /anatomy must be/, /metrics must be/, /repeated ids/]) assert.match(bad, message);
+  const bad = weeklyErrors(weekly("2026-W48", ["x", { id: "x:a" }, entry("x:b", "2026-W48", -1, { account: null, published_at: "soon", pain: "Not An Id", structure: 3, anatomy: "text" }), entry("x:b", "2026-W48", 1)])).join("\n");
+  for (const message of [/items\[0\]: must be an object/, /\(x:a\): network is required/, /\(x:a\): measured_at/, /\(x:a\): metrics/, /\(x:b\): account is required/, /published_at/, /pain must be/, /structure must be/, /anatomy must be/, /metrics must be/, /repeated ids/]) assert.match(bad, message);
 });
 
 const crowd = (week, extra = {}) => Array.from({ length: SMALL_SAMPLE }, (_, index) => entry(`${week}-base-${index}`, week, 100, extra));

@@ -40,7 +40,7 @@ Each prints one JSON object with `command`, `status`, and, when something was no
 | `2` | usage error |
 | `3` | `record`, `rebuild`, or `experiments` ended `unavailable` or `incomplete`: the write did not happen. An agent reports it and goes on; a workflow can fail or alert on it |
 
- Run one writer at a time (for example a `concurrency` group): two runs writing the same file at once can lose one's items.
+Run one writer at a time (for example a `concurrency` group): two runs writing the same file at once can lose one's items.
 
 ## Weekly file
 
