@@ -161,7 +161,7 @@ async function youtubeShares(post, ctx) {
     return shares;
   } catch (error) {
     if (!(error instanceof ReadError)) throw error;
-    ctx.warnings.push(`${error.message}; shares are null (needs YOUTUBE_ANALYTICS_ACCESS_TOKEN with the scope yt-analytics.readonly)`);
+    ctx.warnings.push(`${error.message}; shares are null (needs YOUTUBE_ANALYTICS_ACCESS_TOKEN with the scopes yt-analytics.readonly and youtube.readonly)`);
     return null;
   }
 }
@@ -169,7 +169,7 @@ async function youtubeShares(post, ctx) {
 async function readYouTube(posts, ctx) {
   const key = ctx.env.YOUTUBE_API_KEY || ctx.env.GOOGLE_API_KEY;
   const results = await grouped(posts, 50, ctx, async (group) => {
-    const body = await getJson(ctx, withQuery("https://www.googleapis.com/youtube/v3/videos", { part: "statistics", id: group.map((post) => post.post_id).join(","), key }), { label: "youtube videos" });
+    const body = await getJson(ctx, withQuery("https://www.googleapis.com/youtube/v3/videos", { part: "statistics", id: group.map((post) => post.post_id).join(",") }), { headers: { "x-goog-api-key": key }, label: "youtube videos" });
     const found = new Map((body.items ?? []).map((video) => [video.id, video.statistics ?? {}]));
     return group.map((post) => {
       const stats = found.get(post.post_id);

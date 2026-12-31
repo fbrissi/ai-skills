@@ -407,3 +407,11 @@ test("every Meta rate limit code stops the calls, whatever the HTTP status", asy
     assert.deepEqual([calls.length, result.failed.length, result.skipped_platforms], [1, 2, []], `code ${code}`);
   }
 });
+
+test("the YouTube key goes in a header, and a refused Analytics token names both scopes", async () => {
+  const data = batch("youtube", [post("v", "short", "abcdefghijk")]);
+  const { calls, result } = await run([data], { env: { YOUTUBE_API_KEY: "SECRET-YT", YOUTUBE_ANALYTICS_ACCESS_TOKEN: "SECRET-YA" }, routes: [["/videos", { items: [{ id: "abcdefghijk", statistics: { viewCount: "1", likeCount: "1", commentCount: "1" } }] }], ["youtubeanalytics", () => json({}, 401)]] });
+  assert.equal(calls[0].headers["x-goog-api-key"], "SECRET-YT");
+  assert.ok(calls.every(({ url }) => !url.includes("SECRET-")));
+  assert.match(result.warnings.join(), /yt-analytics\.readonly and youtube\.readonly/);
+});
