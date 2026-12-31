@@ -21,7 +21,7 @@ Turn the profile into a dated, fact-checked plan and a skeleton manifest. Never 
 - **Window**: start date (default the Monday after today in the profile time zone) and length (default 7 days).
 - **Campaign brief**: the profile's `campaign_brief` (optional): a file with the campaign's requests and an `## Assets` section of stock music, sound effects, photos, and video clips the project chose, with license evidence ([references/campaign-assets.md](references/campaign-assets.md)).
 - **Competitive brief**: the profile's `competitive_brief` (optional): the latest brief of the `competitor-watch` skill (competitor moves, gaps, and counter-angles).
-- **Learnings**: the profile's `social_memory` (optional): what worked for competitors and for us, from the memory ([references/social-memory.md](references/social-memory.md)). Needs the `GOOGLE_DRIVE_*` variables of `social-review`.
+- **Learnings**: the profile's `social_memory` (optional): what worked for competitors and for us, from the memory ([references/social-memory.md](references/social-memory.md)). Needs the `GOOGLE_DRIVE_*` variables of `social-review`, unless a workflow pulled them before you.
 - **Batch directory**: default `<batches_dir>/<platform>/<publication date>-<platform>` (`batches_dir` from the profile, default `social/batches`).
 
 ## 1. Slots
@@ -32,7 +32,7 @@ When the profile sets `social_memory`, get the learnings first and pass them to 
 node <skill-dir>/scripts/social-memory.mjs learnings --profile docs/ai/social-content.md --out .cache/social-memory/learnings.json
 ```
 
-With status `ok`, pass the file with `--learnings`, also when there are `warnings`: those only go on the report. With any other status (`missing`, `unavailable`), report it and plan without `--learnings`. Read no other file of the memory.
+With status `ok`, pass the file with `--learnings`, also when there are `warnings`: those only go on the report. With any other status (`missing`, `unavailable`), report it and plan without `--learnings`. Read no other file of the memory. In a workflow, `pull --only brief,learnings` may have downloaded this file and the competitive brief before you: run the command all the same, it needs no Drive credentials then and keeps the file.
 
 ```bash
 node <skill-dir>/scripts/plan-slots.mjs --profile docs/ai/social-content.md --platform <platform> [--start YYYY-MM-DD] [--days 7] --init <batch-dir> [--previous <previous batch>/manifest.json ...] [--themes-from <other batch>/manifest.json] [--learnings .cache/social-memory/learnings.json]
@@ -84,7 +84,7 @@ When the profile sets `social_memory` and the plan marked items `explore`, recor
 node <skill-dir>/scripts/social-memory.mjs experiments --profile docs/ai/social-content.md --manifest <batch-dir>/manifest.json
 ```
 
-Exit 3 (`unavailable`) means they were not recorded: report it and go on.
+Exit 3 (`unavailable`) means they were not recorded: report it and go on. Without `GOOGLE_DRIVE_REFRESH_TOKEN`, skip it and say so: the workflow runs it after you.
 
 ## Output
 

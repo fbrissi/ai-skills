@@ -84,7 +84,7 @@ node <skill-dir>/scripts/competitor-watch.mjs build --profile <profile> --items 
 
 It writes `<dir>/brief.json` and `<dir>/brief.md` (with the competitors discovery added and dropped, and whether each competitor is pinned or discovered with its confidence), and copies them to `<output_dir>/latest.json` and `latest.md` (point the profile's `competitive_brief` at `latest.md`). It computes formats, cadence per week, engagement averages, ads and active ads per competitor, and keeps the analysis. It moves to `rejected_angles` (with the reason) every counter-angle whose claim is not an Allowed claim, that answers no collected item, or that repeats five or more words of a competitor's excerpt, title, hook, or offer. Rewrite or drop rejected angles and build again until none is left. Without `--analysis` the brief is `stats-only`.
 
-**Memory**: the brief also gets the top pieces, `patterns`, and `pain_suggestions`, each with its evidence. Patterns and suggestions go to `rejected_patterns` and `rejected_pain_suggestions` when no evidence item is above its median, the claim is not allowed, a pattern without a claim has a number, percentage, or price, or the text repeats a competitor's words: fix or drop them and build again. Fix the `warnings` about missing or unknown pains, structures, and anatomy too. It also writes `<dir>/memory.json`, the week's file for the memory.
+**Memory**: the brief also gets the top pieces, `patterns`, and `pain_suggestions`, each with its evidence. Patterns and suggestions go to `rejected_patterns` and `rejected_pain_suggestions` when no evidence item is above its median, the claim is not allowed, a pattern without a claim has a number, percentage, or price, or the text repeats a competitor's words: fix or drop them and build again. Fix the `warnings` about missing or unknown pains, structures, and anatomy too. It also writes `<dir>/memory.json`, the week's file for the memory, and copies it to `<output_dir>/latest-memory.json`.
 
 ## 3b. Remember (memory)
 
@@ -93,9 +93,12 @@ Once nothing is rejected:
 ```bash
 node <skill-dir>/scripts/social-memory.mjs record --profile <profile> --file <dir>/memory.json
 node <skill-dir>/scripts/social-memory.mjs rebuild --profile <profile>
+node <skill-dir>/scripts/social-memory.mjs push --profile <profile>
 ```
 
-Running them again in the same week changes nothing. The learnings come only from `rebuild`: never write or edit one. Exit 3 (`unavailable`, or `incomplete` when a weekly file is damaged) means the memory was not written: report the `reason` and `warnings` and go on; the brief stands without it.
+`push` saves the latest brief and the registry, so the next run and the planner need no commit; `pull --only registry` before step 0 brings the registry back. **Without `GOOGLE_DRIVE_REFRESH_TOKEN`, skip these commands** and report `Memory: left to the caller`: a workflow runs them in steps of its own, before and after you (`record` then reads `<output_dir>/latest-memory.json`, which `build` writes).
+
+Running them again in the same week changes nothing. The learnings come only from `rebuild`: never write or edit one. Exit 3 (`unavailable`, `incomplete` when a weekly file is damaged, or for `push` also `conflict` and `missing`) means the memory, or a part of it, was not written: report the `reason` and `warnings` and go on; the brief stands without it.
 
 ## 4. Copy check
 
@@ -119,6 +122,6 @@ Counter-angles: <id: angle (claim) -> answers>
 Rejected: <id: reason>
 Patterns: <id: pattern -> adapt (item: lift, small sample)> (memory)
 Suggested pains: <statement (claim) -> evidence, or none> (memory)
-Memory: <record status, rebuild status: confirmed n, candidate n, expired n | off>
+Memory: <record status, rebuild status: confirmed n, candidate n, expired n, push status | left to the caller | off>
 Brief: <output_dir>/latest.md
 ```

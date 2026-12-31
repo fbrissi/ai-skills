@@ -6,8 +6,11 @@ What the social agents learned, kept between runs in a Google Drive folder. It e
 <drive_folder>/
   competitors/2026-W48.json    one weekly file per ISO week, append-only
   own-results/2026-W48.json    the same format, for our own published posts
-  learnings.json               rebuilt from the weekly files; the only file the planner reads
+  learnings.json               rebuilt from the weekly files; the only learnings the planner reads
   experiments.json             the new ideas each plan tried
+  brief.json, brief.md         the latest competitive brief
+  competitors/2026-W48.brief.json, .brief.md    the last brief of each week, next to its weekly file
+  registry.json                the competitor registry of the discovery
 ```
 
 It uses the same OAuth variables as the batches (`GOOGLE_DRIVE_CLIENT_ID`, `GOOGLE_DRIVE_CLIENT_SECRET`, `GOOGLE_DRIVE_REFRESH_TOKEN`, scope `drive.file`: the app sees only the files it created, so let the script create the folder).
@@ -17,10 +20,12 @@ It uses the same OAuth variables as the batches (`GOOGLE_DRIVE_CLIENT_ID`, `GOOG
 | Command | Does |
 | --- | --- |
 | `config --profile <md>` | the settings with defaults |
-| `record --profile <md> --file <weekly.json>` | appends a weekly file; `kind` and `week` come from the file |
+| `record --profile <md> [--file <weekly.json>]` | appends a weekly file; `kind` and `week` come from the file. Default file: `<output_dir>/latest-memory.json`, which the competitor watch writes |
 | `rebuild --profile <md> [--week YYYY-Www] [--now ISO]` | rebuilds `learnings.json` from every weekly file up to the week (default: the current one in the profile's time zone) |
 | `learnings --profile <md> [--out <file>] [--now ISO]` | downloads the learnings for the planner, or prints them without `--out`; `warnings` says when they are more than a week old. It deletes an older `<file>` first, so a failed read never leaves stale learnings |
 | `experiments --profile <md> --manifest <manifest.json>` | records the batch items marked `selection: "explore"` |
+| `push --profile <md>` | saves `<output_dir>/latest.json` and `latest.md`, and `<output_dir>/competitors.json` unless `discovery.enabled` is false |
+| `pull --profile <md> [--only brief,registry,learnings]` | downloads them to the paths the skills read: the brief to `<output_dir>/latest.{json,md}` and to `competitive_brief` (with its `.json` twin) when it is another path, the registry to `<output_dir>/competitors.json`, and the learnings to `.cache/social-memory/learnings.json`. Default: all three |
 
 Each prints one JSON object with `command`, `status`, and, when something was not done, `reason`. Reasons and `warnings` also go to stderr:
 
@@ -31,14 +36,33 @@ Each prints one JSON object with `command`, `status`, and, when something was no
 | `disabled` | the profile sets no `social_memory` |
 | `missing` | the memory has no such file yet |
 | `unavailable` | it could not be read or updated (credentials, network, permissions, a file that is not valid, or two files or folders with one name); nothing was overwritten |
+| `conflict` | `push` only: the memory has a newer brief, or a registry the local one does not continue; it was kept |
+| `kept` | `pull` only: the local file is newer, or a person wrote it; it was kept |
 | `incomplete` | `rebuild` only: a weekly file could not be used (named in `warnings`), so the existing `learnings.json` was kept. Fix or remove that file and rebuild. A damaged file older than twice `expire_weeks` cannot change an active learning: it is skipped with a warning, and the status stays `ok` or `unchanged` |
 
 | Exit code | When |
 | --- | --- |
-| `0` | `ok`, `unchanged`, `disabled`, `missing`; and always for `learnings`, because a plan goes on without them |
+| `0` | `ok`, `unchanged`, `disabled`, `missing`; and always for `learnings` and `pull`, because a run goes on without them |
 | `1` | invalid profile or input file |
 | `2` | usage error |
-| `3` | `record`, `rebuild`, or `experiments` ended `unavailable` or `incomplete`: the write did not happen. An agent reports it and goes on; a workflow can fail or alert on it |
+| `3` | `record`, `rebuild`, or `experiments` ended `unavailable` or `incomplete`, or a part of `push` ended `unavailable`, `conflict`, or `missing` (no local file to save): that write did not happen. An agent reports it and goes on; a workflow can fail or alert on it |
+
+`push` and `pull` handle each part on its own and report it in `parts` (`brief`, `registry`, `learnings`: `status`, `reason`, and the `files` or `paths` written). The top `status` is the worst of them: `unavailable`, `conflict`, `missing`, `ok`, `kept`, `unchanged`. They check every file before writing it, in both directions: valid JSON of the right shape, at most 5 MB, and a Markdown brief with the date of its JSON.
+
+- `push` never replaces a file of the memory that is damaged or duplicated: fix or remove it in Drive first. A registry is saved only when its `history` includes the saved one, so a run that started without it cannot erase what was known.
+- `pull` never deletes a local file, and replaces one only with a valid file that is not older. It never writes to Drive.
+- Paths come only from the profile and the names above, relative to the directory the script runs in (the repository root).
+
+## In a workflow
+
+The agent needs no `GOOGLE_DRIVE_*` variable for the memory when steps without the agent run the script around it:
+
+| Job | Before the agent | After the agent |
+| --- | --- | --- |
+| Competitor watch | `pull --only registry` | `record`, `rebuild`, `push` |
+| Content generation | `pull --only brief,learnings` | `experiments --manifest <manifest>` for each batch |
+
+Without `GOOGLE_DRIVE_REFRESH_TOKEN`, `learnings --out <file>` keeps a valid file that `pull` already wrote and reports `ok` with `pulled: true`.
 
 Run one writer at a time (for example a `concurrency` group): two runs writing the same file at once can lose one's items.
 

@@ -1018,7 +1018,8 @@ export async function main(argv, { out = process.stdout, err = process.stderr, e
       const paths = writeBrief(brief, value("out-dir") ?? join(root, config.output_dir), config.timezone);
       if (memory) {
         paths.memory = join(dirname(paths.json), "memory.json");
-        writeFileSync(paths.memory, `${JSON.stringify(memory.doc, null, 2)}\n`);
+        paths.latest_memory = join(dirname(paths.latest_json), "latest-memory.json");
+        for (const path of [paths.memory, paths.latest_memory]) writeFileSync(path, `${JSON.stringify(memory.doc, null, 2)}\n`);
       }
       out.write(`${JSON.stringify({ ...paths, status: brief.status, counter_angles: brief.counter_angles.length, rejected_angles: brief.rejected_angles, ...(ranking ? { patterns: brief.patterns.length, rejected_patterns: brief.rejected_patterns, pain_suggestions: brief.pain_suggestions.length, rejected_pain_suggestions: brief.rejected_pain_suggestions, warnings: brief.warnings } : {}) }, null, 2)}\n`);
       return 0;

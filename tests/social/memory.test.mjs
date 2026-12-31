@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { briefMarkdown, buildBrief, competitorPhrases, main as watchMain, overlaps, rankCollection, studyConfig, topItems, watchConfig, weeklyMemory } from "../../.rulesync/skills/competitor-watch/scripts/competitor-watch.mjs";
 import { main as planMain, planSlots, readLearnings, skeletonManifest } from "../../.rulesync/skills/social-content-plan/scripts/plan-slots.mjs";
 import { validateManifest } from "../../shared/scripts/social-manifest.mjs";
-import { activeLearnings, ageShare, buildLearnings, experimentsErrors, experimentsOf, isoWeek, learningsErrors, main, memoryConfig, median, mergeWeekly, rankItems, SMALL_SAMPLE, weekIndex, weeklyErrors, weekOf } from "../../shared/scripts/social-memory.mjs";
+import { activeLearnings, ageShare, buildLearnings, experimentsErrors, experimentsOf, isoWeek, learningsErrors, main, MAX_BYTES, memoryConfig, median, mergeWeekly, rankItems, SMALL_SAMPLE, weekIndex, weeklyErrors, weekOf } from "../../shared/scripts/social-memory.mjs";
 import { json, sink, tempDir } from "./helpers.mjs";
 import { analysis, claims, collection, params, profileText } from "./memory-inputs.mjs";
 
@@ -63,12 +63,18 @@ function fakeDrive(files = {}) {
   return { fetchImpl, writes, put, twin, text, json: (path) => JSON.parse(text(path)), size: () => nodes.size };
 }
 
-async function run(argv, { fetchImpl = async () => { throw new Error("no request expected"); }, env = ENV } = {}) {
+async function run(argv, { fetchImpl = async () => { throw new Error("no request expected"); }, env = ENV, root } = {}) {
   const out = sink();
   const err = sink();
-  const code = await main(argv, { out, err, env, fetchImpl });
+  const code = await main(argv, { out, err, env, fetchImpl, root });
   return { code, result: out.text() ? JSON.parse(out.text()) : null, err: err.text() };
 }
+
+const WATCH = "docs/ai/competitive";
+const brief = (generated = NOW.toISOString()) => JSON.parse(JSON.stringify(buildBrief(collection(), analysis(), { config: watchConfig(params()), claims, now: new Date(generated) })));
+const registry = (updated, names = ["Acme"], past = []) => ({ schema_version: 1, updated_at: updated, competitors: names.map((name) => ({ name, domain: `${name.toLowerCase()}.example`, status: "active", confidence: 0.8, keys: [`domain:${name.toLowerCase()}.example`], handles: {}, evidence: [{ at: updated, source: "web" }] })), history: [...past, updated].map((date) => ({ at: date, added: [], dropped: [] })) });
+const local = (doc, known = registry("2026-11-27T10:00:00.000Z")) => ({ [`${WATCH}/latest.json`]: doc, [`${WATCH}/latest.md`]: briefMarkdown(doc), ...(known ? { [`${WATCH}/competitors.json`]: known } : {}) });
+const inDrive = (doc, known) => ({ "Acme/memory/brief.json": doc, "Acme/memory/brief.md": briefMarkdown(doc), "Acme/memory/registry.json": known, "Acme/memory/learnings.json": DOC });
 
 const project = (config = params(MEMORY), files = {}) => {
   const root = tempDir({ "p.md": profileText(config), ...Object.fromEntries(Object.entries(files).map(([name, content]) => [name, typeof content === "string" ? content : JSON.stringify(content)])) });
@@ -421,7 +427,7 @@ test("cli: off without the parameter; invalid input is 1 and bad usage 2", async
     assert.deepEqual([code, result], [1, null], argv.join(" "));
     assert.ok(err);
   }
-  for (const argv of [[], ["nope", "--profile", profile], ["config"], ["record", "--profile", profile], ["experiments", "--profile", profile, "--manifest", "--now"]]) assert.equal((await run(argv)).code, 2);
+  for (const argv of [[], ["nope", "--profile", profile], ["config"], ["record", "--profile", profile, "--file"], ["experiments", "--profile", profile, "--manifest", "--now"]]) assert.equal((await run(argv)).code, 2);
 });
 
 test("cli: rebuild never replaces good learnings while a weekly file is unreadable", async () => {
@@ -624,4 +630,194 @@ test("performance order: an old backlog is not repaid over many small batches", 
   const explored = batches.map(({ items }) => items[0].selection === "explore");
   assert.ok(explored.slice(0, 10).filter(Boolean).length <= 4, explored.join());
   assert.ok(explored.slice(10).filter(Boolean).length >= 5 && explored.slice(10).filter(Boolean).length <= 7, explored.join());
+});
+
+test("push: saves the brief, its weekly copy, and the registry; again changes nothing; rebuild ignores them", async () => {
+  const doc = brief();
+  const { root, profile } = project(params(MEMORY), local(doc));
+  const drive = fakeDrive({ "Acme/memory/competitors/2026-W48.json": weekly("2026-W48", [entry("a", "2026-W48", 1)]) });
+  const first = await run(["push", "--profile", profile], { ...drive, root });
+  assert.deepEqual([first.code, first.result.command, first.result.status, first.err], [0, "push", "ok", ""]);
+  assert.deepEqual(first.result.parts.brief.files, ["competitors/2026-W48.brief.md", "competitors/2026-W48.brief.json", "brief.md", "brief.json"]);
+  assert.deepEqual([first.result.parts.registry.files, first.result.parts.registry.competitors], [["registry.json"], 1]);
+  for (const path of ["competitors/2026-W48.brief", "brief"]) {
+    assert.deepEqual(drive.json(`Acme/memory/${path}.json`), doc);
+    assert.equal(drive.text(`Acme/memory/${path}.md`), briefMarkdown(doc));
+  }
+  const again = await run(["push", "--profile", profile], { ...drive, root });
+  assert.deepEqual([again.code, again.result.status, drive.writes.length], [0, "unchanged", 5]);
+  const rebuilt = await run(["rebuild", "--profile", profile, "--week", "2026-W48"], drive);
+  assert.deepEqual([rebuilt.code, rebuilt.result.sources.competitors.weeks, rebuilt.result.warnings], [0, 1, []]);
+});
+
+test("push: a damaged, duplicated, newer, or unrelated file in Drive is kept, with exit 3", async () => {
+  const known = registry("2026-11-20T10:00:00.000Z", ["Acme", "Bolt"]);
+  const { root, profile } = project(params(MEMORY), local(brief()));
+  const pushTo = async (files, extra = () => {}) => {
+    const drive = fakeDrive(files);
+    extra(drive);
+    const result = await run(["push", "--profile", profile], { ...drive, root });
+    return { ...result, drive, parts: result.result.parts };
+  };
+  const damaged = await pushTo({ "Acme/memory/registry.json": "{ half" });
+  assert.deepEqual([damaged.code, damaged.result.status, damaged.parts.brief.status, damaged.parts.registry.status], [3, "unavailable", "ok", "unavailable"]);
+  assert.equal(damaged.drive.text("Acme/memory/registry.json"), "{ half");
+  assert.match(damaged.err, /registry: the memory was not updated: registry\.json: invalid JSON/);
+
+  const unrelated = await pushTo({ "Acme/memory/registry.json": known });
+  assert.deepEqual([unrelated.code, unrelated.result.status, unrelated.parts.registry.status], [3, "conflict", "conflict"]);
+  assert.match(unrelated.err, /pull it before the discovery/);
+  assert.deepEqual(unrelated.drive.json("Acme/memory/registry.json"), known);
+
+  const newer = await pushTo({ "Acme/memory/brief.json": brief("2026-12-04T15:00:00Z") });
+  assert.deepEqual([newer.code, newer.parts.brief.status, newer.drive.writes], [3, "conflict", ["registry.json"]]);
+
+  for (const name of ["brief.json", "competitors/2026-W48.brief.json"]) {
+    const broken = await pushTo({ [`Acme/memory/${name}`]: { schema_version: 1 } });
+    assert.deepEqual([broken.code, broken.parts.brief.status, broken.drive.writes], [3, "unavailable", ["registry.json"]], name);
+  }
+  const twice = await pushTo({ "Acme/memory/registry.json": known }, (drive) => drive.put("Acme/memory/registry.json", JSON.stringify(known)));
+  assert.deepEqual([twice.code, twice.parts.registry.status], [3, "unavailable"]);
+  assert.match(twice.err, /2 files with this name/);
+});
+
+test("push: a registry that continues the saved one replaces it", async () => {
+  const known = registry("2026-11-20T10:00:00.000Z");
+  const next = registry("2026-11-27T10:00:00.000Z", ["Acme", "Bolt"], [known.updated_at]);
+  const { root, profile } = project(params(MEMORY), local(brief(), next));
+  const drive = fakeDrive({ "Acme/memory/registry.json": known });
+  assert.equal((await run(["push", "--profile", profile], { ...drive, root })).code, 0);
+  assert.deepEqual(drive.json("Acme/memory/registry.json"), next);
+});
+
+test("push: what is missing or not valid locally is not written, and the rest is", async () => {
+  const doc = brief();
+  const cases = [
+    [{}, ["missing", "missing"], /no brief to save.*\n.*no registry to save/],
+    [{ [`${WATCH}/latest.json`]: doc }, ["missing", "missing"], /latest\.md does not exist/],
+    [{ ...local(doc), [`${WATCH}/latest.md`]: "# Something else" }, ["unavailable", "ok"], /not the Markdown of the JSON brief/],
+    [{ ...local(doc), [`${WATCH}/latest.json`]: { ...doc, competitors: [{}], sources: [], window: null, generated_at: "x" } }, ["unavailable", "ok"], /generated_at must be a date; window must be .*; sources must be an object; competitors must be/],
+    [{ ...local(doc), [`${WATCH}/latest.json`]: { ...doc, themes: null } }, ["unavailable", "ok"], /themes must be a list/],
+    [{ ...local(doc), [`${WATCH}/latest.json`]: [] }, ["unavailable", "ok"], /must be a competitive brief/],
+    [local(doc, { schema_version: 1, competitors: [{ name: "Acme" }] }), ["ok", "unavailable"], /updated_at must be a date; competitors must be .*; history must be/],
+    [local(doc, []), ["ok", "unavailable"], /must be a competitor registry/],
+    [local(doc, { schema_version: 2 }), ["ok", "unavailable"], /schema_version must be 1/],
+    [{ ...local(doc), [`${WATCH}/competitors.json`]: `"${"x".repeat(MAX_BYTES)}"` }, ["ok", "unavailable"], /larger than 5 MB/],
+  ];
+  for (const [files, statuses, message] of cases) {
+    const { root, profile } = project(params(MEMORY), files);
+    const { code, result, err } = await run(["push", "--profile", profile], { ...fakeDrive(), root });
+    assert.deepEqual([code, result.parts.brief.status, result.parts.registry.status], [3, ...statuses], String(message));
+    assert.match(err, message);
+  }
+  const off = params(MEMORY);
+  off.competitor_watch = { ...off.competitor_watch, discovery: { enabled: false } };
+  const { root, profile } = project(off, local(doc, null));
+  const { code, result } = await run(["push", "--profile", profile], { ...fakeDrive(), root });
+  assert.deepEqual([code, Object.keys(result.parts)], [0, ["brief"]], "without discovery there is no registry");
+});
+
+test("pull: writes the brief, the registry, and the learnings where the watch and the plan read them", async () => {
+  const doc = brief();
+  const known = registry("2026-11-27T10:00:00.000Z");
+  const { root, profile, file } = project({ ...params(MEMORY), competitive_brief: "docs/brief/week.md" });
+  const drive = fakeDrive(inDrive(doc, known));
+  const size = drive.size();
+  const { code, result, err } = await run(["pull", "--profile", profile, "--now", NOW.toISOString()], { ...drive, root });
+  assert.deepEqual([code, result.status, err], [0, "ok", ""]);
+  for (const path of [`${WATCH}/latest`, "docs/brief/week"]) {
+    assert.deepEqual(JSON.parse(readFileSync(file(`${path}.json`), "utf8")), doc);
+    assert.equal(readFileSync(file(`${path}.md`), "utf8"), briefMarkdown(doc));
+  }
+  assert.deepEqual(result.parts.brief.paths, [`${WATCH}/latest.json`, `${WATCH}/latest.md`, "docs/brief/week.json", "docs/brief/week.md"].map(file));
+  assert.deepEqual(JSON.parse(readFileSync(file(`${WATCH}/competitors.json`), "utf8")), known);
+  assert.equal(readLearnings(file(".cache/social-memory/learnings.json")).learnings.length, DOC.learnings.length);
+  assert.deepEqual([drive.writes, drive.size()], [[], size], "pull never writes to Drive");
+
+  const some = project();
+  const partial = await run(["pull", "--profile", some.profile, "--only", "registry, learnings"], { ...drive, root: some.root });
+  assert.deepEqual(Object.keys(partial.result.parts), ["registry", "learnings"]);
+  assert.equal(existsSync(some.file(`${WATCH}/latest.md`)), false);
+});
+
+test("pull: exits 0 and keeps the local files when the memory is missing, damaged, too large, unreachable, or older", async () => {
+  const doc = brief();
+  const known = registry("2026-11-27T10:00:00.000Z");
+  const files = { ...local(doc, known), ".cache/social-memory/learnings.json": DOC };
+  const { root, profile, file } = project(params(MEMORY), files);
+  const paths = Object.keys(files);
+  const before = paths.map((path) => readFileSync(file(path), "utf8"));
+  const huge = "x".repeat(MAX_BYTES + 1);
+  const older = { ...inDrive(brief("2026-11-20T15:00:00Z"), registry("2026-11-20T10:00:00.000Z")), "Acme/memory/learnings.json": { ...DOC, week: "2026-W40" } };
+  const twins = fakeDrive(inDrive(doc, known));
+  for (const name of ["brief.json", "registry.json", "learnings.json"]) twins.put(`Acme/memory/${name}`, "{}");
+  const cases = [
+    ["missing", fakeDrive()],
+    ["unavailable", fakeDrive({ "Acme/memory/brief.json": "{ half", "Acme/memory/registry.json": { schema_version: 1, competitors: [] }, "Acme/memory/learnings.json": "[]" })],
+    ["unavailable", fakeDrive({ "Acme/memory/brief.json": brief("2026-12-04T15:00:00Z"), "Acme/memory/brief.md": briefMarkdown(doc), "Acme/memory/registry.json": huge, "Acme/memory/learnings.json": huge })],
+    ["unavailable", fakeDrive({ "Acme/memory/brief.json": brief("2026-12-04T15:00:00Z") })],
+    ["unavailable", twins],
+    ["unavailable", { fetchImpl: async () => { throw new Error("offline"); } }],
+    ["unavailable", { env: {} }],
+    ["kept", fakeDrive(older)],
+  ];
+  for (const [status, drive] of cases) {
+    const { code, result, err } = await run(["pull", "--profile", profile], { ...drive, root });
+    assert.deepEqual([code, result.status], [0, status]);
+    assert.match(err, /^social-memory: /);
+    assert.deepEqual(paths.map((path) => readFileSync(file(path), "utf8")), before);
+  }
+});
+
+test("pull: replaces a damaged local file, never a brief a person wrote", async () => {
+  const doc = brief();
+  const { root, profile, file } = project({ ...params(MEMORY), competitive_brief: "docs/notes.md" }, { "docs/notes.md": "# Our own notes", [`${WATCH}/latest.md`]: "", [`${WATCH}/competitors.json`]: "{ half" });
+  const { code, result, err } = await run(["pull", "--profile", profile, "--only", "brief,registry"], { ...fakeDrive(inDrive(doc, registry("2026-11-27T10:00:00.000Z"))), root });
+  assert.deepEqual([code, result.status], [0, "ok"]);
+  assert.match(err, /notes\.md: it is not a generated brief/);
+  assert.equal(readFileSync(file("docs/notes.md"), "utf8"), "# Our own notes");
+  assert.equal(readFileSync(file(`${WATCH}/latest.md`), "utf8"), briefMarkdown(doc));
+  assert.equal(JSON.parse(readFileSync(file(`${WATCH}/competitors.json`), "utf8")).competitors.length, 1);
+});
+
+test("push and pull: off without social_memory, and the usage and profile errors", async () => {
+  const { root, profile } = project(params());
+  for (const command of ["push", "pull", "record"]) {
+    const { code, result } = await run([command, "--profile", profile], { root });
+    assert.deepEqual([code, result.status], [0, "disabled"]);
+  }
+  assert.equal(existsSync(join(root, "docs")), false);
+  for (const only of [["--only"], ["--only", "brief,other"], ["--only", ""]]) assert.equal((await run(["pull", "--profile", profile, ...only], { root })).code, 2);
+  const bad = project({ ...params(MEMORY), competitive_brief: "brief.txt" });
+  for (const command of ["push", "pull"]) {
+    const { code, err } = await run([command, "--profile", bad.profile], { root: bad.root });
+    assert.equal(code, 1);
+    assert.match(err, /competitive_brief must be the path of a \.md file/);
+  }
+});
+
+test("two jobs, no Drive credentials for the agents: pull, watch, record, rebuild, push; then pull and plan", async () => {
+  const drive = fakeDrive({ "Acme/memory/registry.json": registry("2026-11-20T10:00:00.000Z") });
+  const step = (root, profile, ...argv) => run([...argv, "--profile", profile, ...(["rebuild", "pull"].includes(argv[0]) ? ["--now", NOW.toISOString()] : [])], { ...drive, root });
+  const watch = project(params(MEMORY), { "items.json": collection(), "analysis.json": analysis() });
+  assert.equal((await step(watch.root, watch.profile, "pull", "--only", "registry")).code, 0);
+  assert.ok(existsSync(watch.file(`${WATCH}/competitors.json`)));
+  const out = sink();
+  assert.equal(await watchMain(["build", "--profile", watch.profile, "--items", watch.file("items.json"), "--analysis", watch.file("analysis.json"), "--now", NOW.toISOString()], { out, root: watch.root, env: {} }), 0);
+  for (const command of ["record", "rebuild", "push"]) {
+    const { code, err } = await step(watch.root, watch.profile, command);
+    assert.equal(code, 0, `${command}: ${err}`);
+  }
+  assert.ok(drive.text("Acme/memory/competitors/2026-W48.json"));
+
+  const generation = project();
+  assert.equal((await step(generation.root, generation.profile, "pull", "--only", "brief,learnings")).code, 0);
+  const learned = generation.file(".cache/social-memory/learnings.json");
+  const pulled = readFileSync(learned, "utf8");
+  const agent = await run(["learnings", "--profile", generation.profile, "--out", learned, "--now", NOW.toISOString()], { env: {}, root: generation.root });
+  assert.deepEqual([agent.code, agent.result.status, agent.result.pulled], [0, "ok", true]);
+  assert.equal(readFileSync(learned, "utf8"), pulled);
+  writeFileSync(learned, "{ half");
+  const damaged = await run(["learnings", "--profile", generation.profile, "--out", learned], { env: {}, root: generation.root });
+  assert.deepEqual([damaged.code, damaged.result.status, existsSync(learned)], [0, "unavailable", false]);
 });
