@@ -67,6 +67,10 @@ The competitor watch reads the project's social profile (`docs/ai/social-content
 - `competitors[].meta_page_id`: the Page id the Ad Library uses (from the Page's Ad Library URL, `view_all_page_id=`). Without it the competitor's ads are found only by keyword.
 - `inbox`: a folder (default layout `<inbox>/<competitor-slug>/...`: `.md` or `.txt` lines with a URL and an optional note, `.json` entries, and screenshots kept by path) or a list of entries `{ "url", "screenshot", "competitor", "network", "format", "note", "seen_at" }`. Entries older than the window (by `seen_at`, else the file date) are ignored. Keep screenshots out of public repositories when they show people.
 
+## Memory and ranking
+
+Set `social_memory` at the top level of the Parameters (its fields are in [social-profile-template.md](social-profile-template.md)) to rank the pieces against each competitor's own median and keep what worked between runs. The ranking classifies pieces by the profile's `pains` and `story.structures`, so list them. Without `social_memory` the watch works as described above.
+
 ## Environment
 
 | Source | Variables | Notes |
@@ -75,5 +79,6 @@ The competitor watch reads the project's social profile (`docs/ai/social-content
 | Meta Ad Library | `META_AD_LIBRARY_TOKEN`, optional `FACEBOOK_GRAPH_VERSION` | token of an app whose user confirmed identity for the Ad Library API |
 | Instagram business discovery | `INSTAGRAM_USER_ID`, `INSTAGRAM_DISCOVERY_TOKEN` (falls back to `FACEBOOK_PAGE_ACCESS_TOKEN`) | your own Instagram professional account; competitors must be business or creator accounts |
 | YouTube Data API v3 | `YOUTUBE_API_KEY` (falls back to `GOOGLE_API_KEY`) | an API key is enough for public data |
+| Social memory | `GOOGLE_DRIVE_CLIENT_ID`, `GOOGLE_DRIVE_CLIENT_SECRET`, `GOOGLE_DRIVE_REFRESH_TOKEN` | only with `social_memory`; scope `drive.file` |
 | X API v2 recent search | `X_BEARER_TOKEN` | app-only bearer token on a plan that includes search |
 | Threads keyword search | `THREADS_ACCESS_TOKEN` | needs `threads_basic` and `threads_keyword_search` (approved, or it searches only your own posts) |

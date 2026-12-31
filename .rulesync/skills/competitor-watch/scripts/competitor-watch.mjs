@@ -6,12 +6,15 @@
 // Usage:
 //   competitor-watch.mjs config --profile <md>
 //   competitor-watch.mjs collect --profile <md> [--out <items.json>] [--registry <competitors.json>] [--now ISO]
+//   competitor-watch.mjs rank --profile <md> --items <items.json>   (profiles with social_memory: the pieces to study)
 //   competitor-watch.mjs build --profile <md> --items <items.json> [--analysis <analysis.json>] [--out-dir <dir>] [--now ISO]
 //   competitor-watch.mjs overlap --brief <brief.json> (--manifest <manifest.json> | --text <file|->) [--n 5]
 // Exit codes: 0 ok, 1 error or failed check, 2 usage.
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, extname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { ANATOMY_KEYS, MEMORY_SCHEMA, memoryConfig, rankItems, weekOf } from "./social-memory.mjs";
+import { storyProfile } from "./social-manifest.mjs";
 
 export class WatchError extends Error {}
 
@@ -21,6 +24,7 @@ export const SOURCES = ["meta_ads", "instagram", "youtube", "x", "threads", "inb
 export const DEFAULT_GRAPH_VERSION = "v24.0";
 const SHORT_MAX_SECONDS = 180;
 const X_WINDOW_DAYS = 7;
+const TOP_ITEMS = 10;
 const IMAGE_EXT = new Set([".png", ".jpg", ".jpeg", ".webp", ".gif"]);
 const DAY = 86400000;
 
@@ -645,10 +649,10 @@ export function ngrams(text, n) {
   return grams;
 }
 
-/** Every phrase seen from competitors in a collection or brief: excerpts, titles, hooks, and offers. */
+/** Every phrase seen from competitors in a collection or brief: excerpts, titles, hooks, offers, and anatomies. */
 export function competitorPhrases(doc) {
   const items = doc.items ?? (doc.competitors ?? []).flatMap((c) => c.observations ?? []).concat(doc.unattributed ?? []);
-  return items.flatMap((item) => [item.excerpt, item.title, item.hook, item.offer]).filter(Boolean);
+  return items.flatMap((item) => [item.excerpt, item.title, item.hook, item.offer, ...Object.values(item.anatomy ?? {})]).filter(Boolean);
 }
 
 /** Shared n-grams between texts and competitor phrases: [{ where, phrase }]. */
@@ -671,19 +675,114 @@ function engagement(items) {
   return out;
 }
 
+// ---------- ranking and patterns (profiles with social_memory) ----------
+
+/** What the ranking needs from the profile: its pains and structures, or null when the profile keeps no memory. */
+export function studyConfig(params) {
+  if (!memoryConfig(params).enabled) return null;
+  const story = storyProfile(params);
+  return { pains: story.pains.filter((pain) => pain?.id), structures: Object.keys(story.structures) };
+}
+
+/** Lift of each collected item over the median of the same competitor, network, and format, by item id. */
+export function rankCollection(collection) {
+  const measured_at = collection.window.until;
+  return new Map(rankItems(collection.items.map((item) => ({ ...item, account: item.competitor, measured_at }))).map(({ id, ...rank }) => [id, rank]));
+}
+
+/** Ids of the pieces above their median, best first, those with a small sample last. */
+export function topItems(ranks) {
+  return [...ranks].filter(([, rank]) => rank.lift > 1).sort(([a, x], [b, y]) => x.small_sample - y.small_sample || y.lift - x.lift || a.localeCompare(b)).slice(0, TOP_ITEMS).map(([id]) => id);
+}
+
+/** Checks the analysis of the ranked pieces: classification, anatomy, patterns, and suggested pains. */
+function study(collection, analysis, { pains, structures, claimSet, warnings }) {
+  const ranks = rankCollection(collection);
+  const top = topItems(ranks);
+  const byId = new Map(collection.items.map((item) => [item.id, item]));
+  const notes = new Map(Object.entries(analysis.items ?? {}).filter(([id]) => byId.has(id)));
+  const known = { pain: pains.map((pain) => pain.id), structure: structures };
+  const studied = new Map();
+  for (const item of collection.items) {
+    const note = notes.get(item.id);
+    const entry = { ranking: ranks.get(item.id), pain: null, structure: null, anatomy: null };
+    studied.set(item.id, entry);
+    if (!note) continue;
+    for (const key of ["pain", "structure"]) {
+      if (note[key] === undefined) warnings.push(`analysis.items.${item.id}: no ${key}; use an id of the profile, or null when none fits`);
+      else if (note[key] !== null && !known[key].includes(note[key])) warnings.push(`analysis.items.${item.id}: unknown ${key} ${JSON.stringify(note[key])}, ignored`);
+      else entry[key] = note[key];
+    }
+    const anatomy = {};
+    for (const key of ANATOMY_KEYS) {
+      const text = note.anatomy?.[key];
+      if (text === undefined || text === null || text === "") continue;
+      if (overlaps([item.excerpt, item.title].filter(Boolean), [{ where: key, text }]).length) warnings.push(`analysis.items.${item.id}.anatomy.${key}: repeats the competitor's words, dropped; describe it in your own`);
+      else anatomy[key] = excerpt(text, 120);
+    }
+    if (Object.keys(anatomy).length) entry.anatomy = anatomy;
+  }
+  for (const id of analysis.items ? top : []) {
+    const missing = ANATOMY_KEYS.filter((key) => !Object.hasOwn(notes.get(id)?.anatomy ?? {}, key));
+    if (missing.length) warnings.push(`analysis.items.${id}: top piece without anatomy.${missing.join(", ")} (null when the piece has none)`);
+  }
+
+  const theirs = competitorPhrases({ items: collection.items });
+  const described = [...theirs, ...[...studied.values()].flatMap((entry) => Object.values(entry.anatomy ?? {})), ...[...notes.values()].flatMap((note) => [note.hook, note.offer]).filter(Boolean)];
+  const evidenceOf = (entry) => {
+    const ids = Array.isArray(entry.evidence) ? entry.evidence : [];
+    const unknown = ids.filter((id) => !byId.has(id));
+    const reasons = unknown.length ? [`cites unknown items ${unknown.join(", ")}`] : [];
+    const evidence = ids.filter((id) => byId.has(id)).map((id) => ({ item: id, ...ranks.get(id) }));
+    if (!evidence.some(({ lift }) => lift > 1)) reasons.push("no evidence item is above its median");
+    return { evidence, reasons };
+  };
+  const reuse = (phrases, text) => overlaps(phrases, [{ where: "", text }]).slice(0, 1).map(({ phrase }) => `reuses competitor phrase "${phrase}"`);
+  const claimOf = (claim) => claimSet.get(norm(claim)) ?? claim ?? null;
+  const badClaim = (claim) => (claimSet.has(norm(claim)) ? [] : [`claim "${claim ?? ""}" is not an Allowed claim of the profile`]);
+  const split = (list) => ({ kept: list.filter((entry) => !entry.reasons.length).map(({ reasons, ...entry }) => entry), rejected: list.filter((entry) => entry.reasons.length) });
+
+  const patterns = split((analysis.patterns ?? []).map((entry, index) => {
+    const { evidence, reasons } = evidenceOf(entry);
+    if (!entry.pattern) reasons.push("no pattern");
+    if (!entry.adapt) reasons.push("no adapt: say how our posts can use it");
+    if (entry.claim != null) reasons.push(...badClaim(entry.claim));
+    reasons.push(...reuse(theirs, entry.pattern ?? ""), ...reuse(described, entry.adapt ?? ""));
+    return { id: entry.id ?? `p-${index + 1}`, pattern: entry.pattern ?? null, adapt: entry.adapt ?? null, claim: claimOf(entry.claim), evidence, reasons };
+  }));
+  const suggestions = split((analysis.pain_suggestions ?? []).map((entry) => {
+    const { evidence, reasons } = evidenceOf(entry);
+    if (!entry.statement) reasons.push("no statement");
+    if (pains.some((pain) => norm(pain.statement) === norm(entry.statement))) reasons.push("the profile already lists this pain");
+    reasons.push(...badClaim(entry.claim), ...reuse(described, entry.statement ?? ""));
+    return { statement: entry.statement ?? null, claim: claimOf(entry.claim), evidence, reasons };
+  }));
+  return { studied, sections: { top_items: top, patterns: patterns.kept, rejected_patterns: patterns.rejected, pain_suggestions: suggestions.kept, rejected_pain_suggestions: suggestions.rejected } };
+}
+
+/** The week's competitor pieces as a weekly file of the social memory: links, counts, and our own words, no excerpts. */
+export function weeklyMemory(brief, timeZone) {
+  const items = brief.competitors.flatMap((competitor) => competitor.observations).map((item) => ({ id: item.id, account: item.competitor, network: item.network, format: item.format, url: item.url, published_at: item.published_at, measured_at: brief.window.until, metrics: item.metrics, pain: item.pain, structure: item.structure, anatomy: item.anatomy }));
+  return { schema_version: MEMORY_SCHEMA, kind: "competitors", week: weekOf(new Date(brief.window.until), timeZone), items };
+}
+
 /**
  * The competitive brief from a collection and the agent's analysis ({ items: {<id>: {hook, offer, theme}}, themes,
  * gaps, counter_angles }). Counter-angles whose claim is not an Allowed claim, that answer no collected item, or that
- * reuse a competitor phrase are moved to rejected_angles with the reason.
+ * reuse a competitor phrase are moved to rejected_angles with the reason. With `ranking` (studyConfig: only profiles
+ * with social_memory) each item also gets its ranking, pain, structure, and anatomy, and the brief its top items,
+ * patterns, and suggested pains.
  */
-export function buildBrief(collection, analysis, { config, claims, now = new Date() }) {
+export function buildBrief(collection, analysis, { config, claims, now = new Date(), ranking = null }) {
   const a = analysis ?? {};
   const warnings = [...(collection.warnings ?? [])];
   const ids = new Set(collection.items.map((item) => item.id));
   for (const id of Object.keys(a.items ?? {})) if (!ids.has(id)) warnings.push(`analysis.items.${id}: not in the collection, ignored`);
+  const claimSet = new Map(claims.map((claim) => [norm(claim), claim]));
+  const learned = ranking ? study(collection, a, { ...ranking, claimSet, warnings }) : null;
   const annotate = (item) => {
     const note = a.items?.[item.id] ?? {};
-    return { ...item, hook: note.hook ? excerpt(note.hook, 120) : null, offer: note.offer ? excerpt(note.offer, 120) : null, theme: note.theme ?? null };
+    return { ...item, hook: note.hook ? excerpt(note.hook, 120) : null, offer: note.offer ? excerpt(note.offer, 120) : null, theme: note.theme ?? null, ...learned?.studied.get(item.id) };
   };
   const items = collection.items.map(annotate);
   const weeks = Math.max(collection.window.lookback_days / 7, 1 / 7);
@@ -709,7 +808,6 @@ export function buildBrief(collection, analysis, { config, claims, now = new Dat
     };
   });
   const unattributed = items.filter((item) => !item.competitor);
-  const claimSet = new Map(claims.map((claim) => [norm(claim), claim]));
   const phrases = competitorPhrases({ items });
   const counter_angles = [];
   const rejected_angles = [];
@@ -745,6 +843,7 @@ export function buildBrief(collection, analysis, { config, claims, now = new Dat
     gaps: (a.gaps ?? []).map((gap) => ({ gap: gap.gap, evidence: (gap.evidence ?? []).filter((id) => ids.has(id)) })),
     counter_angles,
     rejected_angles,
+    ...learned?.sections,
     rules: "Excerpts are short quotes kept only to analyze competitors. Never reuse their phrases, hooks, or layouts; counter-angles use only the profile's Allowed claims.",
   };
 }
@@ -758,6 +857,24 @@ const DISCOVERY_MD = {
   pt: { heading: "Concorrentes descobertos", added: "Novos", dropped: "Removidos", active: "Ativos descobertos", none: "nenhum", pinned: "fixado no perfil", discovered: (c) => `descoberto (confiança ${c})` },
   en: { heading: "Discovered competitors", added: "New", dropped: "Dropped", active: "Active discovered", none: "none", pinned: "pinned in the profile", discovered: (c) => `discovered (confidence ${c})` },
 };
+const RANKING_MD = {
+  pt: { top: "Peças acima da mediana", lift: "Vezes a mediana", pain: "Dor", structure: "Estrutura", small: "amostra pequena", patterns: "Padrões da semana", adapt: "Como adaptar", claim: "Afirmação permitida", evidence: "Evidência", suggestions: "Dores sugeridas para o perfil", rejected: "Padrões e dores rejeitados" },
+  en: { top: "Pieces above the median", lift: "Times the median", pain: "Pain", structure: "Structure", small: "small sample", patterns: "Patterns of the week", adapt: "How to adapt", claim: "Allowed claim", evidence: "Evidence", suggestions: "Pains suggested for the profile", rejected: "Rejected patterns and pains" },
+};
+
+/** The brief's ranking sections: top pieces, patterns, and suggested pains. */
+function rankingMarkdown(brief, l) {
+  const items = new Map(brief.competitors.flatMap((competitor) => competitor.observations).map((item) => [item.id, item]));
+  const lift = (rank) => (rank.lift === null ? rank.reason : `${rank.lift}x, n=${rank.sample}${rank.small_sample ? `, ${l.small}` : ""}`);
+  const evidence = (list) => `  - ${l.evidence}: ${list.map((entry) => `\`${entry.item}\` (${lift(entry)})`).join(", ")}`;
+  const lines = [];
+  if (brief.top_items.length) lines.push("", `## ${l.top}`, "", `| id | ${l.lift} | ${l.pain} | ${l.structure} |`, "|---|---|---|---|", ...brief.top_items.map((id) => items.get(id)).map((item) => `| \`${item.id}\` | ${lift(item.ranking)} | ${item.pain ?? "-"} | ${item.structure ?? "-"}${item.anatomy ? `: ${cell(Object.entries(item.anatomy).map(([key, text]) => `${key.replaceAll("_", " ")}: ${text}`).join("; "))}` : ""} |`));
+  if (brief.patterns.length) lines.push("", `## ${l.patterns}`, "", ...brief.patterns.flatMap((entry) => [`- \`${entry.id}\`: ${entry.pattern}`, `  - ${l.adapt}: ${entry.adapt}`, ...(entry.claim ? [`  - ${l.claim}: ${entry.claim}`] : []), evidence(entry.evidence)]));
+  if (brief.pain_suggestions.length) lines.push("", `## ${l.suggestions}`, "", ...brief.pain_suggestions.flatMap((entry) => [`- ${entry.statement}`, `  - ${l.claim}: ${entry.claim}`, evidence(entry.evidence)]));
+  const rejected = [...brief.rejected_patterns.map((entry) => [`\`${entry.id}\``, entry]), ...brief.rejected_pain_suggestions.map((entry) => [entry.statement ?? "?", entry])];
+  if (rejected.length) lines.push("", `## ${l.rejected}`, "", ...rejected.map(([name, entry]) => `- ${name}: ${entry.reasons.join("; ")}`));
+  return lines;
+}
 const changeList = (list, none) => (list?.length ? list.map((c) => `${c.name}${c.reason ? ` (${c.reason})` : c.confidence !== undefined ? ` (${c.confidence})` : ""}`).join("; ") : none);
 
 const cell = (text) => String(text ?? "").replace(/\|/g, "\\|").replace(/\n/g, " ");
@@ -788,6 +905,7 @@ export function briefMarkdown(brief) {
     lines.push("", head, "|---|---|---|---|---|---|", ...competitor.observations.map(observationLine));
   }
   if (brief.unattributed.length) lines.push("", `## ${l.keywords}`, "", `| id | ${l.seen} | link | ${l.format} | excerpt | hook |`, "|---|---|---|---|---|---|", ...brief.unattributed.map((item) => observationLine(item).replace(`| \`${item.id}\` |`, `| \`${item.id}\` (${cell(item.query ?? "inbox")}) |`)));
+  if (brief.top_items) lines.push(...rankingMarkdown(brief, String(brief.language).toLowerCase().startsWith("pt") ? RANKING_MD.pt : RANKING_MD.en));
   if (brief.themes.length) lines.push("", `## ${l.themes}`, "", ...brief.themes.map((t) => `- ${t.theme} (${t.competitors.join(", ") || "-"}; ${t.evidence.map((id) => `\`${id}\``).join(", ")})`));
   if (brief.gaps.length) lines.push("", `## ${l.gaps}`, "", ...brief.gaps.map((g) => `- ${g.gap}${g.evidence.length ? ` (${g.evidence.map((id) => `\`${id}\``).join(", ")})` : ""}`));
   lines.push("", `## ${l.counters}`, "");
@@ -838,7 +956,7 @@ export function isMain(metaUrl) {
   }
 }
 
-const USAGE = "usage: competitor-watch.mjs config --profile <md> | collect --profile <md> [--out <items.json>] [--registry <competitors.json>] [--now ISO] | build --profile <md> --items <items.json> [--analysis <analysis.json>] [--out-dir <dir>] [--now ISO] | overlap --brief <brief.json> (--manifest <manifest.json> | --text <file|->) [--n 5]\n";
+const USAGE = "usage: competitor-watch.mjs config --profile <md> | collect --profile <md> [--out <items.json>] [--registry <competitors.json>] [--now ISO] | rank --profile <md> --items <items.json> | build --profile <md> --items <items.json> [--analysis <analysis.json>] [--out-dir <dir>] [--now ISO] | overlap --brief <brief.json> (--manifest <manifest.json> | --text <file|->) [--n 5]\n";
 
 export async function main(argv, { out = process.stdout, err = process.stderr, env = process.env, fetchImpl = fetch, root = process.cwd(), stdin = () => readFileSync(0, "utf8") } = {}) {
   const [command] = argv;
@@ -850,7 +968,7 @@ export async function main(argv, { out = process.stdout, err = process.stderr, e
   try {
     if (command === "config" && value("profile")) {
       const { params, claims } = readProfile(value("profile"));
-      out.write(`${JSON.stringify({ config: watchConfig(params), allowed_claims: claims, competitive_brief: params.competitive_brief ?? null }, null, 2)}\n`);
+      out.write(`${JSON.stringify({ config: watchConfig(params), allowed_claims: claims, competitive_brief: params.competitive_brief ?? null, ...(memoryConfig(params).enabled ? { social_memory: memoryConfig(params) } : {}) }, null, 2)}\n`);
       return 0;
     }
     if (command === "collect" && value("profile")) {
@@ -864,14 +982,27 @@ export async function main(argv, { out = process.stdout, err = process.stderr, e
       out.write(`${JSON.stringify({ items: path, count: collection.items.length, sources: collection.sources, warnings: collection.warnings }, null, 2)}\n`);
       return Object.values(collection.sources).some((s) => s.status === "ok" || s.status === "partial") ? 0 : 1;
     }
+    if (command === "rank" && value("profile") && value("items")) {
+      const ranking = studyConfig(readProfile(value("profile")).params);
+      const collection = JSON.parse(readFileSync(value("items"), "utf8"));
+      const ranks = rankCollection(collection);
+      const top = topItems(ranks).map((id) => ({ ...collection.items.find((item) => item.id === id), ranking: ranks.get(id) }));
+      out.write(`${JSON.stringify(ranking ? { enabled: true, ...ranking, ranked: [...ranks.values()].filter(({ lift }) => lift !== null).length, items: ranks.size, top } : { enabled: false, reason: "the profile sets no social_memory" }, null, 2)}\n`);
+      return 0;
+    }
     if (command === "build" && value("profile") && value("items")) {
       const { params, claims } = readProfile(value("profile"));
       const config = watchConfig(params);
       const collection = JSON.parse(readFileSync(value("items"), "utf8"));
       const analysis = value("analysis") ? JSON.parse(readFileSync(value("analysis"), "utf8")) : null;
-      const brief = buildBrief(collection, analysis, { config, claims, now });
+      const ranking = studyConfig(params);
+      const brief = buildBrief(collection, analysis, { config, claims, now, ranking });
       const paths = writeBrief(brief, value("out-dir") ?? join(root, config.output_dir), config.timezone);
-      out.write(`${JSON.stringify({ ...paths, status: brief.status, counter_angles: brief.counter_angles.length, rejected_angles: brief.rejected_angles }, null, 2)}\n`);
+      if (ranking) {
+        paths.memory = join(dirname(paths.json), "memory.json");
+        writeFileSync(paths.memory, `${JSON.stringify(weeklyMemory(brief, config.timezone), null, 2)}\n`);
+      }
+      out.write(`${JSON.stringify({ ...paths, status: brief.status, counter_angles: brief.counter_angles.length, rejected_angles: brief.rejected_angles, ...(ranking ? { patterns: brief.patterns.length, rejected_patterns: brief.rejected_patterns, pain_suggestions: brief.pain_suggestions.length, rejected_pain_suggestions: brief.rejected_pain_suggestions, warnings: brief.warnings } : {}) }, null, 2)}\n`);
       return 0;
     }
     if (command === "overlap" && value("brief") && (value("manifest") || value("text"))) {

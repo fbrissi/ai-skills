@@ -18,6 +18,7 @@ Find who competes in the product's niche, then turn what they published into a b
 
 - **Profile**: default `docs/ai/social-content.md` (the social profile), with a `competitor_watch` object in its `## Parameters` JSON block and an `## Allowed claims` section. Without it, stop: in a non-interactive run say what is missing and point to [references/profile-template.md](references/profile-template.md); interactively, offer to add the section with the user's answers.
 - **Credentials** (environment, each optional; a source without its credentials is skipped and reported): `BRAVE_SEARCH_API_KEY` (web search for discovery); `META_AD_LIBRARY_TOKEN`; `INSTAGRAM_USER_ID` with `INSTAGRAM_DISCOVERY_TOKEN` (or `FACEBOOK_PAGE_ACCESS_TOKEN`); `YOUTUBE_API_KEY` (or `GOOGLE_API_KEY`); `X_BEARER_TOKEN`; `THREADS_ACCESS_TOKEN`; optional `FACEBOOK_GRAPH_VERSION`. Never print them.
+- **Memory** (optional): the profile's `social_memory` keeps each week's pieces and what they taught in a Drive folder ([references/social-memory.md](references/social-memory.md)) and turns on the ranking below. Needs `GOOGLE_DRIVE_CLIENT_ID`, `GOOGLE_DRIVE_CLIENT_SECRET`, and `GOOGLE_DRIVE_REFRESH_TOKEN`. Without the parameter, skip every step marked **memory**.
 - **Run**: non-interactive in CI (`CI` or `GITHUB_ACTIONS` is `true`) or when the caller says so: never ask, report blockers.
 
 Check the settings first: `node <skill-dir>/scripts/competitor-watch.mjs config --profile <profile>` prints the normalized `competitor_watch`, the Allowed claims it parsed, and `competitive_brief`. Fix every error it lists before collecting.
@@ -49,12 +50,27 @@ Never add another way to read a network: no logged-in pages, no scraping, no bro
 
 ## 2. Analyze
 
+**Memory**: rank the pieces first, so the analysis studies what worked:
+
+```bash
+node <skill-dir>/scripts/competitor-watch.mjs rank --profile <profile> --items <dir>/items.json
+```
+
+It compares each piece with the median of the same competitor, network, and format, corrected by age, and prints `top` (the pieces above their median, each with its `ranking`: `lift`, `sample`, `small_sample`) and the profile's `pains` and `structures`. A piece without metrics is not ranked. Treat a small sample as a hint.
+
 Read `items.json` (and look at inbox screenshots by their path) and write `analysis.json` next to it, in the profile's language, following [references/brief-input.md](references/brief-input.md) (load it now):
 
 - per item, the **hook** (how it opens, in a few of your own words, at most 120 characters), the **offer** when there is one, and the **theme**;
 - recurring **themes** across competitors and keyword results, each with its evidence item ids;
 - **gaps**: what the audience needs that nobody covers, with evidence;
 - **counter-angles**: how to answer a competitor move, each tied to one Allowed claim quoted exactly from the profile and to the item ids it answers, with a suggested format, network, and timing.
+
+**Memory**: also write, in the same file:
+
+- per item, the **pain** it attacks (an id of the profile's `pains`) and the **structure** it follows (an id of `story.structures`), or `null` when none fits;
+- per `top` item, its **anatomy** in your own words: hook type, pain, turn, demonstration, offer, call to action, and length;
+- the best **patterns** of the week, each with the item ids that show it and how our posts can use it;
+- **pain suggestions**: a pain that competitors use with good results and the profile lacks, only when an Allowed claim answers it. The project decides whether to add it.
 
 A counter-angle answers with what the product really does. Never answer with a claim the profile does not list, a comparison with a named competitor, a price war the Offer does not hold, or a competitor's own words, hooks, or layouts: describe their move, then write the angle from the product side.
 
@@ -66,6 +82,19 @@ node <skill-dir>/scripts/competitor-watch.mjs build --profile <profile> --items 
 
 It writes `<dir>/brief.json` and `<dir>/brief.md` (with the competitors discovery added and dropped, and whether each competitor is pinned or discovered with its confidence), and copies them to `<output_dir>/latest.json` and `latest.md` (point the profile's `competitive_brief` at `latest.md`). It computes formats, cadence per week, engagement averages, ads and active ads per competitor, and keeps the analysis. It moves to `rejected_angles` (with the reason) every counter-angle whose claim is not an Allowed claim, that answers no collected item, or that repeats five or more words of a competitor's excerpt, title, hook, or offer. Rewrite or drop rejected angles and build again until none is left. Without `--analysis` the brief is `stats-only`.
 
+**Memory**: the brief also gets the top pieces, `patterns`, and `pain_suggestions`, each with its evidence. Patterns and suggestions go to `rejected_patterns` and `rejected_pain_suggestions` when no evidence item is above its median, the claim is not allowed, or the text repeats a competitor's words: fix or drop them and build again. Fix the `warnings` about missing or unknown pains, structures, and anatomy too. It also writes `<dir>/memory.json`, the week's file for the memory.
+
+## 3b. Remember (memory)
+
+Once nothing is rejected:
+
+```bash
+node <skill-dir>/scripts/social-memory.mjs record --profile <profile> --file <dir>/memory.json
+node <skill-dir>/scripts/social-memory.mjs rebuild --profile <profile>
+```
+
+Running them again in the same week changes nothing. The learnings come only from `rebuild`: never write or edit one. A status of `unavailable` or `missing` goes on the report, and the brief stands without the memory.
+
 ## 4. Copy check
 
 After the planner's copy is written, a batch that used the brief passes:
@@ -74,7 +103,7 @@ After the planner's copy is written, a batch that used the brief passes:
 node <skill-dir>/scripts/competitor-watch.mjs overlap --brief <output_dir>/latest.json --manifest <batch-dir>/manifest.json
 ```
 
-Exit 1 lists each item field that reuses a five-word phrase of a competitor; rewrite it. This runs together with the `copy-guard` skill, never instead of it. If this skill is not installed where the copy is written, compare the copy with the brief's excerpts by hand.
+Exit 1 lists each item field that reuses a five-word phrase of a competitor (its text, or your description of its hook, offer, and anatomy); rewrite it. The script cannot see layouts: check that no card or video copies the layout of a piece the brief describes. This runs together with the `copy-guard` skill, never instead of it. If this skill is not installed where the copy is written, compare the copy with the brief's excerpts by hand.
 
 ## Output
 
@@ -86,5 +115,8 @@ Sources: <source: status (count | reason)>
 |---|---|---|---|---|---|
 Counter-angles: <id: angle (claim) -> answers>
 Rejected: <id: reason>
+Patterns: <id: pattern -> adapt (item: lift, small sample)> (memory)
+Suggested pains: <statement (claim) -> evidence, or none> (memory)
+Memory: <record status, rebuild status: confirmed n, candidate n, expired n | off>
 Brief: <output_dir>/latest.md
 ```

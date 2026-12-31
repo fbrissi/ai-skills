@@ -11,6 +11,7 @@ Finds the product's competitors from its niche, keeps a scored registry of them,
 | Profile | path | `docs/ai/social-content.md` |
 | Networks, content types, keywords and hashtags, look-back window, max items, output dir, language, inbox | `competitor_watch` in the profile Parameters | see the profile template |
 | Discovery (queries, description, audience terms, threshold, min sources, decay, weights), `allow`, `deny`, optional pinned `competitors` | `competitor_watch.discovery`, `allow`, `deny`, `competitors` | discovery on, no pins |
+| Memory and ranking (Drive folder, thresholds) | `social_memory` in the profile Parameters | off |
 
 ## Examples
 
@@ -28,8 +29,10 @@ Finds the product's competitors from its niche, keeps a scored registry of them,
 4. `build` computes formats, cadence, engagement averages, and ads per competitor, and rejects counter-angles whose claim is not allowed, that answer nothing collected, or that reuse five or more words of a competitor's text. It writes `<output_dir>/<date>/brief.{md,json}` and `<output_dir>/latest.{md,json}`, with the competitors discovery added and dropped.
 5. `overlap --brief latest.json --manifest <batch>` fails when a batch's copy reuses a competitor phrase; it runs next to `copy-guard`.
 
+With `social_memory` in the profile it also ranks the pieces: `rank` compares each one with the median of the same competitor, network, and format, corrected by age, and marks small samples. The analysis then classifies the pieces by the profile's `pains` and `story.structures` and describes the best ones, and the brief gives the week's patterns with evidence and how to adapt them, plus pains worth adding to the profile when an Allowed claim answers them. `social-memory.mjs record` and `rebuild` keep the week and rebuild the learnings the planner reads ([`social-memory.md`](../../shared/references/social-memory.md)).
+
 ## Side effects
 
-Writes the run folder, the `latest` brief, and `competitors.json` under `output_dir`. Reads public pages (home pages allowed by robots.txt, web search results) and official APIs; never posts, logs in, or scrapes social networks.
+Writes the run folder, the `latest` brief, and `competitors.json` under `output_dir`. Reads public pages (home pages allowed by robots.txt, web search results) and official APIs; never posts, logs in, or scrapes social networks. With `social_memory`, writes the memory files in that Drive folder.
 
 Part of the [social content flow](../social-content.md#competitor-watch).
