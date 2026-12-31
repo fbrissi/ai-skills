@@ -440,6 +440,20 @@ test("cli: off without the parameter; invalid input is 1 and bad usage 2", async
   for (const argv of [[], ["nope", "--profile", profile], ["config"], ["record", "--profile", profile, "--file"], ["experiments", "--profile", profile, "--manifest", "--now"]]) assert.equal((await run(argv)).code, 2);
 });
 
+test("a publication date outside four-digit years never reaches the learnings", async () => {
+  const dated = (published_at) => Array.from({ length: 15 }, (_, index) => ({ id: `instagram:d${index}`, account: "Acme", network: "instagram", format: "reel", published_at, measured_at: "2026-11-27T12:00:00Z", metrics: { likes: index < 6 ? 300 : 100 }, pain: index < 6 ? "month-end" : null, structure: null }));
+  for (const bad of ["0099-06-01T00:00:00Z", "1969-12-31T00:00:00Z", "+012026-06-01T00:00:00Z"]) {
+    const doc = weekly("2026-W48", dated(bad));
+    assert.match(weeklyErrors(doc).join(), /published_at must be a date from 1970 on, or null/, bad);
+    const learned = learn([doc], "2026-W48");
+    assert.deepEqual([learningsErrors(learned), learned.learnings], [[], []], bad);
+  }
+  const good = learningsDoc(learning("competitors", "pain", "month-end", "confirmed", 2));
+  const drive = fakeDrive({ "Acme/memory/competitors/2026-W48.json": weekly("2026-W48", dated("0099-06-01T00:00:00Z")), "Acme/memory/learnings.json": good });
+  const rebuilt = await run(["rebuild", "--profile", project().profile, "--week", "2026-W48"], drive);
+  assert.deepEqual([rebuilt.code, rebuilt.result.status, drive.json("Acme/memory/learnings.json")], [3, "incomplete", good]);
+});
+
 test("cli: rebuild never replaces good learnings while a weekly file is unreadable", async () => {
   const { profile, file } = project();
   const good = learningsDoc(learning("competitors", "pain", "month-end", "confirmed", 2));
@@ -511,14 +525,14 @@ test("cli: two files or two folders with one name are refused, on read and on wr
 test("a bad inbox entry never blocks the week: dates are normalized, and repeated or invalid items dropped with a warning", async () => {
   const data = collection();
   const inbox = (id, extra) => ({ ...data.items[0], id, source: "inbox", metrics: {}, ...extra });
-  data.items.push(inbox("inbox:1", { published_at: "semana passada" }), inbox("inbox:1", { url: "https://other.example" }), inbox("inbox:2", { format: 7 }), inbox("inbox:3", { published_at: "2026-11-25" }));
+  data.items.push(inbox("inbox:1", { published_at: "semana passada" }), inbox("inbox:1", { url: "https://other.example" }), inbox("inbox:2", { format: 7 }), inbox("inbox:3", { published_at: "2026-11-25" }), inbox("inbox:4", { published_at: "0099-06-01" }));
   const { root, profile, file } = project(params(MEMORY), { "items.json": data });
   const built = sink();
   assert.equal(await watchMain(["build", "--profile", profile, "--items", file("items.json"), "--out-dir", root, "--now", NOW.toISOString()], { out: built, root }), 0);
   const { memory, json: path } = JSON.parse(built.text());
   const doc = JSON.parse(readFileSync(memory, "utf8"));
   assert.deepEqual(weeklyErrors(doc), []);
-  assert.deepEqual(doc.items.slice(-2).map(({ id, published_at }) => [id, published_at]), [["inbox:1", null], ["inbox:3", "2026-11-25T00:00:00.000Z"]]);
+  assert.deepEqual(doc.items.slice(-3).map(({ id, published_at }) => [id, published_at]), [["inbox:1", null], ["inbox:3", "2026-11-25T00:00:00.000Z"], ["inbox:4", null]]);
   const warnings = JSON.parse(readFileSync(path, "utf8")).warnings.join("\n");
   for (const message of [/memory: inbox:1: published_at is not a date/, /memory: inbox:1: repeated id, left out/, /memory: inbox:2: left out \(format is required\)/]) assert.match(warnings, message);
   assert.match(readFileSync(join(root, "latest.md"), "utf8"), /memory: inbox:2/);

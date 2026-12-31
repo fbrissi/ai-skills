@@ -89,6 +89,12 @@ export function weekIndex(week) {
 /** ISO week of an instant in a time zone. */
 export const weekOf = (now, timeZone = "UTC") => isoWeek(new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(now));
 
+/** Time of a publication date, or NaN when it is no date or its year has no ISO week of four digits (a platform can send year 99). */
+export function postTime(date) {
+  const at = Date.parse(date ?? "");
+  return at >= 0 && at < Date.UTC(9999, 0, 1) ? at : NaN;
+}
+
 // ---------- ranking ----------
 
 export function median(values) {
@@ -111,7 +117,7 @@ export function rankItems(items, { weeks = Infinity } = {}) {
   const reasonOf = (item) => {
     if (!item.account) return "no account to compare with";
     if (!hasMetrics(item)) return "no metrics";
-    return Number.isFinite(Date.parse(item.published_at ?? "")) && Number.isFinite(Date.parse(item.measured_at ?? "")) ? null : "no publication date";
+    return Number.isFinite(postTime(item.published_at)) && Number.isFinite(Date.parse(item.measured_at ?? "")) ? null : "no publication date";
   };
   const groups = new Map();
   const entries = items.map((item) => {
@@ -145,7 +151,7 @@ export function itemProblems(item, kind) {
   if (!isObject(item)) return ["must be an object"];
   const errors = ["id", "network", "format", ...(kind === "competitors" ? ["account"] : [])].filter((key) => !isText(item[key])).map((key) => `${key} is required`);
   if (!Number.isFinite(Date.parse(item.measured_at ?? ""))) errors.push("measured_at must be a date");
-  if (item.published_at != null && !Number.isFinite(Date.parse(item.published_at))) errors.push("published_at must be a date or null");
+  if (item.published_at != null && !Number.isFinite(postTime(item.published_at))) errors.push("published_at must be a date from 1970 on, or null");
   if (!isObject(item.metrics) || Object.values(item.metrics).some((value) => value !== null && !(Number.isFinite(value) && value >= 0))) errors.push("metrics must be {<name>: <number 0 or more, or null>}");
   for (const key of LEARNING_TYPES) if (item[key] != null && !(typeof item[key] === "string" && KEBAB.test(item[key]))) errors.push(`${key} must be an id of the profile (at most 64 characters) or null`);
   if (item.reading_days != null && !(Number.isInteger(item.reading_days) && item.reading_days > 0)) errors.push("reading_days must be a whole number of days, 1 or more");
@@ -196,7 +202,7 @@ const statusOf = ({ sample, lift, last_confirmed: last }, week, config) => {
 
 /** Week an item was published; the week that recorded it when it has no date, or one after it. */
 function publishedWeek(item, recorded, timeZone) {
-  const at = Date.parse(item.published_at ?? "");
+  const at = postTime(item.published_at);
   const published = Number.isFinite(at) ? weekOf(new Date(at), timeZone) : recorded;
   return weekIndex(published) < weekIndex(recorded) ? published : recorded;
 }
@@ -459,6 +465,8 @@ export async function rebuild(store, { week, config, timeZone }) {
   if (!found) return { status: "missing", reason: "the memory has no weekly file yet" };
   if (damaged.length) return { status: "incomplete", reason: `learnings.json was not updated: ${damaged.length} weekly file(s) could not be used; fix or remove them`, warnings: [...damaged, ...warnings] };
   const doc = buildLearnings(files, { week, config, timeZone });
+  const invalid = learningsErrors(doc);
+  if (invalid.length) return { status: "incomplete", reason: "learnings.json was not updated: the learnings built from the weekly files are not valid", warnings: [...invalid, ...warnings] };
   const changed = await store.write("", "learnings.json", doc);
   const count = (status) => doc.learnings.filter((entry) => entry.status === status).length;
   return { status: written(changed), week, sources: doc.sources, confirmed: count("confirmed"), candidate: count("candidate"), expired: count("expired"), warnings };

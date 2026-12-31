@@ -14,7 +14,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSyn
 import { basename, dirname, extname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { allowedClaims, BRIEF_RULES, briefErrors, briefLimits, briefMarkdown, competitorPhrases, competitorStats, FIGURE, nameKey, NETWORKS, norm, overlaps, publishedBrief, rankPieces, SOURCES, topItems } from "./competitive-brief.mjs";
-import { ANATOMY_KEYS, itemProblems, MEMORY_SCHEMA, memoryConfig, rankItems, weekOf } from "./social-memory.mjs";
+import { ANATOMY_KEYS, itemProblems, MEMORY_SCHEMA, memoryConfig, postTime, rankItems, weekOf } from "./social-memory.mjs";
 import { storyProfile } from "./social-manifest.mjs";
 
 export { allowedClaims, briefMarkdown, competitorPhrases, NETWORKS, ngrams, norm, overlaps, SOURCES, topItems } from "./competitive-brief.mjs";
@@ -716,7 +716,7 @@ export function weeklyMemory(brief, timeZone) {
   const warnings = [];
   const items = new Map();
   for (const item of brief.competitors.flatMap((competitor) => competitor.observations)) {
-    const at = Date.parse(item.published_at ?? "");
+    const at = postTime(item.published_at);
     if (item.published_at != null && !Number.isFinite(at)) warnings.push(`memory: ${item.id}: published_at is not a date, recorded without one`);
     const entry = { id: item.id, account: item.competitor, network: item.network, format: item.format, url: item.url, published_at: Number.isFinite(at) ? new Date(at).toISOString() : null, measured_at: brief.window.until, metrics: item.metrics, pain: item.pain, structure: item.structure, anatomy: item.anatomy };
     const problems = itemProblems(entry, "competitors");
