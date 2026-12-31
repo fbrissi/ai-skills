@@ -535,6 +535,7 @@ export function validateManifest(manifest, { manifestDir = ".", checkFiles = tru
   const ids = new Map();
   for (const item of manifest.items) ids.set(item.id, (ids.get(item.id) ?? 0) + 1);
   for (const [id, count] of ids) if (count > 1) errors.push(`duplicate item id: ${id}`);
+  errors.push(...failedItemErrors(manifest));
   for (const item of manifest.items) errors.push(...itemRuleErrors(item, platform, { manifestDir, checkFiles, now, forPublish, language: manifest.language }));
   for (const item of manifest.items) {
     for (const story of item.with_stories ?? []) {
@@ -550,6 +551,19 @@ export function validateManifest(manifest, { manifestDir = ".", checkFiles = tru
   }
   if (forPublish) errors.push(...approvalErrors(manifest));
   return errors;
+}
+
+/** Result of the copy guard's gate, written next to the manifest. */
+export const GUARD_REPORT = "copy-guard.json";
+
+/**
+ * Items the copy guard rejected for good live in failed_items, never in items, so nothing that walks the items can
+ * approve or publish them. An id in both lists is refused. The messages do not start with the id: publishers drop
+ * `<id>: ...` errors of items they are not publishing.
+ */
+export function failedItemErrors(manifest) {
+  const ids = new Set((manifest.items ?? []).map((item) => item.id));
+  return (manifest.failed_items ?? []).filter((entry) => ids.has(entry.id)).map((entry) => `failed_items: ${entry.id} failed the copy guard and is also in items`);
 }
 
 /** Errors when the batch is not approved at its current revision. */
@@ -608,6 +622,9 @@ export function utmErrors(manifest, config) {
 
 export function approveManifest(manifest, { by, at = new Date() }) {
   if (!by) throw new ManifestError("approve needs --by <login>");
+  if (!manifest.items?.length) throw new ManifestError("the batch has no items to approve");
+  const errors = failedItemErrors(manifest);
+  if (errors.length) throw new ManifestError(errors.join("; "));
   manifest.approval = { status: "approved", by, at: at.toISOString(), revision: manifest.review?.revision ?? 1 };
   return manifest;
 }
@@ -668,6 +685,7 @@ export function itemFlags(argv, aliases = []) {
 /** The item named by --item, or an error when the batch has no such item. */
 export function findItem(manifest, id) {
   const item = manifest.items.find((entry) => entry.id === id);
+  if (!item && manifest.failed_items?.some((entry) => entry.id === id)) throw new ManifestError(`${id} failed the copy guard and is not part of batch ${manifest.batch_id}`);
   if (!item) throw new ManifestError(`unknown item: ${id} is not in batch ${manifest.batch_id}`);
   return item;
 }

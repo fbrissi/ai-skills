@@ -8,6 +8,7 @@ One `manifest.json` describes one batch for one platform. Content agents write i
 <batches-dir>/<platform>/<batch_id>/
   manifest.json
   media/            images and videos named in items[].media, thumbnails, caption files
+  copy-guard.json   result of the copy guard's gate (`status`, `failed_items` with reasons), for automation
   usage.jsonl       paid generation calls of this run (voice.mjs --usage); merged into `usage` on upload
   specs/            generation specs (cards JSON, video JSON) named in items[].spec
 ```
@@ -24,6 +25,7 @@ Every path in the manifest is relative to its directory and must stay inside it.
 | `publication_date` | first planned date (`YYYY-MM-DD`) |
 | `timezone`, `language` | IANA zone and `pt-BR`/`en`-style language of the copy |
 | `items` | the content, in publication order |
+| `failed_items` | optional: items the copy guard rejected after the last allowed correction, moved out of `items` by `copy-guard.mjs --gate`: `[{id, type, date, corrections, at, failures: [{where, rule, reason, excerpt}], attached_to, item}]` (`item` is the draft, `attached_to` the items whose `with_stories` named it). Listed in the review issue; never uploaded, approved, or published, and an id in both lists is refused |
 | `approval` | `{status: pending|approved|rejected, by, at, revision}`; only the approval step sets `approved` |
 | `review` | `{issue_number, issue_url, revision, drive_root_id, drive_run_folder, history[]}`; `drive_run_folder` is `{id, name, url}` of the batch's Drive run folder (`<root>/<Platform>/<YYYY-MM-DD HH-mm>`, the `created_at` time in `timezone`), written by the first `social-review` upload and reused by every later one (a same-minute folder of another batch gets a ` (2)` suffix) |
 | `usage` | ledger of paid generation calls (`{id, at, service, unit, quantity, revision, voice, spec, scene, item, detail}`), merged by `social-review` from `<batch-dir>/usage.jsonl` and tagged with the revision that spent it; feeds the generation-cost comment and the run README. Never AI harness tokens, subscriptions, or infrastructure |
@@ -77,7 +79,7 @@ The text a publisher sends is `composeText(item, platform)`: the caption (or des
 
 ## Lifecycle
 
-1. Agent (generate): `plan-slots.mjs --init` writes the skeleton; the agent fills items and media, runs the copy guard, `probe`, and `validate`.
+1. Agent (generate): `plan-slots.mjs --init` writes the skeleton; the agent fills items and media, runs the copy guard as a gate (`copy-guard.mjs --gate`: corrections in the same run, what still fails goes to `failed_items`), `probe`, and `validate`.
 2. `social-review`: uploads media to a new Drive run folder with a README, opens the issue with the marker. Adjust: `bump`, regenerate the changed items, upload again into the recorded run folder, update the issue body, comment.
 3. Approval (a deterministic workflow, on a `/aprove` comment): `review-batch.mjs approve --issue <n> --comment-id <id> --out manifest.json` checks the comment (writer, not a bot, newer than the last revision) and that the issue body is at the same revision, then stamps `approval` with that revision. Publishers refuse an approval whose revision differs from `review.revision`.
 4. Publishers: `validate --for-publish`, then publish and record `state`. Re-runs skip done items, retry `failed` ones, and skip `unknown` ones until a person checks the platform and passes `--retry <id>` (Facebook, YouTube). In manual mode (`platforms.<p>.publishing: "manual"`, read with `--profile`, or `--manual`) a publisher only checks the approval, takes the due items (`publish_at` passed, or `date` today or earlier in the batch time zone), writes `<batch-dir>/manual/<item-id>.json` and `.md` per item (`schema: social-manual-package/v1`: `text`, `reply`, `link`, `link_placement`, `utm`, `media[{path, file, drive_url, kind, alt}]`, `thumbnail`, `ai_label`, `publish_at`, `review_issue`), and records `manual`.
