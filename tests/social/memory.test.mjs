@@ -181,6 +181,13 @@ test("learnings: small samples are no evidence, a post measured twice counts onc
   assert.deepEqual(learn(grown, "2026-W48").learnings, [], "an account that grew is compared with its recent posts");
 });
 
+test("learnings: a later measurement without metrics keeps the earlier evidence and still completes the pain", () => {
+  const files = [weekly("2026-W47", [...crowd("2026-W47"), ...Array.from({ length: 5 }, (_, index) => entry(`w${index}`, "2026-W47", 300, { pain: "month-end" }))])];
+  const later = weekly("2026-W48", Array.from({ length: 5 }, (_, index) => entry(`w${index}`, "2026-W47", null, { measured_at: at("2026-W48", 4), structure: "problem-first" })));
+  assert.equal(learn(files, "2026-W48").learnings[0].status, "confirmed");
+  assert.deepEqual(learn([...files, later], "2026-W48").learnings.map(({ key, status, sample }) => [key, status, sample]), [["month-end", "confirmed", 5], ["problem-first", "confirmed", 5]]);
+});
+
 const learning = (source, type, key, status, lift, last = "2026-W48") => ({ id: `${source}:${type}:${key}`, source, type, key, status, sample: 6, lift, first_confirmed: "2026-W40", last_confirmed: last, evidence: ["instagram:1"] });
 const learningsDoc = (...learnings) => ({ schema_version: 1, week: "2026-W48", learnings });
 

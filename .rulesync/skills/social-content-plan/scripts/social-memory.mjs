@@ -37,6 +37,7 @@ export class MemoryError extends Error {}
 
 const isObject = (value) => Boolean(value) && typeof value === "object" && !Array.isArray(value);
 const isText = (value) => typeof value === "string" && Boolean(value.trim());
+const hasMetrics = (item) => Object.values(item.metrics ?? {}).some(Number.isFinite);
 const round = (value) => Math.round(value * 100) / 100;
 
 /** The profile's social_memory settings with defaults. enabled is false, and nothing else applies, without the key. */
@@ -95,7 +96,7 @@ export const ageShare = (days) => 1 - 2 ** (-Math.max(days, MIN_AGE_DAYS) / HALF
 export function rankItems(items, { weeks = Infinity } = {}) {
   const reasonOf = (item) => {
     if (!item.account) return "no account to compare with";
-    if (!Object.values(item.metrics ?? {}).some(Number.isFinite)) return "no metrics";
+    if (!hasMetrics(item)) return "no metrics";
     return Number.isFinite(Date.parse(item.published_at ?? "")) && Number.isFinite(Date.parse(item.measured_at ?? "")) ? null : "no publication date";
   };
   const groups = new Map();
@@ -179,7 +180,7 @@ const statusOf = ({ sample, lift, last_confirmed: last }, week, config) => {
 /**
  * The learnings of every weekly file up to `week`. For each pain and structure, per kind: the lift is the median lift
  * of its ranked items (small samples left out), and a week confirms it when that week's median is above 1. A pattern no
- * week confirmed is not a learning. An item measured in several weeks counts once, with its latest measurement.
+ * week confirmed is not a learning. An item measured in several weeks counts once, with its latest measurement that has a metric.
  */
 export function buildLearnings(files, { week, config, warnings = [] }) {
   const learnings = [];
@@ -189,7 +190,8 @@ export function buildLearnings(files, { week, config, warnings = [] }) {
     const latest = new Map();
     for (const file of weekly) for (const item of file.items) {
       const before = latest.get(item.id);
-      latest.set(item.id, { ...item, account: item.account ?? kind, pain: item.pain ?? before?.pain ?? null, structure: item.structure ?? before?.structure ?? null, week: file.week });
+      const measured = before && hasMetrics(before) && !hasMetrics(item) ? before : { ...item, account: item.account ?? kind, week: file.week };
+      latest.set(item.id, { ...measured, pain: item.pain ?? before?.pain ?? null, structure: item.structure ?? before?.structure ?? null });
     }
     const items = [...latest.values()].sort((a, b) => b.week.localeCompare(a.week) || a.id.localeCompare(b.id));
     const lifts = rankItems(items, { weeks: config.expire_weeks });

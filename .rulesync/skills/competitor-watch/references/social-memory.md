@@ -60,7 +60,7 @@ Exit codes: `0` for every status above, so a scheduled run reports it and goes o
 ```
 
 - `kind` is `competitors` or `own-results`. `id`, `network`, `format`, `measured_at`, and `metrics` are required; `account` too for competitors. Other properties are kept as they are.
-- `week` is the ISO week of the measurement. The same post may be in several weeks (measured again later); the learnings count it once, with its latest measurement.
+- `week` is the ISO week of the measurement. The same post may be in several weeks (measured again later); the learnings count it once, with its latest measurement that has a metric.
 - A metric the source does not return is absent or `null`, never `0`.
 - `pain` and `structure` are ids of the profile's `pains` and `story.structures`, or `null`.
 - For our own posts, use `<platform>:<manifest item id>` as `id`, the same id `experiments.json` uses.
