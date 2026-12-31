@@ -1,0 +1,406 @@
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { test } from "node:test";
+import { briefMarkdown, buildBrief, competitorPhrases, main as watchMain, overlaps, rankCollection, studyConfig, topItems, watchConfig, weeklyMemory } from "../../.rulesync/skills/competitor-watch/scripts/competitor-watch.mjs";
+import { main as planMain, planSlots, readLearnings, skeletonManifest } from "../../.rulesync/skills/social-content-plan/scripts/plan-slots.mjs";
+import { validateManifest } from "../../shared/scripts/social-manifest.mjs";
+import { activeLearnings, ageShare, buildLearnings, experimentsErrors, experimentsOf, isoWeek, learningsErrors, main, memoryConfig, median, mergeWeekly, rankItems, SMALL_SAMPLE, weekIndex, weeklyErrors, weekOf } from "../../shared/scripts/social-memory.mjs";
+import { json, sink, tempDir } from "./helpers.mjs";
+import { analysis, claims, collection, params, profileText } from "./memory-inputs.mjs";
+
+const NOW = new Date("2026-11-27T15:00:00Z");
+const MEMORY = { social_memory: { drive_folder: "Acme/memory" } };
+const CONFIG = memoryConfig(MEMORY);
+const ENV = { GOOGLE_DRIVE_CLIENT_ID: "id", GOOGLE_DRIVE_CLIENT_SECRET: "secret", GOOGLE_DRIVE_REFRESH_TOKEN: "SECRET-REFRESH" };
+const DAY = 86400000;
+const monday = (week) => (weekIndex(week) * 7 + 4) * DAY;
+const at = (week, day) => new Date(monday(week) + day * DAY).toISOString();
+const entry = (id, week, likes, extra = {}) => ({ id, account: "Acme", network: "instagram", format: "reel", url: null, published_at: at(week, 0), measured_at: at(week, 4), metrics: { likes }, pain: null, structure: null, anatomy: null, ...extra });
+const weekly = (week, items, kind = "competitors") => ({ schema_version: 1, kind, week, items });
+const learn = (files, week, config = CONFIG) => buildLearnings(files, { week, config });
+
+/** Google Drive in memory: folders and files by id, behind the same HTTP calls the helper makes. */
+function fakeDrive(files = {}) {
+  const nodes = new Map();
+  let next = 1;
+  const add = (node) => { const id = `n${next++}`; nodes.set(id, { id, ...node }); return id; };
+  const folder = (name, parent) => [...nodes.values()].find((node) => node.name === name && node.parent === parent)?.id ?? add({ name, parent, folder: true });
+  const put = (path, text) => { const parts = path.split("/"); const name = parts.pop(); return add({ name, parent: parts.reduce((parent, part) => folder(part, parent), "root"), text }); };
+  for (const [path, content] of Object.entries(files)) put(path, typeof content === "string" ? content : JSON.stringify(content));
+  const writes = [];
+  let pending = null;
+  const view = (node) => ({ id: node.id, name: node.name, mimeType: node.folder ? "application/vnd.google-apps.folder" : "application/json", md5Checksum: node.text === undefined ? undefined : createHash("md5").update(node.text).digest("hex") });
+  const fetchImpl = async (input, init = {}) => {
+    const url = new URL(String(input));
+    if (url.hostname === "oauth2.googleapis.com") return json({ access_token: "T" });
+    if (url.pathname.startsWith("/upload/")) {
+      const id = url.pathname.split("/files/")[1];
+      const body = JSON.parse(init.body);
+      pending = id ? { id } : { name: body.name, parent: body.parents[0] };
+      return new Response(null, { status: 200, headers: { location: "https://upload.example/session" } });
+    }
+    if (url.hostname === "upload.example") {
+      const text = Buffer.from(init.body).toString("utf8");
+      const id = pending.id ?? add({ name: pending.name, parent: pending.parent });
+      nodes.get(id).text = text;
+      writes.push(nodes.get(id).name);
+      return json(view(nodes.get(id)));
+    }
+    if (init.method === "POST") {
+      const body = JSON.parse(init.body);
+      return json(view(nodes.get(add({ name: body.name, parent: body.parents[0], folder: true }))));
+    }
+    if (url.searchParams.get("alt") === "media") return new Response(nodes.get(url.pathname.split("/").pop()).text);
+    const query = url.searchParams.get("q");
+    const parent = /'([^']+)' in parents/.exec(query)[1];
+    const name = /name = '([^']+)'/.exec(query)?.[1];
+    return json({ files: [...nodes.values()].filter((node) => node.parent === parent && (!name || node.name === name) && (!query.includes("mimeType") || node.folder)).map(view) });
+  };
+  const text = (path) => path.split("/").reduce((node, name) => node && [...nodes.values()].find((entry) => entry.name === name && entry.parent === node.id), { id: "root" })?.text;
+  return { fetchImpl, writes, put, text, json: (path) => JSON.parse(text(path)), size: () => nodes.size };
+}
+
+async function run(argv, { fetchImpl = async () => { throw new Error("no request expected"); }, env = ENV } = {}) {
+  const out = sink();
+  const err = sink();
+  const code = await main(argv, { out, err, env, fetchImpl });
+  return { code, result: out.text() ? JSON.parse(out.text()) : null, err: err.text() };
+}
+
+const project = (config = params(MEMORY), files = {}) => {
+  const root = tempDir({ "p.md": profileText(config), ...Object.fromEntries(Object.entries(files).map(([name, content]) => [name, typeof content === "string" ? content : JSON.stringify(content)])) });
+  return { root, profile: join(root, "p.md"), file: (name) => join(root, name) };
+};
+
+test("a profile without social_memory gets the same brief, plan, and manifest as before the memory existed", async () => {
+  const before = JSON.parse(readFileSync(new URL("./fixtures/without-memory.json", import.meta.url), "utf8"));
+  const brief = buildBrief(collection(), analysis(), { config: watchConfig(params()), claims, now: NOW, ranking: studyConfig(params()) });
+  assert.deepEqual(JSON.parse(JSON.stringify(brief)), before.brief);
+  assert.equal(briefMarkdown(brief), before.markdown);
+  const plan = planSlots(params(), "facebook", { now: NOW });
+  assert.deepEqual(JSON.parse(JSON.stringify(plan)), before.plan);
+  assert.deepEqual(JSON.parse(JSON.stringify(skeletonManifest(plan, { now: NOW }))), before.manifest);
+
+  const { root, profile, file } = project(params(), { "items.json": collection(), "analysis.json": analysis() });
+  const out = sink();
+  assert.equal(await watchMain(["build", "--profile", profile, "--items", file("items.json"), "--analysis", file("analysis.json"), "--out-dir", root, "--now", NOW.toISOString()], { out, root }), 0);
+  assert.deepEqual(Object.keys(JSON.parse(out.text())), ["json", "markdown", "latest_json", "latest_markdown", "status", "counter_angles", "rejected_angles"]);
+  assert.equal(existsSync(join(root, "2026-11-27/memory.json")), false);
+  const ranked = sink();
+  assert.equal(await watchMain(["rank", "--profile", profile, "--items", file("items.json")], { out: ranked, root }), 0);
+  assert.equal(JSON.parse(ranked.text()).enabled, false);
+});
+
+test("social_memory: defaults, and every error at once", () => {
+  assert.deepEqual(CONFIG, { enabled: true, drive_folder: "Acme/memory", confirm_items: 5, expire_weeks: 8, explore_share: 0.3 });
+  assert.equal(memoryConfig({}).enabled, false);
+  assert.equal(memoryConfig(null).enabled, false);
+  assert.throws(() => memoryConfig({ social_memory: "x" }), /must be \{drive_folder/);
+  assert.throws(() => memoryConfig({ social_memory: { drive_folder: "/", confirm_items: 0, expire_weeks: 1.5, explore_share: 2, other: 1 } }), (error) => [/drive_folder is required/, /confirm_items must be/, /expire_weeks must be/, /explore_share must be/, /unknown property other/].every((pattern) => pattern.test(error.message)));
+});
+
+test("ISO weeks across years, and in the profile's time zone", () => {
+  assert.equal(isoWeek("2026-11-27"), "2026-W48");
+  assert.equal(isoWeek("2027-01-01"), "2026-W53");
+  assert.equal(isoWeek("2027-01-04"), "2027-W01");
+  assert.equal(weekIndex("2027-W01") - weekIndex("2026-W53"), 1);
+  for (const bad of ["2027-W53", "2026-W00", "2026-48", null]) assert.equal(weekIndex(bad), null);
+  assert.equal(weekOf(new Date("2026-11-30T01:00:00Z"), "America/Sao_Paulo"), "2026-W48");
+  assert.equal(weekOf(new Date("2026-11-30T01:00:00Z")), "2026-W49");
+});
+
+test("ranking: same account, network, and format; age corrected; small samples marked; no metrics is not zero", () => {
+  const week = "2026-W48";
+  const group = [100, 100, 100, 100, 300].map((likes, index) => entry(`r${index}`, week, likes));
+  const ranks = rankItems([...group, entry("other-format", week, 5, { format: "carousel" }), entry("other-account", week, 5, { account: "Bolt" }), entry("none", week, 0, { metrics: {} }), entry("null", week, 0, { metrics: { likes: null } }), entry("undated", week, 9, { published_at: null }), entry("keyword", week, 9, { account: null })]);
+  assert.deepEqual(ranks[4], { id: "r4", lift: 3, sample: 5, small_sample: false, metrics: ["likes"] });
+  assert.equal(ranks[0].lift, 1);
+  assert.deepEqual(ranks.slice(5, 7).map(({ lift, sample, small_sample }) => [lift, sample, small_sample]), [[1, 1, true], [1, 1, true]]);
+  assert.deepEqual(ranks.slice(7).map(({ lift, reason }) => [lift, reason]), [[null, "no metrics"], [null, "no metrics"], [null, "no publication date"], [null, "no account to compare with"]]);
+
+  const old = entry("old", week, 100, { published_at: at(week, -26) });
+  const fresh = entry("fresh", week, 100 * ageShare(2) / ageShare(30), { published_at: at(week, 2) });
+  assert.deepEqual(rankItems([old, fresh]).map(({ lift }) => lift), [1, 1]);
+  assert.equal(ageShare(0), ageShare(1));
+
+  const views = [...group.map((item) => ({ ...item, metrics: { likes: item.metrics.likes } })), entry("viral", week, 100, { metrics: { likes: 100, views: 90000 } })];
+  assert.deepEqual(rankItems(views)[5].metrics, ["likes"], "a metric only one item has does not dilute the comparison");
+  assert.equal(rankItems([entry("a", week, 0), entry("b", week, 0)])[0].reason, "the median of its group is zero");
+  assert.equal(median([4, 1, 3, 2]), 2.5);
+});
+
+test("weekly files are append-only, and a re-run of the same week changes nothing", () => {
+  const first = weekly("2026-W48", [entry("a", "2026-W48", 10), entry("b", "2026-W48", 20, { pain: "month-end" })]);
+  assert.deepEqual(mergeWeekly(null, first), { doc: first, added: 2, completed: 0 });
+  assert.deepEqual(mergeWeekly(first, first), { doc: first, added: 0, completed: 0 });
+  const rerun = weekly("2026-W48", [entry("a", "2026-W48", 999, { pain: "wrong-tax", anatomy: { offer: "x" } }), entry("b", "2026-W48", 999, { pain: "wrong-tax" }), entry("c", "2026-W48", 5)]);
+  const merged = mergeWeekly(first, rerun);
+  assert.deepEqual([merged.added, merged.completed], [1, 1]);
+  assert.deepEqual(merged.doc.items.map(({ id, metrics, pain }) => [id, metrics.likes, pain]), [["a", 10, "wrong-tax"], ["b", 20, "month-end"], ["c", 5, null]]);
+  assert.deepEqual(mergeWeekly(merged.doc, rerun).doc, merged.doc);
+});
+
+test("weekly files are validated", () => {
+  assert.deepEqual(weeklyErrors(weekly("2026-W48", [entry("a", "2026-W48", 1), entry("n", "2026-W48", 1, { metrics: { likes: null }, theme: "kept" })])), []);
+  assert.deepEqual(weeklyErrors(weekly("2026-W48", [entry("a", "2026-W48", 1, { account: null })], "own-results")), []);
+  assert.match(weeklyErrors(null)[0], /must be/);
+  assert.match(weeklyErrors({ schema_version: 2 })[0], /schema_version must be 1 \(got 2\)/);
+  assert.match(weeklyErrors({ schema_version: 1, kind: "x", week: "48" }).join("\n"), /kind must be[\s\S]*ISO week[\s\S]*items must be a list/);
+  const bad = weeklyErrors(weekly("2026-W48", ["x", { id: "a" }, entry("b", "2026-W48", -1, { account: null, published_at: "soon", pain: "Not An Id", structure: 3, anatomy: "text" }), entry("b", "2026-W48", 1)])).join("\n");
+  for (const message of [/items\[0\]: must be an object/, /\(a\): network is required/, /\(a\): measured_at/, /\(a\): metrics/, /\(b\): account is required/, /published_at/, /pain must be/, /structure must be/, /anatomy must be/, /metrics must be/, /repeated ids/]) assert.match(bad, message);
+});
+
+const crowd = (week, extra = {}) => Array.from({ length: SMALL_SAMPLE }, (_, index) => entry(`${week}-base-${index}`, week, 100, extra));
+
+test("learnings: candidate, confirmed at 5 items, expired after 8 weeks, with evidence, rebuilt the same way", () => {
+  const winners = (week, count, extra = {}) => Array.from({ length: count }, (_, index) => entry(`${week}-win-${index}`, week, 200, { pain: "month-end", ...extra }));
+  const files = [weekly("2026-W40", [...crowd("2026-W40"), ...winners("2026-W40", 3)]), weekly("2026-W42", [...crowd("2026-W42", { structure: "question-answer" }), ...winners("2026-W42", 2)])];
+  const [candidate] = learn(files.slice(0, 1), "2026-W40").learnings;
+  assert.deepEqual(candidate, { id: "competitors:pain:month-end", source: "competitors", type: "pain", key: "month-end", status: "candidate", sample: 3, lift: 2, first_confirmed: "2026-W40", last_confirmed: "2026-W40", evidence: ["2026-W40-win-0", "2026-W40-win-1", "2026-W40-win-2"] });
+  const doc = learn(files, "2026-W42");
+  assert.deepEqual(doc, learn([...files].reverse(), "2026-W42"));
+  assert.deepEqual(learningsErrors(doc), []);
+  assert.deepEqual(doc.learnings.map(({ id, status, sample, first_confirmed, last_confirmed }) => [id, status, sample, first_confirmed, last_confirmed]), [["competitors:pain:month-end", "confirmed", 5, "2026-W40", "2026-W42"]], "a structure at the median is not a learning");
+  assert.equal(learn(files, "2026-W49").learnings[0].status, "confirmed");
+  assert.equal(learn(files, "2026-W50").learnings[0].status, "expired");
+  assert.equal(learn(files, "2026-W42", { ...CONFIG, confirm_items: 6 }).learnings[0].status, "candidate");
+  assert.equal(learn(files, "2026-W45", { ...CONFIG, expire_weeks: 3 }).learnings[0].status, "expired");
+  assert.equal(learn(files, "2026-W41").learnings[0].status, "candidate", "later weeks are not read");
+});
+
+test("learnings: small samples are no evidence, a post measured twice counts once, and sources stay apart", () => {
+  assert.deepEqual(learn([weekly("2026-W48", [entry("a", "2026-W48", 1), entry("b", "2026-W48", 900, { pain: "month-end" })])], "2026-W48").learnings, []);
+  const again = [weekly("2026-W47", [...crowd("2026-W47"), entry("w", "2026-W47", 300, { pain: "month-end" })]), weekly("2026-W48", [entry("w", "2026-W47", 400, { measured_at: at("2026-W48", 4) })])];
+  const [learning] = learn(again, "2026-W48").learnings;
+  assert.deepEqual([learning.sample, learning.key, learning.last_confirmed], [1, "month-end", "2026-W48"]);
+  const own = weekly("2026-W48", [...crowd("2026-W48", { account: undefined }), entry("facebook:1", "2026-W48", 300, { account: undefined, structure: "problem-first" })], "own-results");
+  assert.deepEqual(learn([...again, own], "2026-W48").learnings.map(({ id, source }) => [id, source]), [["competitors:pain:month-end", "competitors"], ["own-results:structure:problem-first", "own-results"]]);
+  const grown = [weekly("2026-W10", crowd("2026-W10")), weekly("2026-W48", crowd("2026-W48").map((item) => ({ ...item, metrics: { likes: 1000 }, pain: "month-end" })))];
+  assert.deepEqual(learn(grown, "2026-W48").learnings, [], "an account that grew is compared with its recent posts");
+});
+
+const learning = (source, type, key, status, lift, last = "2026-W48") => ({ id: `${source}:${type}:${key}`, source, type, key, status, sample: 6, lift, first_confirmed: "2026-W40", last_confirmed: last, evidence: ["instagram:1"] });
+const learningsDoc = (...learnings) => ({ schema_version: 1, week: "2026-W48", learnings });
+
+test("active learnings: expiry at the planned week, confirmed first, then own results", () => {
+  const options = { week: "2026-W49", config: CONFIG };
+  assert.equal(activeLearnings(null, options), null);
+  assert.equal(activeLearnings(learningsDoc(learning("competitors", "pain", "a", "expired", 2), learning("competitors", "pain", "b", "confirmed", 2, "2026-W41")), options), null);
+  const active = activeLearnings(learningsDoc(learning("competitors", "pain", "a", "confirmed", 3), learning("own-results", "pain", "a", "confirmed", 1.2), learning("own-results", "pain", "b", "candidate", 4), learning("competitors", "pain", "b", "confirmed", 1.1)), options);
+  assert.deepEqual([...active.pain.values()].map(({ id }) => id), ["own-results:pain:a", "competitors:pain:b"]);
+  assert.match(learningsErrors(null)[0], /must be/);
+  assert.match(learningsErrors({ schema_version: 9, learnings: [] })[0], /schema_version/);
+  assert.match(learningsErrors(learningsDoc({ ...learning("competitors", "claim", "a", "confirmed", 2) }))[0], /type \(pain, structure\)/);
+});
+
+const DOC = learningsDoc(learning("competitors", "pain", "lost-files", "confirmed", 1.8), learning("competitors", "pain", "slow-support", "candidate", 2.5), learning("own-results", "structure", "question-answer", "confirmed", 3));
+const planWith = (learnings, options = {}, config = params(MEMORY)) => planSlots(config, "facebook", { now: NOW, learnings, ...options });
+
+test("performance order: confirmed learnings lead, 30% of the slots try new ideas, and the choice is recorded", () => {
+  const plan = planWith(DOC);
+  assert.deepEqual(plan, planWith(DOC));
+  assert.deepEqual(plan.slots.map(({ pain, structure, selection }) => [pain, structure, selection]), [["lost-files", "question-answer", "learned"], ["slow-support", "problem-first", "explore"], ["month-end", "question-answer", "learned"], ["wrong-tax", "question-answer", "learned"], ["lost-files", "problem-first", "explore"]]);
+  assert.deepEqual(plan.slots[1].learnings, ["competitors:pain:slow-support"]);
+  assert.equal(plan.story.selection.order, "performance");
+  assert.equal(plan.story.selection.explore_share, 0.3);
+  assert.equal(plan.story.learnings.length, 3);
+  assert.doesNotMatch(plan.warnings.join("\n"), /using "priority"/);
+  const count = (list, name) => list.slots.filter(({ structure }) => structure === name).length;
+  assert.ok(count(plan, "question-answer") > count(planWith(null), "question-answer"));
+  const manifest = skeletonManifest(plan, { now: NOW });
+  assert.deepEqual(manifest.items.map(({ selection }) => selection), plan.slots.map(({ selection }) => selection));
+  assert.ok(validateManifest(manifest, { manifestDir: ".", now: NOW }).every((error) => !error.startsWith("$")));
+  assert.deepEqual(experimentsOf(manifest)[0], { id: `facebook:${manifest.items[1].id}`, batch_id: manifest.batch_id, platform: "facebook", date: "2026-12-01", pain: "slow-support", strength: "export", structure: "problem-first" });
+});
+
+test("performance order: the share carries over between batches, can be off, and says when nothing is new", () => {
+  const one = (previous) => planWith(DOC, { days: 1, previous }).slots[0].selection;
+  assert.equal(one([]), "learned");
+  assert.equal(one([{ items: [{ selection: "learned" }] }]), "explore");
+  assert.equal(one([{ approval: { status: "rejected" }, items: [{ selection: "learned" }] }]), "learned");
+  assert.ok(planWith(DOC, {}, params({ social_memory: { drive_folder: "m", explore_share: 0 } })).slots.every(({ selection }) => selection !== "explore"));
+  const known = learningsDoc(...["month-end", "wrong-tax", "lost-files", "slow-support"].map((key) => learning("competitors", "pain", key, "confirmed", 2)), ...["problem-first", "question-answer"].map((key) => learning("competitors", "structure", key, "confirmed", 2)));
+  const full = planWith(known);
+  assert.ok(full.slots.every(({ selection }) => selection === "learned"));
+  assert.match(full.warnings.join("\n"), /no new idea left to try/);
+  const onlyCandidates = planWith(learningsDoc(learning("competitors", "pain", "slow-support", "candidate", 2)));
+  assert.deepEqual(onlyCandidates.slots.slice(0, 2).map(({ pain, selection }) => [pain, selection]), [["month-end", "priority"], ["slow-support", "explore"]]);
+});
+
+test("learnings steer nothing with another order, unknown ids, or none active", () => {
+  const priority = params({ ...MEMORY, story: { ...params().story, selection: { order: "priority" } } });
+  assert.deepEqual(planWith(DOC, {}, priority), planWith(null, {}, priority));
+  assert.deepEqual(planWith(learningsDoc()), planWith(null));
+  const unknown = planWith(learningsDoc(learning("competitors", "pain", "gone", "confirmed", 9)));
+  assert.ok(unknown.slots.every(({ pain }) => pain !== "gone"));
+});
+
+test("the plan goes on, with a warning, when the learnings are missing or unreadable", () => {
+  const { profile, file } = project(params(MEMORY), { "bad.json": "{", "old.json": { schema_version: 0, learnings: [] }, "good.json": DOC });
+  const plan = (name) => {
+    const out = sink();
+    assert.equal(planMain(["--profile", profile, "--platform", "facebook", "--now", NOW.toISOString(), "--learnings", file(name)], { out }), 0);
+    return JSON.parse(out.text());
+  };
+  for (const name of ["none.json", "bad.json", "old.json"]) {
+    const result = plan(name);
+    assert.match(result.warnings[0], /^planned without learnings/);
+    assert.deepEqual(result.slots, planWith(null).slots);
+  }
+  assert.equal(plan("good.json").slots[0].selection, "learned");
+  assert.deepEqual(readLearnings(file("good.json"), []), DOC);
+});
+
+const ranking = studyConfig(params(MEMORY));
+const build = (change = (value) => value, extra = {}) => buildBrief(collection(), change(analysis()), { config: watchConfig(params(MEMORY)), claims, now: NOW, ranking, ...extra });
+
+test("brief: ranked pieces with their pain, structure, and anatomy; patterns and suggested pains with evidence", () => {
+  const brief = build();
+  assert.deepEqual(brief.top_items, ["instagram:d"]);
+  const observed = Object.fromEntries(brief.competitors[0].observations.map((item) => [item.id, item]));
+  assert.deepEqual(observed["instagram:d"].ranking, { lift: 3, sample: 5, small_sample: false, metrics: ["likes", "comments"] });
+  assert.equal(observed["instagram:d"].pain, "month-end");
+  assert.equal(observed["instagram:d"].structure, "problem-first");
+  assert.deepEqual(Object.keys(observed["instagram:d"].anatomy), ["hook_type", "pain", "turn", "demonstration", "call_to_action", "length"]);
+  assert.deepEqual(observed["instagram:f"].ranking, { lift: null, reason: "no metrics" });
+  assert.equal(brief.unattributed[0].ranking.reason, "no account to compare with");
+  assert.deepEqual(brief.patterns, [{ id: "p-1", pattern: "abre com a cobrança de outra pessoa", adapt: "abrir com o cliente cobrando a nota", claim: claims[0], evidence: [{ item: "instagram:d", lift: 3, sample: 5, small_sample: false, metrics: ["likes", "comments"] }] }]);
+  assert.equal(brief.pain_suggestions[0].claim, claims[0]);
+  assert.deepEqual([...brief.rejected_patterns, ...brief.rejected_pain_suggestions, ...brief.warnings], []);
+  const md = briefMarkdown(brief);
+  for (const message of [/## Peças acima da mediana/, /\| `instagram:d` \| 3x, n=5 \| month-end \| problem-first: hook type: pergunta/, /## Padrões da semana/, /Como adaptar: abrir com/, /Evidência: `instagram:d` \(3x, n=5\)/, /## Dores sugeridas para o perfil/]) assert.match(md, message);
+  const small = { ...collection(), items: collection().items.slice(2, 5) };
+  assert.match(briefMarkdown(buildBrief(small, analysis(), { config: { ...watchConfig(params(MEMORY)), language: "en" }, claims, now: NOW, ranking })), /## Pieces above the median[\s\S]*n=3, small sample/);
+  assert.deepEqual(build(() => null).warnings, []);
+});
+
+test("brief: patterns and pains without good results, an allowed claim, or their own words are rejected", () => {
+  const phrase = "Seu contador pediu as notas de novembro e agora";
+  const brief = build((base) => ({
+    ...base,
+    patterns: [{ evidence: ["instagram:a", "nope:1"] }, { id: "p-claim", pattern: "x", adapt: "y", evidence: ["instagram:d"], claim: "Economiza 10 horas" }, { id: "p-copy", pattern: phrase, adapt: phrase, evidence: ["instagram:d"] }, { id: "p-none", pattern: "x", adapt: "y" }],
+    pain_suggestions: [{ evidence: ["instagram:f"] }, { statement: "Pain month-end", evidence: ["instagram:d"], claim: claims[0] }, { statement: phrase, evidence: ["instagram:d"], claim: claims[0] }],
+  }));
+  assert.deepEqual([brief.patterns, brief.pain_suggestions], [[], []]);
+  const reasons = Object.fromEntries(brief.rejected_patterns.map((entry) => [entry.id, entry.reasons.join("; ")]));
+  assert.match(reasons["p-1"], /unknown items nope:1; no evidence item is above its median; no pattern; no adapt/);
+  assert.match(reasons["p-claim"], /not an Allowed claim/);
+  assert.match(reasons["p-copy"], /reuses competitor phrase/);
+  assert.match(reasons["p-none"], /no evidence item/);
+  const pains = brief.rejected_pain_suggestions.map((entry) => entry.reasons.join("; "));
+  assert.match(pains[0], /no evidence item is above its median; no statement; claim "" is not an Allowed claim/);
+  assert.match(pains[1], /already lists this pain/);
+  assert.match(pains[2], /reuses competitor phrase/);
+  assert.match(briefMarkdown(brief), /## Padrões e dores rejeitados[\s\S]*`p-claim`: claim/);
+});
+
+test("brief: the analysis is told what it did not classify or describe, and never stores the competitor's words", () => {
+  const brief = build((base) => ({ items: { "instagram:a": { hook: "x" }, "instagram:d": { ...base.items["instagram:d"], pain: "gone", anatomy: { turn: "seu contador pediu as notas de novembro", offer: null } } } }));
+  const warnings = brief.warnings.join("\n");
+  for (const message of [/instagram:a: no pain; use an id of the profile, or null/, /instagram:a: no structure/, /instagram:d: unknown pain "gone", ignored/, /anatomy\.turn: repeats the competitor's words, dropped/, /instagram:d: top piece without anatomy\.hook_type, pain, demonstration, call_to_action, length/]) assert.match(warnings, message);
+  assert.equal(brief.competitors[0].observations.find(({ id }) => id === "instagram:d").anatomy, null);
+});
+
+test("the overlap check also covers what the brief says of a piece's structure", () => {
+  const brief = build((base) => { base.items["instagram:d"].anatomy.demonstration = "gravação da tela com a lista de notas"; return base; });
+  assert.deepEqual(overlaps(competitorPhrases(brief), [{ where: "i.caption", text: "Uma gravação da tela com a lista pronta" }]).map(({ phrase }) => phrase), ["gravacao da tela com a", "da tela com a lista"]);
+});
+
+test("the weekly file has links, counts, and our words only, and passes validation", () => {
+  const doc = weeklyMemory(build(), "America/Sao_Paulo");
+  assert.deepEqual(weeklyErrors(doc), []);
+  assert.deepEqual([doc.kind, doc.week, doc.items.length], ["competitors", "2026-W48", 6]);
+  assert.doesNotMatch(JSON.stringify(doc), /excerpt|Trecho|title|screenshot/);
+  assert.deepEqual(topItems(rankCollection(collection())), ["instagram:d"]);
+});
+
+test("cli: a week goes from the brief to the learnings; re-runs write nothing", async () => {
+  const { root, profile, file } = project(params(MEMORY), { "items.json": collection(), "analysis.json": analysis() });
+  const ranked = sink();
+  assert.equal(await watchMain(["rank", "--profile", profile, "--items", file("items.json")], { out: ranked, root }), 0);
+  assert.deepEqual(JSON.parse(ranked.text()).top.map(({ id }) => id), ["instagram:d"]);
+  const settings = sink();
+  assert.equal(await watchMain(["config", "--profile", profile], { out: settings, root }), 0);
+  assert.equal(JSON.parse(settings.text()).social_memory.expire_weeks, 8);
+  const built = sink();
+  assert.equal(await watchMain(["build", "--profile", profile, "--items", file("items.json"), "--analysis", file("analysis.json"), "--out-dir", root, "--now", NOW.toISOString()], { out: built, root }), 0);
+  const { memory, patterns } = JSON.parse(built.text());
+  assert.equal(patterns, 1);
+
+  const drive = fakeDrive();
+  const missing = await run(["learnings", "--profile", profile, "--out", file("learnings.json")], drive);
+  assert.deepEqual([missing.code, missing.result.status], [0, "missing"]);
+  assert.equal((await run(["rebuild", "--profile", profile], drive)).result.status, "missing");
+  assert.equal(drive.size(), 0, "reading creates no folder");
+
+  assert.deepEqual((await run(["record", "--profile", profile, "--file", memory], drive)).result, { command: "record", status: "ok", file: "competitors/2026-W48.json", items: 6, added: 6, completed: 0 });
+  assert.equal((await run(["record", "--profile", profile, "--file", memory], drive)).result.status, "unchanged");
+  const rebuilt = await run(["rebuild", "--profile", profile, "--now", NOW.toISOString()], drive);
+  assert.deepEqual([rebuilt.result.status, rebuilt.result.week, rebuilt.result.candidate], ["ok", "2026-W48", 2]);
+  assert.equal((await run(["rebuild", "--profile", profile, "--week", "2026-W48"], drive)).result.status, "unchanged");
+  assert.deepEqual(drive.writes, ["2026-W48.json", "learnings.json"]);
+
+  const read = await run(["learnings", "--profile", profile, "--out", file("out/learnings.json")], drive);
+  assert.deepEqual([read.result.status, read.result.count], ["ok", 2]);
+  assert.deepEqual(JSON.parse(readFileSync(file("out/learnings.json"), "utf8")), drive.json("Acme/memory/learnings.json"));
+  assert.equal((await run(["learnings", "--profile", profile], drive)).result.learnings.learnings.length, 2);
+});
+
+test("cli: experiments are recorded once", async () => {
+  const manifest = { platform: "facebook", batch_id: "b", items: [{ id: "new", date: "2026-12-01", pain: "month-end", selection: "explore" }, { id: "known", date: "2026-12-02", selection: "learned" }] };
+  const { profile, file } = project(params(MEMORY), { "m.json": manifest, "none.json": { platform: "facebook", items: [] }, "bad.json": {} });
+  const drive = fakeDrive();
+  const record = (name) => run(["experiments", "--profile", profile, "--manifest", file(name)], drive);
+  assert.deepEqual((await record("m.json")).result, { command: "experiments", status: "ok", added: 1 });
+  assert.equal((await record("m.json")).result.status, "unchanged");
+  assert.equal((await record("none.json")).result.status, "unchanged");
+  assert.equal((await record("bad.json")).code, 1);
+  const doc = drive.json("Acme/memory/experiments.json");
+  assert.deepEqual(experimentsErrors(doc), []);
+  assert.deepEqual(doc.experiments.map(({ id }) => id), ["facebook:new"]);
+  assert.match(experimentsErrors({ experiments: [{}] })[0], /must be/);
+  assert.match(experimentsErrors({ experiments: [] })[0], /schema_version/);
+});
+
+test("cli: an unreadable memory is reported with exit 0 and never overwritten", async () => {
+  const week = weekly("2026-W48", [entry("a", "2026-W48", 1)]);
+  const { profile, file } = project(params(MEMORY), { "w.json": week, "stale.json": "{}" });
+  const broken = fakeDrive({ "Acme/memory/competitors/2026-W48.json": "{ half", "Acme/memory/competitors/2026-W47.json": weekly("2026-W47", [entry("b", "2026-W47", 1)]), "Acme/memory/competitors/2026-W46.json": week, "Acme/memory/competitors/notes.json": "x", "Acme/memory/learnings.json": "nope" });
+  const recorded = await run(["record", "--profile", profile, "--file", file("w.json")], broken);
+  assert.deepEqual([recorded.code, recorded.result.status], [0, "unavailable"]);
+  assert.match(recorded.result.reason, /not updated: competitors\/2026-W48\.json: invalid JSON/);
+  assert.equal(broken.text("Acme/memory/competitors/2026-W48.json"), "{ half");
+  const read = await run(["learnings", "--profile", profile, "--out", file("stale.json")], broken);
+  assert.deepEqual([read.code, read.result.status], [0, "unavailable"]);
+  assert.equal(existsSync(file("stale.json")), false, "older learnings do not pass for the current ones");
+  const rebuilt = await run(["rebuild", "--profile", profile, "--week", "2026-W48"], broken);
+  assert.equal(rebuilt.result.sources.competitors.weeks, 1);
+  assert.match(rebuilt.result.warnings.join("\n"), /2026-W46\.json: holds competitors of 2026-W48[\s\S]*2026-W48\.json: invalid JSON/);
+
+  const twice = fakeDrive({ "Acme/memory/competitors/2026-W48.json": week });
+  twice.put("Acme/memory/competitors/2026-W48.json", "{}");
+  assert.match((await run(["record", "--profile", profile, "--file", file("w.json")], twice)).result.reason, /2 files with this name/);
+
+  const noKeys = await run(["rebuild", "--profile", profile], { env: {} });
+  assert.deepEqual([noKeys.code, noKeys.result.status], [0, "unavailable"]);
+  assert.match(noKeys.result.reason, /GOOGLE_DRIVE_REFRESH_TOKEN/);
+  const denied = await run(["learnings", "--profile", profile], { fetchImpl: async () => json({ error: "invalid_grant" }, 400) });
+  assert.deepEqual([denied.code, denied.result.status], [0, "unavailable"]);
+  assert.doesNotMatch(JSON.stringify(denied), /SECRET-REFRESH/);
+});
+
+test("cli: off without the parameter; invalid input is 1 and bad usage 2", async () => {
+  const off = project(params(), { "w.json": weekly("2026-W48", []) });
+  for (const argv of [["config"], ["learnings"], ["rebuild"], ["record", "--file", off.file("w.json")]]) assert.deepEqual(await run([argv[0], "--profile", off.profile, ...argv.slice(1)]).then(({ code, result }) => [code, result.status]), [0, "disabled"]);
+  const { profile, file } = project(params(MEMORY));
+  assert.equal((await run(["config", "--profile", profile])).result.config.confirm_items, 5);
+  writeFileSync(file("bad.json"), JSON.stringify(weekly("48", [])));
+  for (const argv of [["record", "--profile", profile, "--file", file("bad.json")], ["record", "--profile", profile, "--file", file("gone.json")], ["rebuild", "--profile", profile, "--week", "48"], ["rebuild", "--profile", profile, "--now", "soon"], ["config", "--profile", file("gone.md")], ["config", "--profile", project(params({ social_memory: {} })).profile]]) {
+    const { code, err, result } = await run(argv);
+    assert.deepEqual([code, result], [1, null], argv.join(" "));
+    assert.ok(err);
+  }
+  for (const argv of [[], ["nope", "--profile", profile], ["config"], ["record", "--profile", profile], ["experiments", "--profile", profile, "--manifest", "--now"]]) assert.equal((await run(argv)).code, 2);
+});
