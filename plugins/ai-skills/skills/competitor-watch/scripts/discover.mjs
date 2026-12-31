@@ -12,7 +12,8 @@ import { lookup } from "node:dns/promises";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { BlockList, isIP } from "node:net";
 import { dirname, join } from "node:path";
-import { excerpt, getJson, hostOf, isMain, listMatches, localDate, norm, qs, readProfile, watchConfig, DEFAULT_GRAPH_VERSION } from "./competitor-watch.mjs";
+import { cleanEntry, cleanHistory, cleanName, isCleanEntry, nameKey, savableEntries } from "./competitive-brief.mjs";
+import { excerpt, getJson, hostOf, isMain, listMatches, localDate, norm, qs, readProfile, watchConfig, watchedPins, DEFAULT_GRAPH_VERSION } from "./competitor-watch.mjs";
 
 const DAY = 86400000;
 const USER_AGENT = "ai-skills-competitor-watch/1 (public pages only)";
@@ -470,18 +471,36 @@ export function scoreCandidate(entry, { config, terms, now }) {
   return { signals, score };
 }
 
+/** Whether the deny list covers an entry: one with the name of a watched pin only when the names are written the same. */
+function isDenied(config, entry) {
+  const pinned = watchedPins(config).some((c) => nameKey(c.name) === nameKey(entry.name));
+  return listMatches(config.deny, entry, pinned ? norm : nameKey);
+}
+
 /**
  * Merges this run's candidates into the registry, rescores every entry, and decides its status: denied (deny list),
  * pinned (a profile competitor), active (score at or above threshold, or on the allow list; an active entry stays
  * until its score falls below drop_below or it is not seen for stale_days), candidate, or dropped. Entries unseen for
- * twice stale_days decay out of the file. Returns the new registry and this run's added and dropped competitors.
+ * twice stale_days decay out of the file. Returns the new registry, this run's added and dropped competitors, and a
+ * warning, by position, for each saved entry it had to repair and each entry it left out.
  */
 export function updateRegistry(previous, found, { config, claims, now }) {
   const d = config.discovery;
   const at = now.toISOString();
   const seenKeys = new Set(found.flatMap((c) => c.keys));
-  const old = (previous?.competitors ?? []).map((entry) => ({ ...entry, keys: [...entry.keys], handles: { ...entry.handles }, evidence: [...entry.evidence] }));
-  const entries = mergeCandidates([...old, ...found.map((c) => ({ ...c, first_seen: at }))]);
+  const warnings = [];
+  const strict = (list, where, saved) => list.flatMap((raw, index) => {
+    const entry = cleanEntry(raw, now);
+    const denied = raw?.status === "denied" ? " (it was denied: check the deny list)" : "";
+    if (!entry) return warnings.push(`${where}[${index}]: left out, nothing valid identifies it${denied}`), [];
+    if (saved && !isCleanEntry(raw, now)) warnings.push(`${where}[${index}]: repaired, part of it was not valid`);
+    return [entry];
+  });
+  const saved = Array.isArray(previous?.competitors) ? previous.competitors : [];
+  const entries = mergeCandidates([...strict(saved, "registry competitors", true), ...strict(found.map((c) => ({ ...c, first_seen: at })), "found", false)]);
+  // The strict form may hold nothing of a name made of symbols only: a pin is also recognized in what was found.
+  const pinnedNames = new Set(config.competitors.map((c) => nameKey(c.name)));
+  const pinnedKeys = new Set(found.filter((c) => c.name && pinnedNames.has(nameKey(c.name))).flatMap((c) => c.keys));
   const terms = nicheTerms(config, claims);
   const horizon = now.getTime() - d.stale_days * DAY;
   const added = [];
@@ -490,16 +509,18 @@ export function updateRegistry(previous, found, { config, claims, now }) {
     const wasActive = entry.status === "active";
     if (entry.keys.some((k) => seenKeys.has(k))) entry.last_seen = at;
     entry.first_seen = entry.first_seen ?? at;
-    entry.evidence = entry.evidence.filter((e) => new Date(e.at).getTime() >= horizon).sort((a, b) => String(b.at).localeCompare(String(a.at))).slice(0, EVIDENCE_CAP);
+    entry.evidence = entry.evidence.filter((e) => new Date(e.at).getTime() >= horizon && new Date(e.at).getTime() <= now.getTime() + DAY).sort((a, b) => String(b.at).localeCompare(String(a.at))).slice(0, EVIDENCE_CAP);
+    entry.keys = entry.keys.slice(0, 100);
+    if (!entry.keys.includes(entry.id)) entry.id = null;
     entry.id = entry.id ?? entry.keys.find((k) => k.startsWith("domain:")) ?? entry.keys[0];
-    entry.name = entry.name ?? entry.id;
+    entry.name = entry.name ?? cleanName(entry.id) ?? "unknown";
     Object.assign(entry, scoreCandidate(entry, { config, terms, now }));
     entry.confidence = entry.score;
     const lastSeen = new Date(entry.last_seen ?? entry.first_seen).getTime();
-    const pinned = config.competitors.some((c) => norm(c.name) === norm(entry.name) || (c.site && entry.domain && hostOf(c.site) === entry.domain) || Object.entries(c.handles ?? {}).some(([n, h]) => entry.keys.includes(`${n}:${norm(String(h).replace(/^@/, ""))}`)));
+    const pinned = entry.keys.some((k) => pinnedKeys.has(k)) || config.competitors.some((c) => nameKey(c.name) === nameKey(entry.name) || (c.site && entry.domain && hostOf(c.site) === entry.domain) || Object.entries(c.handles ?? {}).some(([n, h]) => entry.keys.includes(`${n}:${norm(String(h).replace(/^@/, ""))}`)));
     let status;
     let reason = null;
-    if (listMatches(config.deny, entry)) [status, reason] = ["denied", "deny list"];
+    if (isDenied(config, entry)) [status, reason] = ["denied", "deny list"];
     else if (pinned) status = "pinned";
     else if (lastSeen < horizon) [status, reason] = [wasActive ? "dropped" : "candidate", `not seen for ${d.stale_days} days`];
     else if (listMatches(config.allow, entry) || wasActive || (entry.score >= d.threshold && new Set(entry.evidence.map((e) => e.source)).size >= d.min_sources)) status = entry.score >= d.drop_below || listMatches(config.allow, entry) ? "active" : "dropped";
@@ -526,8 +547,9 @@ export function updateRegistry(previous, found, { config, claims, now }) {
   const keep = entries.filter((e) => e.status === "active" || e.status === "pinned" || e.status === "denied" || new Date(e.last_seen ?? e.first_seen).getTime() >= now.getTime() - 2 * d.stale_days * DAY);
   keep.sort((a, b) => (a.status === "active" ? 0 : 1) - (b.status === "active" ? 0 : 1) || b.score - a.score);
   const change = { at, added: added.map((e) => ({ name: e.name, confidence: e.confidence })), dropped: dropped.map(({ entry, reason }) => ({ name: entry.name, reason })) };
-  const history = [...(previous?.history ?? []), change].slice(-20);
-  return { registry: { schema_version: 1, updated_at: at, competitors: keep, history }, added: change.added, dropped: change.dropped };
+  const history = [...cleanHistory(previous?.history, now), change].slice(-20);
+  const savable = savableEntries(keep, now);
+  return { registry: { schema_version: 1, updated_at: at, competitors: savable.entries, history }, added: change.added, dropped: change.dropped, warnings: [...warnings, ...savable.warnings] };
 }
 
 const SOURCES = { web: discoverWeb, meta_ads: discoverMetaAds, youtube: discoverYouTube, instagram: discoverInstagram, x: discoverX, threads: discoverThreads };
@@ -549,7 +571,7 @@ export async function discover(config, { claims, env = process.env, fetchImpl = 
       status[name] = { status: "error", count: 0, errors: [error.message] };
     }
   }
-  found = mergeCandidates(found).filter((c) => !listMatches(config.deny, c));
+  found = mergeCandidates(found).filter((c) => !isDenied(config, c));
   const site = { status: config.discovery.fetch_sites ? "ok" : "skipped", reason: config.discovery.fetch_sites ? null : "discovery.fetch_sites is false", count: 0, errors: [] };
   if (config.discovery.fetch_sites) {
     const terms = nicheTerms(config, claims);
@@ -604,7 +626,7 @@ export async function main(argv, { out = process.stdout, err = process.stderr, e
     const webResults = value("web") ? JSON.parse(readFileSync(value("web"), "utf8")) : [];
     if (!Array.isArray(webResults)) throw new Error("--web must be a JSON array of {query, url, title, description}");
     const result = await discover(config, { claims, env, fetchImpl, lookupImpl, now, registry, webResults });
-    const report = { registry: registryPath, queries: result.queries.map((q) => q.q), sources: result.sources, added: result.added, dropped: result.dropped, active: result.registry.competitors.filter((c) => c.status === "active").map((c) => ({ name: c.name, domain: c.domain, confidence: c.confidence, handles: c.handles })), candidates: result.registry.competitors.filter((c) => c.status === "candidate").slice(0, 10).map((c) => ({ name: c.name, domain: c.domain, confidence: c.confidence, signals: c.signals })) };
+    const report = { registry: registryPath, queries: result.queries.map((q) => q.q), sources: result.sources, added: result.added, dropped: result.dropped, ...(result.warnings.length ? { warnings: result.warnings } : {}), active: result.registry.competitors.filter((c) => c.status === "active").map((c) => ({ name: c.name, domain: c.domain, confidence: c.confidence, handles: c.handles })), candidates: result.registry.competitors.filter((c) => c.status === "candidate").slice(0, 10).map((c) => ({ name: c.name, domain: c.domain, confidence: c.confidence, signals: c.signals })) };
     if (!argv.includes("--dry-run")) {
       mkdirSync(dirname(registryPath), { recursive: true });
       writeFileSync(registryPath, `${JSON.stringify(result.registry, null, 2)}\n`);

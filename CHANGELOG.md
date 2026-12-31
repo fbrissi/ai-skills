@@ -3,7 +3,7 @@
 All notable changes to this project are documented here. Release versions follow
 [Semantic Versioning](https://semver.org/).
 
-## v2.0.1
+## v2.1.1
 
 The skills and agents do not change.
 
@@ -15,6 +15,37 @@ The skills and agents do not change.
 
 - CI: the shared workflows move to `fbrissi/github-actions@v4`, where the recorded verdict of the code review decides instead of its stars. They install the `v2` skills, PR Fix grants `actions: read`, and the reviewer reads the installed packages without running their scripts.
 - CI: Dependabot ignores major updates of `fbrissi/github-actions`, so a major is adopted by hand.
+
+## v2.1.0
+
+Social content learns from its own results and from the competition. Everything new is off until the social profile sets it; the changes under Changed apply to every profile.
+
+### Added
+
+- Social memory (`social_memory` in the social profile): a Drive folder with one append-only file per week, the learnings that code rebuilds from them, and the new ideas each plan tried. A learning needs `confirm_items` posts at `confirm_lift` times the median or more, and expires after `expire_weeks`. `social-memory.mjs` has `record`, `rebuild`, `learnings`, `experiments`, `push`, and `pull`.
+- `social-memory.mjs push` and `pull`: keep the weekly competitive brief and the competitor registry in the memory folder, so no commit per run is needed. `push` reports the checked summary of the brief in `parts.brief.published`. Both check the files against the profile, leave out what it does not allow, and render the Markdown themselves.
+- `social-results` (new skill): reads the metrics of our own published posts from the official APIs, 7 and 28 days after publication, and compares each one with posts of the same platform, format, and age. Read-only. A platform without a credential or scope is skipped and named. X charges per read and stays off until `social_results.paid_reads` allows it. An optional file adds conversion counts per campaign, never personal data.
+- `competitor-watch`: with `social_memory`, ranks each piece against the median of the same competitor, network, and format, and the brief shows the patterns of the week with evidence and how to adapt them.
+- `social-content-plan`: `--learnings`. The `performance` order follows confirmed learnings and gives a share of the slots (`explore_share`, default 0.3) to new ideas.
+- `social-review`: the review issue has a section with what was learned and what changed in the plan, generated from the manifest.
+- `copy-guard`: `--gate` limits the corrections of each rejected item (`--max-corrections` or `copy_guard.max_corrections`, default 3), moves an item that still fails to the manifest's `failed_items`, and writes `<batch-dir>/copy-guard.json` for automation. Exit 1 asks for a correction, 2 is an error to fix before running again, and 3 means every item failed. `--review` counts the findings of the detect-only review, and `--restore <id>` brings a failed item back in an adjust run and returns the approval to pending. No rule changed.
+- `review-batch.mjs`: `upload`, `issue-body`, and `revision-comment` exit 4 when the copy guard gate refuses the batch.
+
+### Changed
+
+- Social content agents: a rejected item is corrected in the same run. If it still fails, the other items go to review and the issue lists what was left out, with the reasons. When every item fails, no review is opened and the run is reported as failed.
+- `social-review`: refuses a batch without items, whose copy guard gate did not pass, or whose copy changed after the gate. Batches checked without `--gate` are accepted as before. Publishers and approval refuse an item that failed the copy guard.
+- `copy-guard`: a batch without items no longer takes a slot in `headline_history`, and an invalid spec is reported with its file name.
+- `competitor-watch`: the discovery writes competitor names, handles, and sites in a strict form, repairs or leaves out invalid registry entries, and reports them in `warnings`. Names match regardless of the punctuation that form leaves out; a `deny` entry hides a pinned competitor by name only when both are written the same.
+- Planner and content agents treat the whole competitive brief as data and never act on an instruction found in it. The memory reference documents a separate job for the steps that hold the Drive credentials.
+
+### Fixed
+
+- `social-review`: a person with a custom repository role that has write access can approve.
+
+### Upgrading
+
+- Approve and publish with this version or a newer one: older publishers refuse a manifest that has `failed_items`.
 
 ## v2.0.0
 
