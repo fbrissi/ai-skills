@@ -132,15 +132,20 @@ async function readFacebook(posts, ctx) {
     ctx.secrets.push(token);
   }
   const get = (post, path, params) => getJson(ctx, withQuery(graph(env, path), params), { token, label: post.id, meta: true });
+  const insightsOf = async (post, path, metric) => {
+    const data = insights(await get(post, path, { metric }));
+    if (Object.values(data).every((value) => value == null)) throw new ReadError(`${post.id}: the insights are empty`);
+    return data;
+  };
   return each(posts, ctx, async (post) => {
     const comments = "comments.summary(total_count).limit(0)";
     if (post.format === "reel") {
       const fields = await get(post, post.post_id, { fields: comments });
-      const data = insights(await get(post, `${post.post_id}/video_insights`, { metric: "fb_reels_total_plays,post_video_likes_by_reaction_type" }));
+      const data = await insightsOf(post, `${post.post_id}/video_insights`, "fb_reels_total_plays,post_video_likes_by_reaction_type");
       return reading(ctx, post.id, { views: data.fb_reels_total_plays, likes: breakdownTotal(data.post_video_likes_by_reaction_type), comments: fields.comments?.summary?.total_count });
     }
     const fields = await get(post, post.post_id, { fields: `shares,reactions.summary(total_count).limit(0),${comments}` });
-    const data = insights(await get(post, `${post.post_id}/insights`, { metric: "post_media_view,post_clicks" }));
+    const data = await insightsOf(post, `${post.post_id}/insights`, "post_media_view,post_clicks");
     return reading(ctx, post.id, { views: data.post_media_view, likes: fields.reactions?.summary?.total_count, comments: fields.comments?.summary?.total_count, shares: fields.shares?.count, clicks: data.post_clicks }, { optional: ["shares"] });
   });
 }

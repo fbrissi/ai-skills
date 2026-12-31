@@ -464,3 +464,13 @@ test("an invalid YouTube key skips the platform, and any other 400 does not", as
   const other = await read({ message: "Invalid id", errors: [{ reason: "badRequest" }] });
   assert.deepEqual([other.skipped_platforms, other.failed.length], [[], 1]);
 });
+
+test("an empty Facebook insights answer is a failed reading, whatever likes and comments came", async () => {
+  const data = batch("facebook", [post("photo", "photo", "100_1"), post("reel", "reel", "900")]);
+  const fields = { reactions: { summary: { total_count: 3 } }, comments: { summary: { total_count: 2 } } };
+  for (const empty of [{ data: [] }, {}, { data: [{ name: "post_clicks", values: [] }] }]) {
+    const { result } = await run([data], { env: TOKENS, routes: [["/v24.0/100?", { id: "100" }], ["insights", empty], ["/100_1?", fields], ["/900?", fields]] });
+    assert.deepEqual([result.results, result.failed.map(({ id }) => id)], [[], ["facebook:photo", "facebook:reel"]]);
+    assert.match(result.failed[0].reason, /insights are empty/);
+  }
+});
