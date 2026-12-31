@@ -24,7 +24,7 @@ Reads the results of our own published social posts, 7 and 28 days after publica
 ## What it does
 
 1. Reads the manifest marker of each review issue and takes the items that are out, with the platform post id the publisher recorded.
-2. Reads each one due: from day 7, and again from day 28, once each. The 28-day reading goes to its own weekly file and never replaces the 7-day one; the learnings count the post once, with the later reading.
+2. Reads each one due: from day 7, and again from day 28, once each. The 28-day reading goes to its own weekly file and never replaces the 7-day one; the learnings count the post once, with the later reading unless it lacks a metric the first had.
 3. Stores metrics (`null` for what the API does not return), theme, format, slot, pain, structure, the learnings the item followed, the comparison, and the campaign's conversions.
 4. Rebuilds the learnings the planner reads.
 

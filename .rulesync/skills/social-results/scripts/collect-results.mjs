@@ -369,6 +369,7 @@ export async function main(argv, { out = process.stdout, err = process.stderr, e
     err.write(`warning: ${result.learnings.reason}\n`);
     return print({ status: "incomplete", reason: result.learnings.reason, ...result }, 3);
   }
+  result.warnings.push(...(result.learnings.warnings ?? []).filter((text) => !result.warnings.includes(text)));
   const partial = result.skipped_platforms.length || result.failed.length || result.warnings.length;
   if (partial) err.write(`warning: partial results: ${result.skipped_platforms.length} platform(s) skipped, ${result.failed.length} reading(s) failed, ${result.warnings.length} warning(s)\n`);
   return print({ status: partial ? "partial" : "ok", ...result });

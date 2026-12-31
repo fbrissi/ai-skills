@@ -254,6 +254,8 @@ test("exit codes: disabled 0, invalid input 1, usage 2, memory not usable 3", as
 
   const broken = await run([data], { drive: fakeDrive({ "Acme/memory/own-results/2026-W40.json": "{ half", "Acme/memory/own-results/notes.txt": "x" }), env: TOKENS, routes });
   assert.deepEqual([broken.code, broken.result.status, broken.result.recorded.added], [3, "incomplete", 1]);
+  const old = await run([data], { drive: fakeDrive({ "Acme/memory/competitors/2025-W10.json": "{ half" }), env: TOKENS, routes });
+  assert.deepEqual([old.code, old.result.status, old.result.warnings.length], [0, "partial", 1], "a damaged file the learnings skipped is visible");
   const absent = await run([data], { env: TOKENS, routes, args: ["--conversions", "ROOT/none.json"] });
   assert.deepEqual([absent.code, absent.result.status, absent.result.conversions], [0, "partial", "missing"]);
 });
