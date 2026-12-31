@@ -2,7 +2,7 @@
 // refreshed, rotated, or written here, because the publishing jobs own them. Endpoints, metric names, and scopes:
 // references/platform-metrics.md.
 
-/** Metrics of a reading. A metric the API does not return stays null, never zero. */
+/** Metrics of a reading. A metric the API does not return stays null, never zero (one documented exception: LinkedIn). */
 export const METRICS = ["views", "impressions", "likes", "comments", "shares", "reposts", "quotes", "saves", "link_clicks", "clicks"];
 const TIMEOUT_MS = 30000;
 const DAY = 86400000;
@@ -180,6 +180,8 @@ async function readYouTube(posts, ctx) {
   return results;
 }
 
+const LINKEDIN_NOTHING = { impressionCount: 0, likeCount: 0, commentCount: 0, shareCount: 0, clickCount: 0 };
+
 async function readLinkedIn(posts, ctx) {
   const { env } = ctx;
   const organization = encodeURIComponent(`urn:li:organization:${env.LINKEDIN_ORGANIZATION_ID}`);
@@ -189,10 +191,12 @@ async function readLinkedIn(posts, ctx) {
     for (const [id, result] of await grouped(ofType, 20, ctx, async (group) => {
       const url = `https://api.linkedin.com/rest/organizationalEntityShareStatistics?q=organizationalEntity&organizationalEntity=${organization}&${param}=List(${group.map((post) => encodeURIComponent(post.post_id)).join(",")})`;
       const body = await getJson(ctx, url, { token: env.LINKEDIN_ACCESS_TOKEN, headers: { "linkedin-version": env.LINKEDIN_API_VERSION || "202610", "x-restli-protocol-version": "2.0.0" }, label: "linkedin share statistics" });
-      const found = new Map((body.elements ?? []).map((entry) => [entry[urnType], entry.totalShareStatistics ?? {}]));
+      if (!Array.isArray(body.elements)) throw new ReadError("linkedin share statistics: the answer has no list of elements");
+      const found = new Map(body.elements.map((entry) => [entry[urnType], entry.totalShareStatistics ?? {}]));
       return group.map((post) => {
-        const stats = found.get(post.post_id);
-        return [post.id, reading(ctx, post.id, { impressions: stats?.impressionCount, likes: stats?.likeCount, comments: stats?.commentCount, shares: stats?.shareCount, clicks: stats?.clickCount })];
+        // Documented: posts without actions or impressions are left out of the list, and count as 0 for every statistic.
+        const stats = found.has(post.post_id) ? found.get(post.post_id) : LINKEDIN_NOTHING;
+        return [post.id, reading(ctx, post.id, { impressions: stats.impressionCount, likes: stats.likeCount, comments: stats.commentCount, shares: stats.shareCount, clicks: stats.clickCount })];
       });
     })) results.set(id, result);
   }

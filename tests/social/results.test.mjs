@@ -90,6 +90,7 @@ test("every platform: documented requests, metrics by name, and null for what th
     "youtube:yt-short": { ...nulls, views: 1200, likes: 80 },
     "linkedin:li-post": { ...nulls, impressions: 5287, likes: 14, comments: 24, shares: 5, clicks: 78 },
     "linkedin:li-video": { ...nulls, impressions: 40, comments: 0, shares: 0, clicks: 3 },
+    "linkedin:li-quiet": { ...nulls, impressions: 0, likes: 0, comments: 0, shares: 0, clicks: 0 },
     "x:x-post": { ...nulls, impressions: 300, likes: 9, comments: 1, reposts: 2, quotes: 0, saves: 4 },
     "threads:th-post": { ...nulls, views: 60, likes: 5, comments: 2, shares: 3, reposts: 1, quotes: 0 },
   });
@@ -98,7 +99,7 @@ test("every platform: documented requests, metrics by name, and null for what th
   assert.deepEqual(result.paid, { x: { posts_read: 1 } });
   assert.ok(calls.every(({ method, url }) => method === "GET" && !/oauth|refresh_token|refresh_access/.test(url)), "platforms get GET requests only, and no token is refreshed");
   assert.ok(calls.some(({ url }) => url.includes("shares=List(urn%3Ali%3Ashare%3A1,urn%3Ali%3Ashare%3A3)")));
-  assert.equal(drive.json("Acme/memory/own-results/2026-W46.json").items.length, 8);
+  assert.equal(drive.json("Acme/memory/own-results/2026-W46.json").items.length, 9);
 });
 
 test("optional owner tokens add YouTube shares and X link clicks; a refused one only leaves null", async () => {
@@ -363,4 +364,14 @@ test("an answer without any metric is not a reading, and a missing metric is rep
   assert.deepEqual([again.result.results.map(({ id }) => id), again.result.status], [["instagram:empty"], "ok"], "only the empty one is read again");
   const analytics = await run([batch("youtube", [post("v", "short", "abcdefghijk")])], { env: { YOUTUBE_API_KEY: "SECRET-YT", YOUTUBE_ANALYTICS_ACCESS_TOKEN: "SECRET-YA" }, routes: [["/videos", { items: [{ id: "abcdefghijk", statistics: { viewCount: "1", likeCount: "1", commentCount: "1" } }] }], ["youtubeanalytics", { rows: [] }]] });
   assert.match(analytics.result.warnings.join(), /has no shares/);
+});
+
+test("LinkedIn posts absent from a successful answer count as zero; a refused request never does", async () => {
+  const data = batch("linkedin", [post("quiet", "post", "urn:li:share:3")]);
+  const { result } = await run([data], { env: TOKENS, routes: [["shares=", { elements: [] }]] });
+  assert.deepEqual([result.status, result.results[0].metrics], ["ok", { ...nulls, impressions: 0, likes: 0, comments: 0, shares: 0, clicks: 0 }]);
+  const odd = await run([data], { env: TOKENS, routes: [["shares=", {}]] });
+  assert.deepEqual([odd.result.results, odd.result.failed.length], [[], 1], "an answer without a list of elements is not a success");
+  const down = await run([data], { env: TOKENS, routes: [["shares=", () => json({}, 500)]] });
+  assert.deepEqual([down.result.results, down.result.failed.length], [[], 1]);
 });
