@@ -23,7 +23,17 @@ export function count(value) {
   return Number.isFinite(Number(value)) && Number(value) >= 0 ? Number(value) : null;
 }
 
-const reading = (values) => Object.fromEntries(METRICS.map((name) => [name, count(values[name])]));
+/**
+ * A post's result from the metrics that were asked for. Without any of them it is not a reading, so the next run tries
+ * again; with some missing it is one, with nulls and a warning.
+ */
+function reading(ctx, label, values) {
+  const metrics = Object.fromEntries(METRICS.map((name) => [name, count(values[name])]));
+  const missing = Object.keys(values).filter((name) => metrics[name] === null);
+  if (missing.length === Object.keys(values).length) return { error: `${label}: the answer has no metrics` };
+  if (missing.length) ctx.warnings.push(`${label}: the answer has no ${missing.join(", ")}; stored as null`);
+  return { metrics };
+}
 
 function errorKind(status, body, meta) {
   const error = body?.error ?? {};
@@ -108,24 +118,24 @@ async function readFacebook(posts, ctx) {
     token = page.access_token;
     ctx.secrets.push(token);
   }
-  const get = (post, path, params) => getJson(ctx, withQuery(graph(env, path), params), { token, label: `facebook ${post.id}`, meta: true });
+  const get = (post, path, params) => getJson(ctx, withQuery(graph(env, path), params), { token, label: post.id, meta: true });
   return each(posts, ctx, async (post) => {
     const comments = "comments.summary(total_count).limit(0)";
     if (post.format === "reel") {
       const fields = await get(post, post.post_id, { fields: comments });
       const data = insights(await get(post, `${post.post_id}/video_insights`, { metric: "fb_reels_total_plays,post_video_likes_by_reaction_type" }));
-      return { metrics: reading({ views: data.fb_reels_total_plays, likes: breakdownTotal(data.post_video_likes_by_reaction_type), comments: fields.comments?.summary?.total_count }) };
+      return reading(ctx, post.id, { views: data.fb_reels_total_plays, likes: breakdownTotal(data.post_video_likes_by_reaction_type), comments: fields.comments?.summary?.total_count });
     }
     const fields = await get(post, post.post_id, { fields: `shares,reactions.summary(total_count).limit(0),${comments}` });
     const data = insights(await get(post, `${post.post_id}/insights`, { metric: "post_media_view,post_clicks" }));
-    return { metrics: reading({ views: data.post_media_view, likes: fields.reactions?.summary?.total_count, comments: fields.comments?.summary?.total_count, shares: fields.shares?.count, clicks: data.post_clicks }) };
+    return reading(ctx, post.id, { views: data.post_media_view, likes: fields.reactions?.summary?.total_count, comments: fields.comments?.summary?.total_count, shares: fields.shares?.count, clicks: data.post_clicks });
   });
 }
 
 async function readInstagram(posts, ctx) {
   return each(posts, ctx, async (post) => {
-    const data = insights(await getJson(ctx, withQuery(graph(ctx.env, `${post.post_id}/insights`), { metric: "views,likes,comments,shares,saved" }), { token: ctx.env.FACEBOOK_PAGE_ACCESS_TOKEN, label: `instagram ${post.id}`, meta: true }));
-    return { metrics: reading({ ...data, saves: data.saved }) };
+    const data = insights(await getJson(ctx, withQuery(graph(ctx.env, `${post.post_id}/insights`), { metric: "views,likes,comments,shares,saved" }), { token: ctx.env.FACEBOOK_PAGE_ACCESS_TOKEN, label: post.id, meta: true }));
+    return reading(ctx, post.id, { views: data.views, likes: data.likes, comments: data.comments, shares: data.shares, saves: data.saved });
   });
 }
 
@@ -134,8 +144,8 @@ const threadsBase = (env) => (env.THREADS_GRAPH_URL || "https://graph.threads.co
 async function readThreads(posts, ctx) {
   return each(posts, ctx, async (post) => {
     const url = withQuery(`${threadsBase(ctx.env)}/${post.post_id}/insights`, { metric: "views,likes,replies,reposts,quotes,shares", access_token: ctx.env.THREADS_ACCESS_TOKEN });
-    const data = insights(await getJson(ctx, url, { label: `threads ${post.id}`, meta: true }));
-    return { metrics: reading({ ...data, comments: data.replies }) };
+    const data = insights(await getJson(ctx, url, { label: post.id, meta: true }));
+    return reading(ctx, post.id, { views: data.views, likes: data.likes, comments: data.replies, shares: data.shares, reposts: data.reposts, quotes: data.quotes });
   });
 }
 
@@ -143,7 +153,9 @@ async function readThreads(posts, ctx) {
 async function youtubeShares(post, ctx) {
   const url = withQuery("https://youtubeanalytics.googleapis.com/v2/reports", { ids: "channel==MINE", metrics: "shares", filters: `video==${post.post_id}`, startDate: post.published_at.slice(0, 10), endDate: ctx.now.toISOString().slice(0, 10) });
   try {
-    return (await getJson(ctx, url, { token: ctx.env.YOUTUBE_ANALYTICS_ACCESS_TOKEN, label: `youtube analytics ${post.id}` })).rows?.[0]?.[0];
+    const shares = count((await getJson(ctx, url, { token: ctx.env.YOUTUBE_ANALYTICS_ACCESS_TOKEN, label: `youtube analytics ${post.id}` })).rows?.[0]?.[0]);
+    if (shares === null) ctx.warnings.push(`youtube analytics ${post.id}: the answer has no shares; stored as null`);
+    return shares;
   } catch (error) {
     if (!(error instanceof ReadError)) throw error;
     ctx.warnings.push(`${error.message}; shares are null (needs YOUTUBE_ANALYTICS_ACCESS_TOKEN with the scope yt-analytics.readonly)`);
@@ -158,12 +170,12 @@ async function readYouTube(posts, ctx) {
     const found = new Map((body.items ?? []).map((video) => [video.id, video.statistics ?? {}]));
     return group.map((post) => {
       const stats = found.get(post.post_id);
-      return [post.id, stats ? { metrics: reading({ views: stats.viewCount, likes: stats.likeCount, comments: stats.commentCount }) } : { error: `youtube ${post.id}: the API returned no such video (deleted or private)` }];
+      return [post.id, stats ? reading(ctx, post.id, { views: stats.viewCount, likes: stats.likeCount, comments: stats.commentCount }) : { error: `${post.id}: the API returned no such video (deleted or private)` }];
     });
   });
   if (ctx.env.YOUTUBE_ANALYTICS_ACCESS_TOKEN) for (const post of posts) {
     const { metrics } = results.get(post.id);
-    if (metrics) metrics.shares = count(await youtubeShares(post, ctx));
+    if (metrics) metrics.shares = await youtubeShares(post, ctx);
   }
   return results;
 }
@@ -180,8 +192,7 @@ async function readLinkedIn(posts, ctx) {
       const found = new Map((body.elements ?? []).map((entry) => [entry[urnType], entry.totalShareStatistics ?? {}]));
       return group.map((post) => {
         const stats = found.get(post.post_id);
-        if (!stats) ctx.warnings.push(`linkedin ${post.id}: the API returned no statistics; its metrics are null`);
-        return [post.id, { metrics: reading({ impressions: stats?.impressionCount, likes: stats?.likeCount, comments: stats?.commentCount, shares: stats?.shareCount, clicks: stats?.clickCount }) }];
+        return [post.id, reading(ctx, post.id, { impressions: stats?.impressionCount, likes: stats?.likeCount, comments: stats?.commentCount, shares: stats?.shareCount, clicks: stats?.clickCount })];
       });
     })) results.set(id, result);
   }
@@ -197,7 +208,7 @@ async function readX(posts, ctx) {
     ctx.paid.posts_read = (ctx.paid.posts_read ?? 0) + found.size;
     return group.map((post) => {
       const { public_metrics: open, non_public_metrics: owner } = found.get(post.post_id) ?? {};
-      return [post.id, open ? { metrics: reading({ impressions: open.impression_count, likes: open.like_count, comments: open.reply_count, reposts: open.repost_count ?? open.retweet_count, quotes: open.quote_count, saves: open.bookmark_count, link_clicks: owner?.url_link_clicks }) } : { error: `x ${post.id}: the API returned no metrics for the post (deleted or not visible)` }];
+      return [post.id, open ? reading(ctx, post.id, { impressions: open.impression_count, likes: open.like_count, comments: open.reply_count, reposts: open.repost_count ?? open.retweet_count, quotes: open.quote_count, saves: open.bookmark_count, ...(fields.includes("non_public_metrics") ? { link_clicks: owner?.url_link_clicks } : {}) }) : { error: `${post.id}: the API returned no metrics for the post (deleted or not visible)` }];
     });
   };
   const owned = userToken ? posts.filter(recent) : [];

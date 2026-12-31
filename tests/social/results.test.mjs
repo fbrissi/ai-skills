@@ -26,6 +26,9 @@ const post = (id, type, remote_id, extra = {}) => ({ content: item({ id, type, p
 const batch = (platform, posts, extra = {}) => manifest(platform, posts.map(({ content }) => content), { state: Object.fromEntries(posts.map(({ content, state }) => [content.id, state])), ...extra });
 const metaData = (values) => ({ data: Object.entries(values).map(([name, value]) => ({ name, period: "lifetime", values: [{ value }] })) });
 
+const igFull = (views) => metaData({ views, likes: views, comments: views, shares: views, saved: views });
+const metaError = (code, status = 400) => () => json({ error: { message: `(#${code}) refused`, code } }, status);
+
 /** Runs the collector on manifests, with a fake Drive and platform routes [[url part, responder]]. */
 async function run(manifests, { drive = fakeDrive(), routes = [], env = {}, now = after(7), config = params(memory), args = [], files = {} } = {}) {
   const root = tempDir({ "p.md": profileText(config), ...files });
@@ -87,23 +90,22 @@ test("every platform: documented requests, metrics by name, and null for what th
     "youtube:yt-short": { ...nulls, views: 1200, likes: 80 },
     "linkedin:li-post": { ...nulls, impressions: 5287, likes: 14, comments: 24, shares: 5, clicks: 78 },
     "linkedin:li-video": { ...nulls, impressions: 40, comments: 0, shares: 0, clicks: 3 },
-    "linkedin:li-quiet": nulls,
     "x:x-post": { ...nulls, impressions: 300, likes: 9, comments: 1, reposts: 2, quotes: 0, saves: 4 },
     "threads:th-post": { ...nulls, views: 60, likes: 5, comments: 2, shares: 3, reposts: 1, quotes: 0 },
   });
   assert.equal(result.status, "partial");
-  assert.match(result.warnings.join(), /li-quiet: the API returned no statistics/);
+  assert.match(result.warnings.join(), /facebook:fb-photo: the answer has no shares/);
   assert.deepEqual(result.paid, { x: { posts_read: 1 } });
   assert.ok(calls.every(({ method, url }) => method === "GET" && !/oauth|refresh_token|refresh_access/.test(url)), "platforms get GET requests only, and no token is refreshed");
   assert.ok(calls.some(({ url }) => url.includes("shares=List(urn%3Ali%3Ashare%3A1,urn%3Ali%3Ashare%3A3)")));
-  assert.equal(drive.json("Acme/memory/own-results/2026-W46.json").items.length, 9);
+  assert.equal(drive.json("Acme/memory/own-results/2026-W46.json").items.length, 8);
 });
 
 test("optional owner tokens add YouTube shares and X link clicks; a refused one only leaves null", async () => {
   const yt = batch("youtube", [post("yt-a", "short", "abcdefghijk")]);
   const x = batch("x", [post("x-a", "post", "12")]);
-  const videos = ["/youtube/v3/videos", { items: [{ id: "abcdefghijk", statistics: { viewCount: "10" } }] }];
-  const tweets = ["api.x.com", (url) => ({ data: [{ id: "12", public_metrics: { repost_count: 3, impression_count: 5 }, ...(url.search.includes("non_public_metrics") ? { non_public_metrics: { url_link_clicks: 7 } } : {}) }] })];
+  const videos = ["/youtube/v3/videos", { items: [{ id: "abcdefghijk", statistics: { viewCount: "10", likeCount: "1", commentCount: "0" } }] }];
+  const tweets = ["api.x.com", (url) => ({ data: [{ id: "12", public_metrics: { repost_count: 3, impression_count: 5, like_count: 0, reply_count: 0, quote_count: 0, bookmark_count: 0 }, ...(url.search.includes("non_public_metrics") ? { non_public_metrics: { url_link_clicks: 7 } } : {}) }] })];
   const env = { YOUTUBE_API_KEY: "SECRET-YT", YOUTUBE_ANALYTICS_ACCESS_TOKEN: "SECRET-YA", X_ACCESS_TOKEN: "SECRET-XU" };
   const config = params({ ...memory, social_results: { paid_reads: ["x"] } });
   const good = await run([yt, x], { env, config, routes: [videos, tweets, ["youtubeanalytics", { rows: [[6]] }]] });
@@ -119,7 +121,7 @@ test("the 7 and 28 day pair through record and rebuild: counted once, latest met
   const drive = fakeDrive();
   const posts = [100, 100, 100, 100, 300, 300, 300].map((views, index) => ({ views, ...post(`post-${index}`, "photo", String(index + 1), { item: { pain: index > 3 ? "month-end" : "wrong-tax" } }) }));
   const data = batch("instagram", posts);
-  const routes = (scale) => [["/insights", (url) => metaData({ views: posts[Number(url.pathname.split("/")[2]) - 1].views * scale })]];
+  const routes = (scale) => [["/insights", (url) => igFull(posts[Number(url.pathname.split("/")[2]) - 1].views * scale)]];
   const env = { FACEBOOK_PAGE_ACCESS_TOKEN: "SECRET-META" };
   const first = await run([data], { drive, env, routes: routes(1) });
   assert.equal(first.result.status, "ok");
@@ -193,7 +195,7 @@ test("a failed reading is reported and not stored, and a rate limit stops the ca
   const youtube = batch("youtube", [post("v1", "short", "abcdefghijk"), post("v2", "short", "abcdefghijl")]);
   const env = { YOUTUBE_API_KEY: "SECRET-YT" };
   const answersOf = async (route) => (await run([youtube], { env, routes: [["/videos", route]] })).result;
-  assert.match((await answersOf({ items: [{ id: "abcdefghijk", statistics: {} }] })).failed[0].reason, /deleted or private/);
+  assert.match((await answersOf({ items: [{ id: "abcdefghijk", statistics: { viewCount: "1" } }] })).failed[0].reason, /deleted or private/);
   assert.equal((await answersOf(() => json({ error: { code: 403, message: "quota", errors: [{ reason: "quotaExceeded" }] } }, 403))).failed.length, 2);
   assert.match((await answersOf(() => new Response("<html>"))).failed[0].reason, /not JSON/);
   assert.match((await answersOf(() => new Response("bad gateway", { status: 502 }))).failed[0].reason, /HTTP 502/);
@@ -222,7 +224,7 @@ test("published items come from the review issues of people of the project, clos
     issue(5, { body: marker({ platform: "other" }) }), issue(6, { body: null }), issue(7, { pull_request: {} }), issue(8, { created_at: "2026-01-01T00:00:00Z" }),
   ];
   const env = { ...TOKENS, GH_TOKEN: "SECRET-GH", GH_REPO: "acme/site" };
-  const { code, calls, result } = await run([], { env, routes: [["api.github.com", issues], ["/insights", metaData({ views: 2 })]] });
+  const { code, calls, result } = await run([], { env, routes: [["api.github.com", issues], ["/insights", igFull(2)]] });
   assert.equal(code, 0);
   assert.match(calls[0].url, /repos\/acme\/site\/issues\?labels=marketing-content&state=all/);
   assert.deepEqual(result.results.map(({ id }) => id), ["instagram:a"]);
@@ -238,7 +240,7 @@ test("published items come from the review issues of people of the project, clos
 
 test("exit codes: disabled 0, invalid input 1, usage 2, memory not usable 3", async () => {
   const data = batch("instagram", [post("a", "photo", "1")]);
-  const routes = [["/insights", metaData({ views: 2 })]];
+  const routes = [["/insights", igFull(2)]];
   const off = await run([data], { config: params() });
   assert.deepEqual([off.code, off.result.status], [0, "disabled"]);
   for (const options of [{ config: params({ ...memory, social_results: { paid_reads: ["facebook"] } }) }, { now: "soon" }, { args: ["--conversions", "ROOT/c.json"], files: { "c.json": "{" } }]) assert.equal((await run([data], options)).code, 1);
@@ -326,9 +328,6 @@ test("the plan records the learnings of each item, and the review issue says wha
   assert.deepEqual(validateManifest(before, { ...options, now: new Date("2026-11-27T15:00:00Z") }), []);
 });
 
-const igFull = (views) => metaData({ views, likes: 1, comments: 1, shares: 1, saved: 1 });
-const metaError = (code, status = 400) => () => json({ error: { message: `(#${code}) refused`, code } }, status);
-
 test("a refused post or type fails alone; a refused token skips what is left and keeps what was read", async () => {
   const photos = batch("instagram", ["1", "2", "3"].map((id) => post(`p${id}`, "photo", id)));
   const answer = (answers) => [["/insights", (url) => answers[url.pathname.split("/")[2]]()]];
@@ -352,4 +351,16 @@ test("a refused post or type fails alone; a refused token skips what is left and
   const facebook = (...posts) => run([batch("facebook", posts)], { env: { ...TOKENS, FACEBOOK_PAGE_ACCESS_TOKEN: undefined } });
   const needs = async (...posts) => (await facebook(...posts)).result.skipped_platforms[0].needs.includes("pages_manage_engagement");
   assert.deepEqual([await needs(post("r", "reel", "9")), await needs(post("p", "photo", "1_9"))], [true, false]);
+});
+
+test("an answer without any metric is not a reading, and a missing metric is reported", async () => {
+  const data = batch("instagram", [post("empty", "photo", "1"), post("part", "photo", "2")]);
+  const { result, drive } = await run([data], { env: TOKENS, routes: [["/1/insights", { data: [] }], ["/2/insights", metaData({ views: 3, likes: 1 })]] });
+  assert.deepEqual(result.failed.map(({ id }) => id), ["instagram:empty"]);
+  assert.deepEqual(drive.json("Acme/memory/own-results/2026-W46.json").items.map(({ id }) => id), ["instagram:part"]);
+  assert.match(result.warnings.join(), /instagram:part: the answer has no comments, shares, saves/);
+  const again = await run([data], { drive, env: TOKENS, now: after(14), routes: [["/1/insights", igFull(4)]] });
+  assert.deepEqual([again.result.results.map(({ id }) => id), again.result.status], [["instagram:empty"], "ok"], "only the empty one is read again");
+  const analytics = await run([batch("youtube", [post("v", "short", "abcdefghijk")])], { env: { YOUTUBE_API_KEY: "SECRET-YT", YOUTUBE_ANALYTICS_ACCESS_TOKEN: "SECRET-YA" }, routes: [["/videos", { items: [{ id: "abcdefghijk", statistics: { viewCount: "1", likeCount: "1", commentCount: "1" } }] }], ["youtubeanalytics", { rows: [] }]] });
+  assert.match(analytics.result.warnings.join(), /has no shares/);
 });
