@@ -236,7 +236,7 @@ async function readPlatform(platform, posts, { env, fetchImpl, now, paidReads })
   return { results, scopes, warnings: ctx.warnings, notes: ctx.notes, paid: ctx.paid, skipped: refused.length ? skip(`credential or scope refused: ${refused[0][1].error}`, needs, refused.length) : null };
 }
 
-/** Lift over the median of the same platform and format, among readings of the same age. */
+/** Lift over the median of the same platform and format, in the same reading (7 or 28 days). */
 export function compare(fresh, recorded, { expireWeeks, timeZone }) {
   const own = (item) => ({ ...item, account: KIND, week: weekOf(new Date(item.published_at), timeZone) });
   const known = recorded.filter((item) => !fresh.some((entry) => entry.id === item.id && entry.reading_days === item.reading_days));

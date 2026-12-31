@@ -555,6 +555,7 @@ export function validateManifest(manifest, { manifestDir = ".", checkFiles = tru
 
 /** Result of the copy guard's gate, written next to the manifest. */
 export const GUARD_REPORT = "copy-guard.json";
+export const GUARD_REPORT_SCHEMA = "social-copy-guard-report/v1";
 
 /** The gate's report. One that cannot be read stops everything: its counts are lost, so a person decides to start over. */
 export function readGuardReport(path) {

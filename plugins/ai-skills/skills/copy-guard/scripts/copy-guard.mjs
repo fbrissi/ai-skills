@@ -21,7 +21,7 @@
 // another headline of the batch is an error.
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { GUARD_REPORT, TEXT_LIMITS, UNSCHEDULED_PLATFORMS, composeText, failedItemErrors, guardedCopyHash, isMain, loadManifest, readGuardReport, readProfileConfig, replyText, resolveMediaPath, saveManifest, textLength } from "./social-manifest.mjs";
+import { GUARD_REPORT, GUARD_REPORT_SCHEMA, TEXT_LIMITS, UNSCHEDULED_PLATFORMS, composeText, failedItemErrors, guardedCopyHash, isMain, loadManifest, readGuardReport, readProfileConfig, replyText, resolveMediaPath, saveManifest, textLength } from "./social-manifest.mjs";
 
 const EMOJI = "\\p{Extended_Pictographic}";
 
@@ -512,7 +512,6 @@ export function format(findings) {
 
 /** Corrections an item gets in one run before it is left out of the batch. */
 export const MAX_CORRECTIONS = 3;
-export const GUARD_REPORT_SCHEMA = "social-copy-guard-report/v1";
 
 export class GateError extends Error {}
 

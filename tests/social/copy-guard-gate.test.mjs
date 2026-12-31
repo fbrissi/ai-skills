@@ -174,8 +174,13 @@ test("--restore needs a new gate before the review, and marker --out starts a ne
   const body = join(b.dir, "body.md");
   writeFileSync(body, encodeMarker(read(b.path)));
   await reviewMain(["marker", body, "--out", b.path], { out: sink() });
-  assert.equal(existsSync(b.report), false);
-  const twice = { ...read(b.path), failed_items: [{ id: "b", item: {} }] };
+  assert.deepEqual([read(b.report).status, read(b.report).attempts], ["correcting", {}]);
+  for (const command of ["upload", "issue-body", "revision-comment"]) await assert.rejects(review(b, command), /copy guard gate is correcting/, command);
+  const both = read(b.path);
+  writeFileSync(b.path, JSON.stringify({ ...both, items: both.items.filter(({ id }) => id === "a") }));
+  assert.equal(run(b, "--gate").code, 0);
+  await review(b, "issue-body");
+  const twice = { ...both, failed_items: [{ id: "b", item: {} }] };
   assert.throws(() => restoreItem(twice, "b"), /already in items/);
 });
 

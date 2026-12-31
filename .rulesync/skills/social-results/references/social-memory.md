@@ -149,8 +149,8 @@ Run one writer at a time (for example a `concurrency` group): two runs writing t
 
 - `kind` is `competitors` or `own-results`. `id`, `network`, `format`, `measured_at`, and `metrics` are required; `account` too for competitors. Other properties are kept as they are.
 - `week` is the ISO week of the measurement. The same post may be in several weeks (measured again later); the learnings count it once, with its latest measurement, unless that one lacks a metric the one before had.
-- `reading_days` (own results, optional): the fixed age in days at which a post was read, for example 7 and 28. Posts are then compared only with posts of the same network, format, and `reading_days`, without an age correction, because growth between two ages differs per account. The learnings use the reading at the youngest age (7 days); a later one is kept for reporting. A post that has only the 28-day reading counts through its lift among at least 5 posts read at 28 days. A post counts once, and the rule about missing metrics applies within one age.
-- A metric the source does not return is absent or `null`, never `0`.
+- `reading_days` (own results, optional): the age in days a reading stands for, for example 7 and 28. Posts are then compared only with posts of the same network, format, and `reading_days`, because growth between two ages differs per account. A weekly job reads a post some days after that age, so only that difference is corrected. The learnings use the reading at the youngest age (7 days); a later one is kept for reporting. A post that has only the 28-day reading counts through its lift among at least 5 posts read at 28 days. A post counts once, and the rule about missing metrics applies within one age.
+- A metric the source does not return is absent or `null`, never `0`. A value above 2^53 - 1 is refused.
 - `pain` and `structure` are ids of the profile's `pains` and `story.structures`, or `null`.
 - For our own posts, use `<platform>:<manifest item id>` as `id`, the same id `experiments.json` uses. Only ids of the form `<source>:<native id>` (letters, digits, `.`, `_`, `-`) are listed as evidence.
 - Our own posts are read twice, 7 and 28 days after publication, by the `social-results` skill. Both readings keep the same `id` and are told apart by `reading_days`; they are taken more than a week apart, so each is in the weekly file of its own week and the first is never changed.
@@ -162,7 +162,7 @@ Run one writer at a time (for example a `concurrency` group): two runs writing t
 
 Each item is compared with the median of the same account, network, and format:
 
-1. Each metric is divided by the share a post has at that age (half of its engagement in 2 days; a post younger than 1 day counts as 1 day old), so a new post is not penalized. Items with `reading_days` skip this step: their group has one age.
+1. Each metric is divided by the share a post has at that age (half of its engagement in 2 days; a post younger than 1 day counts as 1 day old), so a new post is not penalized. Items with `reading_days` are corrected only from their real age to that one (a 7-day reading taken on day 13).
 2. Each metric is divided by the group's median of that metric, among the items that have it. The `lift` is the median of those ratios: `1.5` is one and a half times the group's usual result.
 3. A group with fewer than 5 items for a metric is a small sample: marked `small_sample` in the brief and never used as evidence of a learning.
 4. An item without metrics, publication date, or account has no lift (`lift: null` with the reason). It is never ranked as zero.

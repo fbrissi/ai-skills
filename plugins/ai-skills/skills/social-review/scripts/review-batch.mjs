@@ -25,7 +25,7 @@ import { dirname, join, resolve } from "node:path";
 import { gzipSync } from "node:zlib";
 import { learnedLines } from "./social-learned.mjs";
 import { Drive, fileUrl, folderUrl, md5 } from "./drive.mjs";
-import { GUARD_REPORT, approveManifest, composeText, costSummary, failedItemErrors, guardedCopyHash, isMain, linkPlacement, loadManifest, priceErrors, readGuardReport, readProfileConfig, readUsage, replyText, resolveMediaPath, saveManifest } from "./social-manifest.mjs";
+import { GUARD_REPORT, GUARD_REPORT_SCHEMA, approveManifest, composeText, costSummary, failedItemErrors, guardedCopyHash, isMain, linkPlacement, loadManifest, priceErrors, readGuardReport, readProfileConfig, readUsage, replyText, resolveMediaPath, saveManifest } from "./social-manifest.mjs";
 
 export const PLATFORM_NAMES = { facebook: "Facebook", instagram: "Instagram", youtube: "YouTube", linkedin: "LinkedIn", x: "X", threads: "Threads" };
 import { MARKER, decodeMarker } from "./social-marker.mjs";
@@ -694,8 +694,9 @@ export async function main(argv, { env = process.env, fetchImpl = fetch, out = p
     const json = `${JSON.stringify(manifest, null, 2)}\n`;
     if (flags.out) {
       writeFileSync(flags.out, json);
-      // A restored batch starts a new run: the corrections counted by an earlier one do not apply.
-      rmSync(join(dirname(resolve(flags.out)), GUARD_REPORT), { force: true });
+      // A restored batch starts a new run: earlier corrections do not count, and the review waits for a new gate.
+      const report = { schema: GUARD_REPORT_SCHEMA, status: "correcting", platform: manifest.platform, batch_id: manifest.batch_id, passed: [], rejected: [], failed_items: [], attempts: {} };
+      writeFileSync(join(dirname(resolve(flags.out)), GUARD_REPORT), `${JSON.stringify(report, null, 2)}\n`);
     }
     else out.write(json);
     return;

@@ -110,8 +110,8 @@ export const ageShare = (days) => 1 - 2 ** (-Math.max(days, MIN_AGE_DAYS) / HALF
  * Lift of each item over the median of the same account, network, and format, in item order: {id, lift, sample,
  * small_sample, metrics} or {id, lift: null, reason}. Each metric is divided by the share expected at the item's age
  * and compared only among the items that have it; the lift is the median of those ratios. Items without metrics, a
- * publication date, or an account are never ranked. Items with `reading_days` were all read at that age, so they are
- * compared only with each other and without the age correction. Items with a `week` (of publication) are compared with those less than `weeks` away.
+ * publication date, or an account are never ranked. Items with `reading_days` are
+ * compared only with each other, and corrected only from their real age to that one, since a weekly job reads them some days late. Items with a `week` (of publication) are compared with those less than `weeks` away.
  */
 export function rankItems(items, { weeks = Infinity } = {}) {
   const reasonOf = (item) => {
@@ -123,7 +123,7 @@ export function rankItems(items, { weeks = Infinity } = {}) {
   const entries = items.map((item) => {
     const entry = { item, reason: reasonOf(item) };
     if (entry.reason) return entry;
-    const share = item.reading_days ? 1 : ageShare((Date.parse(item.measured_at) - Date.parse(item.published_at)) / DAY);
+    const share = ageShare((Date.parse(item.measured_at) - Date.parse(item.published_at)) / DAY) / (item.reading_days ? ageShare(item.reading_days) : 1);
     entry.values = Object.fromEntries(Object.entries(item.metrics).filter(([, value]) => Number.isFinite(value)).map(([name, value]) => [name, value / share]));
     entry.week = weekIndex(item.week);
     entry.key = JSON.stringify([item.account, item.network, item.format, item.reading_days ?? null]);
@@ -136,7 +136,7 @@ export function rankItems(items, { weeks = Infinity } = {}) {
     const ratios = Object.entries(values).map(([name, value]) => {
       const baseline = peers.map((peer) => peer.values[name]).filter(Number.isFinite);
       return { name, sample: baseline.length, ratio: value / median(baseline) };
-    }).filter(({ ratio }) => Number.isFinite(ratio));
+    }).filter(({ ratio }) => Number.isFinite(round(ratio)));
     if (!ratios.length) return { id: item.id, lift: null, reason: "the median of its group is zero" };
     const solid = ratios.filter(({ sample }) => sample >= SMALL_SAMPLE);
     const used = solid.length ? solid : ratios;
@@ -152,7 +152,7 @@ export function itemProblems(item, kind) {
   const errors = ["id", "network", "format", ...(kind === "competitors" ? ["account"] : [])].filter((key) => !isText(item[key])).map((key) => `${key} is required`);
   if (!Number.isFinite(Date.parse(item.measured_at ?? ""))) errors.push("measured_at must be a date");
   if (item.published_at != null && !Number.isFinite(postTime(item.published_at))) errors.push("published_at must be a date from 1970 on, or null");
-  if (!isObject(item.metrics) || Object.values(item.metrics).some((value) => value !== null && !(Number.isFinite(value) && value >= 0))) errors.push("metrics must be {<name>: <number 0 or more, or null>}");
+  if (!isObject(item.metrics) || Object.values(item.metrics).some((value) => value !== null && !(value >= 0 && value <= Number.MAX_SAFE_INTEGER && typeof value === "number"))) errors.push("metrics must be {<name>: <number from 0 to 2^53 - 1, or null>}");
   for (const key of LEARNING_TYPES) if (item[key] != null && !(typeof item[key] === "string" && KEBAB.test(item[key]))) errors.push(`${key} must be an id of the profile (at most 64 characters) or null`);
   if (item.reading_days != null && !(Number.isInteger(item.reading_days) && item.reading_days > 0)) errors.push("reading_days must be a whole number of days, 1 or more");
   if (item.anatomy != null && !isObject(item.anatomy)) errors.push("anatomy must be an object or null");

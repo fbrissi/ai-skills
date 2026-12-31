@@ -440,6 +440,23 @@ test("cli: off without the parameter; invalid input is 1 and bad usage 2", async
   for (const argv of [[], ["nope", "--profile", profile], ["config"], ["record", "--profile", profile, "--file"], ["experiments", "--profile", profile, "--manifest", "--now"]]) assert.equal((await run(argv)).code, 2);
 });
 
+test("a huge metric is refused, and never gives a lift that is no number", () => {
+  const week = "2026-W48";
+  const group = [1, 1, 1, 1, 1e307].map((likes, index) => entry(`r${index}`, week, likes));
+  assert.equal(rankItems(group)[4].lift, null);
+  assert.match(weeklyErrors(weekly(week, group)).join(), /items\[4\].*metrics must be .* 2\^53 - 1/);
+  assert.deepEqual(weeklyErrors(weekly(week, [entry("most", week, Number.MAX_SAFE_INTEGER)])), []);
+  const tiny = [Number.MIN_VALUE, Number.MIN_VALUE, Number.MAX_SAFE_INTEGER].map((likes, index) => entry(`t${index}`, week, likes));
+  assert.deepEqual([weeklyErrors(weekly(week, tiny)), rankItems(tiny)[2].lift], [[], null]);
+});
+
+test("a late reading is corrected to the age it stands for", () => {
+  const read = (id, age, share) => ({ ...entry(id, "2026-W44", 1000 * share), reading_days: 7, measured_at: new Date(monday("2026-W44") + age * DAY).toISOString() });
+  const lifts = rankItems([7, 7, 13, 13, 20].map((age, index) => read(`p${index}`, age, ageShare(age)))).map(({ lift }) => lift);
+  assert.deepEqual(lifts, [1, 1, 1, 1, 1]);
+  assert.equal(rankItems([read("on", 7, 1), read("on2", 7, 1), read("late", 13, 1)])[2].lift, 0.92);
+});
+
 test("a publication date outside four-digit years never reaches the learnings", async () => {
   const dated = (published_at) => Array.from({ length: 15 }, (_, index) => ({ id: `instagram:d${index}`, account: "Acme", network: "instagram", format: "reel", published_at, measured_at: "2026-11-27T12:00:00Z", metrics: { likes: index < 6 ? 300 : 100 }, pain: index < 6 ? "month-end" : null, structure: null }));
   for (const bad of ["0099-06-01T00:00:00Z", "1969-12-31T00:00:00Z", "+012026-06-01T00:00:00Z"]) {

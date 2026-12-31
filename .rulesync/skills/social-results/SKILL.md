@@ -56,7 +56,7 @@ One JSON object: `status`, `week`, `published`, `due`, `results` (metrics, compa
 
 `notes` never change the status: X not read because the profile does not allow its price, a metric other than views or impressions missing from an answer, a negative count, and issues whose marker was ignored, unreadable, or repeated. There is also a warning, with the issue numbers, when the marker of a trusted author cannot be read, or when issues have markers and none can be used.
 
-A platform is skipped when its credential is missing or refused, or when no post could be read for lack of permission; what was read before is kept. A permission error on one post is a failure of that post. A metric the API does not return is `null`, never `0`. `comparison.lift` is the post against the median of our posts of the same platform and format read at the same age; under 5 posts it is marked `small_sample` and teaches nothing yet. How readings become learnings: [references/social-memory.md](references/social-memory.md).
+A platform is skipped when its credential is missing or refused, or when no post could be read for lack of permission; what was read before is kept. A permission error on one post is a failure of that post. A metric the API does not return is `null`, never `0`. `comparison.lift` is the post against the median of our posts of the same platform and format in the same reading (7 or 28 days), corrected for the days it was read late; under 5 posts it is marked `small_sample` and teaches nothing yet. How readings become learnings: [references/social-memory.md](references/social-memory.md).
 
 ## Conversions file
 
