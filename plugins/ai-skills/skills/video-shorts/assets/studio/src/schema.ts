@@ -60,6 +60,7 @@ export const sceneSchema = z.object({
     focus: box.optional(),
     panTo: box.optional(),
     callout: callout.optional(),
+    calloutDim: z.number().optional(),
     cursor: cursor.optional(),
     video: z.string().optional(),
     playbackRate: z.number().optional(),

@@ -1375,11 +1375,12 @@ export function storyProfile(config, { facts = null } = {}) {
     for (const [name, structure] of Object.entries(structures)) errors.push(...structureErrors(name, structure, beats));
   }
   const selection = { ...DEFAULT_SELECTION, ...(isObject(story.selection) ? story.selection : {}) };
-  if (story.selection !== undefined && !isObject(story.selection)) errors.push("story.selection must be {order, max_share_per_pain, repeat_after_days}");
-  errors.push(...unknownKeys("story.selection", selection, Object.keys(DEFAULT_SELECTION)));
+  if (story.selection !== undefined && !isObject(story.selection)) errors.push("story.selection must be {order, max_share_per_pain, repeat_after_days, spread_platforms}");
+  errors.push(...unknownKeys("story.selection", selection, [...Object.keys(DEFAULT_SELECTION), "spread_platforms"]));
   if (!SELECTION_ORDERS.includes(selection.order)) errors.push(`story.selection.order must be ${SELECTION_ORDERS.join(", ")} (got ${JSON.stringify(selection.order)})`);
   if (!(typeof selection.max_share_per_pain === "number" && selection.max_share_per_pain > 0 && selection.max_share_per_pain <= 1)) errors.push(`story.selection.max_share_per_pain must be greater than 0 and at most 1 (got ${JSON.stringify(selection.max_share_per_pain)})`);
   if (!(Number.isInteger(selection.repeat_after_days) && selection.repeat_after_days >= 0)) errors.push(`story.selection.repeat_after_days must be a whole number of days, 0 or more (got ${JSON.stringify(selection.repeat_after_days)})`);
+  if (selection.spread_platforms !== undefined && typeof selection.spread_platforms !== "boolean") errors.push(`story.selection.spread_platforms must be true or false (got ${JSON.stringify(selection.spread_platforms)})`);
   if (story.illustration_label !== undefined && !isText(story.illustration_label)) errors.push("story.illustration_label must be a non-empty string");
   const pains = config.pains ?? [];
   if (!Array.isArray(pains)) errors.push("pains must be a list of {id, statement, strengths, source}");

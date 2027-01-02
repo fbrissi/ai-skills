@@ -34,13 +34,14 @@ A JSON file with a `cards` array. Paths are relative to the repository root (the
 | `id` | yes | kebab-case; output files are `<id>-<format>.<ext>` |
 | `formats` | yes | one or more of `ig-portrait`, `ig-square`, `story`, `fb-portrait`, `fb-landscape`, `yt-thumbnail`, `li-landscape`, `li-square`, `x-landscape`, `threads-portrait` |
 | `headline` | yes | main line; keep it under about 60 characters |
+| `tone` | no | `"problem"`: a card with a real screenshot on the dark problem tone, the pain as its headline and the screen that answers it under it (see [Problem cards](#problem-cards)) |
 | `template` | no | `headline` (default: kicker, headline, lead, screenshot, footer), `statement` (large text on the primary color, no screenshot), `slide` (carousel slide with `index`/`total` counter), `thumbnail` (larger headline for YouTube), `problem` (a pain and its illustration, see below) |
 | `highlight` | no | part of the headline drawn in the primary color (last occurrence) |
 | `kicker`, `lead` | no | line above and text below the headline |
 | `image`, `image_label`, `alt` | no | real screenshot, its source label, and its description |
 | `image_focus` | no | `{x, y, w, h}` in image pixels: show only that region of `image`, drawn at the region's size so its UI text stays legible; keep its edges off text and controls |
 | `chip` | no | audience or moment pill above the kicker ("Para escritórios · fechamento do mês") |
-| `callout` | no | `{x, y, w, h, label}` in image pixels: a box over the field or button the card talks about, the rest of the screenshot dimmed, with an optional label pill; needs `image` and must lie inside `image_focus` |
+| `callout` | no | `{x, y, w, h, label}` in image pixels: a box over the field or button the card talks about, the rest of the screenshot dimmed (`cards.callout_dim` of the profile, default 0.28), with an optional label pill that must stay inside the screenshot; needs `image` and must lie inside `image_focus` |
 | `result_badge` | no | pill with a check over the screenshot's top right: the result the mechanism produces ("Nota emitida no dia 5"); needs `image` |
 | `cta_button` | no | primary pill with an arrow at the start of the footer, before the footer text (the domain): the call to action. It and `badge` stay on one line at their own width; the footer text shrinks instead, and the render warns when the footer text is cut |
 | `disclaimer` | no | line under the screenshot, in regular weight and smaller than the headline, after `image_label`; defaults to the profile's `cards.disclaimer` for every card with `image` |
@@ -77,6 +78,8 @@ A JSON file with a `cards` array. Paths are relative to the repository root (the
 }
 ```
 
+A card that must show the pain and the product in one image (a single photo, where no next slide follows) keeps its screenshot and sets `"tone": "problem"` instead: `template` `headline`, `slide`, or `thumbnail`, an `image`, the pain as `headline`, and what the product does as `lead`. It needs `cards.problem: true` too.
+
 | Field | Required | Meaning |
 |---|---|---|
 | `illustration` | yes | `repeat` (`title`, `fields` of 1 to 4 `{label, value}`, optional `counter` `{from, to, text}` with `{n}`), `choices` (`options`, 3 to 8, optional `mark`), `pile` (`items`, 2 to 5), `thread` (`messages`, 2 to 5 `{text, from, side}`), or `counter` (`to`, optional `from`, `text`, `unit`) |
@@ -92,7 +95,7 @@ Screens: when the profile's Parameters list `screens` (`[{id, path, role, kind, 
 
 Text-only cards: a card with neither `image` nor `photo` is refused unless the profile sets `cards.text_only` to `"educational"` (default `"never"`) and the card has `"educational": true`.
 
-Without `image`, a card's copy is centered vertically between the logo and the footer, with a larger headline and lead (except row formats and `thumbnail`). The render warns when one blank stretch takes more than 35% of the safe area's height, and when a screenshot is drawn below 60% of its source width (crop it with `image_focus`).
+Without `image`, a card's copy is centered vertically between the logo and the footer, with a larger headline and lead (except row formats and `thumbnail`). The render warns when one blank stretch takes more than 35% of the safe area's height, and when a screenshot is drawn below 60% of its source width, or below the profile's `cards.min_shot_scale` (crop it with `image_focus`; a crop is drawn up to 1.3 times its pixels).
 
 ## Photos
 

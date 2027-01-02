@@ -3,8 +3,8 @@
 import { existsSync, readFileSync } from "node:fs";
 import { extname, resolve } from "node:path";
 import { imageSize, profileScreens, screenUseErrors } from "./social-manifest.mjs";
-import { isProblemCard, problemCss, problemParts, storyCardErrors } from "./story-cards.mjs";
-import { contrast, rgb as parseColor } from "./story-visuals.mjs";
+import { isPainScreen, isProblemCard, painScreenCss, problemCss, problemParts, storyCardErrors } from "./story-cards.mjs";
+import { contrast, keepCompounds, rgb as parseColor } from "./story-visuals.mjs";
 
 export const FORMATS = {
   "ig-portrait": { w: 1080, h: 1350, safe: [96, 96, 96, 96], type: "jpeg", scale: 1 },
@@ -34,6 +34,10 @@ const MIME = { ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
 export const MAX_EMPTY_SHARE = 0.35;
 /** A screenshot drawn below this fraction of its source pixels has UI text too small to read on a phone. */
 export const MIN_SHOT_SCALE = 0.6;
+/** How dark the screenshot gets around a callout, unless the profile sets cards.callout_dim. */
+export const CALLOUT_DIM = 0.28;
+/** A cropped screenshot may be drawn a little above its source pixels, so a narrow crop still fills the card. */
+export const MAX_SHOT_SCALE = 1.3;
 /** How a stock photo sits on a card: full-bleed under a brand overlay, or in the image slot instead of a screenshot. */
 export const PHOTO_MODES = ["background", "illustration"];
 /** WCAG AA contrast for the card text over a background photo, whatever the photo's brightness under the overlay. */
@@ -44,10 +48,19 @@ export const TEXT_ONLY_MODES = ["never", "educational"];
 
 export class CardError extends Error {}
 
-/** The profile's card rules: cards.text_only, cards.disclaimer (the line under every card screenshot), and the screens allow-list. */
+/** The profile's card rules: cards.text_only, cards.disclaimer (the line under every card screenshot), cards.min_shot_scale, cards.callout_dim, and the screens allow-list. */
 export function cardRules(config) {
   const cards = config?.cards ?? {};
-  return { textOnly: cards.text_only ?? "never", disclaimer: typeof cards.disclaimer === "string" && cards.disclaimer.trim() ? cards.disclaimer.trim() : null, screens: profileScreens(config) };
+  return { textOnly: cards.text_only ?? "never", disclaimer: typeof cards.disclaimer === "string" && cards.disclaimer.trim() ? cards.disclaimer.trim() : null, screens: profileScreens(config), minShotScale: cards.min_shot_scale ?? MIN_SHOT_SCALE, calloutDim: cards.callout_dim ?? CALLOUT_DIM };
+}
+
+/** Errors of the profile's cards.min_shot_scale and cards.callout_dim. */
+export function cardRuleErrors({ minShotScale = MIN_SHOT_SCALE, calloutDim = CALLOUT_DIM } = {}) {
+  const between = (value, low, high) => typeof value === "number" && value >= low && value <= high;
+  return [
+    ...(between(minShotScale, 0.1, 1) ? [] : [`cards.min_shot_scale must be a number from 0.1 to 1 (got ${JSON.stringify(minShotScale)})`]),
+    ...(between(calloutDim, 0, 0.6) ? [] : [`cards.callout_dim must be a number from 0 to 0.6 (got ${JSON.stringify(calloutDim)})`]),
+  ];
 }
 
 /** A card whose screenshot is the main image: every card except carousel slides after the first. */
@@ -122,9 +135,9 @@ export function brandFrom(config) {
 }
 
 function highlight(text, phrase) {
-  const safe = escapeHtml(text);
+  const safe = escapeHtml(keepCompounds(text));
   if (!phrase) return safe;
-  const target = escapeHtml(phrase);
+  const target = escapeHtml(keepCompounds(phrase));
   const at = safe.lastIndexOf(target);
   return at < 0 ? safe : `${safe.slice(0, at)}<span class="hl">${target}</span>${safe.slice(at + target.length)}`;
 }
@@ -138,7 +151,7 @@ function fontFaces(font, root) {
     .join("\n");
 }
 
-function css(brand, format, root, problem = false) {
+function css(brand, format, root, { problem = false, painScreen = false, calloutDim = CALLOUT_DIM } = {}) {
   const c = brand.colors;
   const s = format.scale;
   const px = (value) => `${Math.round(value * s)}px`;
@@ -185,8 +198,9 @@ h1{font-size:${px(78)};line-height:1.06;font-weight:800;letter-spacing:-.02em;te
 .shot-box{position:relative;overflow:hidden;border-radius:${px(18)};box-shadow:0 ${px(18)} ${px(48)} rgba(0,0,0,.16);background:#fff}
 .shot-box .shot{display:block;width:100%;height:100%;max-width:none;max-height:none;border-radius:0;box-shadow:none}
 .stage.framed{container-type:size}
-.callout{position:absolute;border:${px(5)} solid ${c.accent};border-radius:${px(12)};box-shadow:0 0 0 9999px rgba(0,0,0,.28)}
+.callout{position:absolute;border:${px(5)} solid ${c.accent};border-radius:${px(12)};box-shadow:0 0 0 9999px rgba(0,0,0,${calloutDim})}
 .callout-label{position:absolute;left:${px(-5)};background:${c.accent};color:#fff;border-radius:999px;padding:${px(6)} ${px(18)};font-size:${px(24)};font-weight:700;white-space:nowrap}
+.callout-label.end{left:auto;right:${px(-5)}}
 .callout-label.above{bottom:calc(100% + ${px(10)})}
 .callout-label.below{top:calc(100% + ${px(10)})}
 .result-badge{position:absolute;top:${px(16)};right:${px(16)};display:flex;align-items:center;gap:${px(10)};background:${c.accent};color:#fff;border-radius:999px;padding:${px(10)} ${px(24)};font-size:${px(28)};font-weight:800;box-shadow:0 ${px(8)} ${px(24)} rgba(0,0,0,.2)}
@@ -200,7 +214,7 @@ h1{font-size:${px(78)};line-height:1.06;font-weight:800;letter-spacing:-.02em;te
 .media{display:flex;flex-direction:column;gap:${px(14)};min-height:0;flex:1 1 auto}
 .row .media{flex:1.2 1 0;align-self:stretch}
 .media .stage{flex:1 1 auto}
-.photo-credit{align-self:flex-end;font-size:${px(18)};font-weight:600;background:rgba(0,0,0,.45);color:#fff;border-radius:999px;padding:${px(4)} ${px(14)};white-space:nowrap}${problem ? problemCss(brand, format, px) : ""}`;
+.photo-credit{align-self:flex-end;font-size:${px(18)};font-weight:600;background:rgba(0,0,0,.45);color:#fff;border-radius:999px;padding:${px(4)} ${px(14)};white-space:nowrap}${problem ? problemCss(brand, format, px) : ""}${painScreen ? painScreenCss(brand) : ""}`;
 }
 
 export function validateCard(card) {
@@ -274,19 +288,19 @@ const pct = (value) => `${Math.round(value * 10000) / 100}%`;
  */
 function framedShot(card, root) {
   const region = shotRegion(card, root);
-  const box = `width:min(100cqw, calc(100cqh * ${region.w} / ${region.h}), ${region.w}px);aspect-ratio:${region.w} / ${region.h}`;
+  const box = `width:min(100cqw, calc(100cqh * ${region.w} / ${region.h}), ${Math.round(region.w * MAX_SHOT_SCALE)}px);aspect-ratio:${region.w} / ${region.h}`;
   let callout = "";
   if (card.callout) {
     const c = card.callout;
     const top = (c.y - region.y) / region.h;
-    const label = c.label ? `<span class="callout-label ${top > 0.16 ? "above" : "below"}">${escapeHtml(c.label)}</span>` : "";
+    const label = c.label ? `<span class="callout-label ${top > 0.16 ? "above" : "below"}${c.x + c.w / 2 > region.x + region.w / 2 ? " end" : ""}">${escapeHtml(c.label)}</span>` : "";
     callout = `<span class="callout" style="left:${pct((c.x - region.x) / region.w)};top:${pct(top)};width:${pct(c.w / region.w)};height:${pct(c.h / region.h)}">${label}</span>`;
   }
   const badge = card.result_badge ? `<span class="result-badge">${ICON_CHECK}${escapeHtml(card.result_badge)}</span>` : "";
   return `<div class="shot-box" style="${box}"><img class="shot" src="${shotSource(card, root)}" alt="${escapeHtml(card.alt ?? "")}">${callout}${badge}</div>`;
 }
 
-export function buildPage(card, formatName, brand, root = process.cwd()) {
+export function buildPage(card, formatName, brand, root = process.cwd(), rules = null) {
   const format = FORMATS[formatName];
   if (!format) throw new CardError(`unknown format ${formatName}`);
   const template = card.template ?? "headline";
@@ -294,7 +308,7 @@ export function buildPage(card, formatName, brand, root = process.cwd()) {
   const chip = card.chip ? `<p class="chip">${escapeHtml(card.chip)}</p>` : "";
   const kicker = card.kicker ? `<p class="kicker">${escapeHtml(card.kicker)}</p>` : "";
   const headline = `<h1>${highlight(card.headline, card.highlight)}</h1>`;
-  const lead = card.lead ? `<p class="lead">${escapeHtml(card.lead)}</p>` : "";
+  const lead = card.lead ? `<p class="lead">${escapeHtml(keepCompounds(card.lead))}</p>` : "";
   const photo = card.photo ?? null;
   const position = escapeHtml(photo?.position ?? "center");
   const credit = photo?.credit ? escapeHtml(photo.credit) : "";
@@ -326,7 +340,7 @@ export function buildPage(card, formatName, brand, root = process.cwd()) {
       ? `<div class="safe">${logo}${copy}${image}${foot}${backgroundCredit}</div>`
       : `<div class="safe">${logo}<div class="grow"></div>${copy}<div class="grow"></div>${foot}${backgroundCredit}</div>`;
   const solo = !image && !format.row && template !== "thumbnail";
-  return `<!doctype html><html lang="${escapeHtml(card.lang ?? "pt-BR")}"><head><meta charset="utf-8"><title>${escapeHtml(card.alt ?? card.headline)}</title><style>${css(brand, format, root, template === "problem")}</style></head><body><main class="canvas ${template}${onPrimary ? " on-primary" : ""}${background ? " on-photo" : ""}${format.row ? " row" : ""}${solo ? " solo" : ""}">${background}${body}</main></body></html>`;
+  return `<!doctype html><html lang="${escapeHtml(card.lang ?? "pt-BR")}"><head><meta charset="utf-8"><title>${escapeHtml(card.alt ?? card.headline)}</title><style>${css(brand, format, root, { problem: template === "problem", painScreen: isPainScreen(card), calloutDim: rules?.calloutDim })}</style></head><body><main class="canvas ${template}${onPrimary ? " on-primary" : ""}${background ? " on-photo" : ""}${isPainScreen(card) ? " pain-screen" : ""}${format.row ? " row" : ""}${solo ? " solo" : ""}">${background}${body}</main></body></html>`;
 }
 
 /**
@@ -360,6 +374,9 @@ export function layoutCheck({ maxEmptyShare = 0.35, minShotScale = 0.6 } = {}) {
     const scale = shot.getBoundingClientRect().width / shot.naturalWidth;
     if (scale < minShotScale) warnings.push(`screenshot drawn at ${Math.round(scale * 100)}% of its ${shot.naturalWidth}px width: its UI text is too small to read on a phone; crop it to the relevant region with image_focus (at most about ${Math.round(shot.getBoundingClientRect().width / minShotScale)}px wide)`);
   }
+  const frame = document.querySelector(".shot-box")?.getBoundingClientRect();
+  const tag = document.querySelector(".callout-label")?.getBoundingClientRect();
+  if (frame && tag && (tag.left < frame.left - 1 || tag.right > frame.right + 1 || tag.top < frame.top - 1 || tag.bottom > frame.bottom + 1)) warnings.push("callout label is cut by the edge of the screenshot: shorten it or leave more room around the field in image_focus");
   const stage = document.querySelector(".stage");
   if (stage && stage.clientHeight < 160) warnings.push(`image area too small (${stage.clientHeight}px): shorten the copy`);
   const family = getComputedStyle(document.body).fontFamily.split(",")[0].replace(/"/g, "").trim();

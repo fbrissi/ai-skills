@@ -12,6 +12,9 @@ const n = (value) => Math.round(value * 100) / 100;
 
 export const isProblemCard = (card) => card.template === "problem";
 
+/** A screenshot card on the dark problem tone: the pain as the headline, the real screen that answers it under it. */
+export const isPainScreen = (card) => card.tone === "problem" && !isProblemCard(card);
+
 /** Area the illustration is laid out for: about what the headline, label, and footer leave of the format. */
 export function artRegion(format) {
   const [top, right, bottom, left] = format.safe;
@@ -23,9 +26,11 @@ export function artRegion(format) {
 /** Errors of the story parts of a card, whatever its template. */
 export function storyCardErrors(card, formats) {
   const errors = [];
+  if (card.tone !== undefined && card.tone !== "problem") errors.push(`${card.id}: tone must be "problem" (got ${JSON.stringify(card.tone)})`);
   if (!isProblemCard(card)) {
+    if (isPainScreen(card) && (!card.image || card.photo || card.background || !["headline", "slide", "thumbnail"].includes(card.template ?? "headline"))) errors.push(`${card.id}: tone "problem" is for a headline, slide, or thumbnail card with a real screenshot (image), without photo or background`);
     const stray = ["illustration", "label", "offer"].filter((key) => card[key] !== undefined);
-    return stray.length ? [`${card.id}: ${stray.join(", ")} ${stray.length > 1 ? "are" : "is"} for the problem template`] : [];
+    return [...errors, ...(stray.length ? [`${card.id}: ${stray.join(", ")} ${stray.length > 1 ? "are" : "is"} for the problem template`] : [])];
   }
   const refused = ["image", "photo", "callout", "result_badge", "background", "educational"].filter((key) => card[key] !== undefined);
   if (refused.length) errors.push(`${card.id}: the problem template takes no ${refused.join(", ")}: it illustrates the pain; show the product with a real screenshot in another template`);
@@ -41,12 +46,17 @@ export function storyCardErrors(card, formats) {
 /** Errors of a cards spec against the profile: opt-in, label, competitors, and the pain and structure it cites. */
 export function storySpecErrors(spec, config) {
   const problems = spec.cards.filter(isProblemCard);
-  if (!problems.length && !spec.structure && !spec.pain) return [];
+  const screens = spec.cards.filter(isPainScreen);
+  if (!problems.length && !screens.length && !spec.structure && !spec.pain) return [];
   const story = storyProfile(config);
   if (story.errors.length) return story.errors.map((error) => `profile ${error}`);
   const errors = citationErrors(spec, story);
   if (!errors.length) errors.push(...specStructureErrors(spec, story));
   const pain = story.pains.find((entry) => entry.id === spec.pain);
+  for (const card of screens) {
+    if (config?.cards?.problem !== true) errors.push(`${card.id}: tone "problem" needs cards.problem true in the profile's Parameters`);
+    for (const name of namedCompetitors([card.headline, card.kicker, card.lead].filter(isText), config)) errors.push(`${card.id}: names the competitor ${name}; a pain is told without naming anyone`);
+  }
   for (const card of problems) {
     if (config?.cards?.problem !== true) errors.push(`${card.id}: the problem template needs cards.problem true in the profile's Parameters`);
     if (!isText(card.label) && !story.label) errors.push(`${card.id}: an illustration needs a visible label that says so (label on the card, or story.illustration_label in the profile)`);
@@ -127,6 +137,20 @@ html,body,.canvas.problem{background:${c.background}}
 .problem .art-label{flex:none;font-size:${Math.max(20, Math.round(26 * format.scale))}px;font-weight:600;color:${c.on_caption};background:${c.caption};border:2px solid ${c.caption_line};border-radius:999px;padding:${px(8)} ${px(24)};white-space:nowrap}
 .problem .offer{align-self:flex-start;background:${c.surface};color:${c.surface_ink};border-radius:${px(20)};padding:${px(14)} ${px(28)};font-size:${px(38)};font-weight:800;line-height:1.2}
 .problem .cta{background:${c.button};color:${c.on_button};font-size:${px(format.row ? 28 : 34)};padding:${px(18)} ${px(36)}}`;
+}
+
+/** The problem tone over the shared stylesheet, for a card that keeps its screenshot. */
+export function painScreenCss(brand) {
+  const c = tonePalette(brand.colors, "problem");
+  const light = tonePalette(brand.colors, "solution");
+  return `
+html,body,.canvas.pain-screen{background:${c.background}}
+.canvas.pain-screen{background:radial-gradient(120% 75% at 50% 80%,${c.glow} 0%,${c.background} 70%);color:${c.text}}
+.pain-screen .hl,.pain-screen .kicker{color:${c.highlight}}
+.pain-screen .chip{border-color:${c.highlight};color:${c.highlight}}
+.pain-screen .lead,.pain-screen .counter,.pain-screen .shot-notes,.pain-screen .shot-label{color:${c.text}}
+.pain-screen .logo{box-sizing:content-box;background:${light.background};border-radius:16px;padding:10px 20px}
+.pain-screen .cta{background:${c.button};color:${c.on_button}}`;
 }
 
 /** Copy, illustration, and offer chip of the template: {copy, image}. */

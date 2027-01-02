@@ -50,9 +50,9 @@ export const ZONES = {
 
 const MAX_CAPTION_WORDS = 7;
 
-/** Same caption chunks as chunkCaption in Short.tsx. */
+/** Same caption chunks as chunkCaption in Short.tsx: a break comes at punctuation that ends a word, never inside "example.com" or "1.850,00". */
 export function captionChunks(text) {
-  const phrases = String(text).match(/[^,.;:?!]+[,.;:?!]*/g)?.map((phrase) => phrase.trim()).filter(Boolean) ?? [text];
+  const phrases = String(text).split(/(?<=[,.;:?!])\s+/).map((phrase) => phrase.trim()).filter(Boolean);
   return phrases.flatMap((phrase) => {
     const words = phrase.split(/\s+/);
     const size = Math.ceil(words.length / Math.ceil(words.length / MAX_CAPTION_WORDS));

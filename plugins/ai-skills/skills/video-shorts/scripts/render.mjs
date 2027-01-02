@@ -30,6 +30,7 @@ import { FPS, sceneTiming, totalSeconds } from "./timing.mjs";
 import { musicEntry, specAssets } from "./credits.mjs";
 import { DEFAULT_COLORS, isKinetic, magnifiedBoxes, storyProps, storySceneErrors } from "./story-scenes.mjs";
 import { findAsset, resolveAssets, sha256File, videoLabel } from "./social-assets.mjs";
+import { textWidth } from "./story-visuals.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const TEMPLATE = resolve(here, "../assets/studio");
@@ -90,6 +91,38 @@ export const SCREEN_FRAME = { width: 1000, height: 720 };
 /** Longest screen disclaimer that fits one line under the screen frame. */
 export const DISCLAIMER_MAX = 80;
 
+/** Largest camera scale: 2.4x the scale that covers the window, or 1.25 screen pixels per image pixel if that is closer. */
+export const maxZoom = (cover) => Math.max(cover * 2.4, 1.25);
+
+/** The smallest camera scale of the profile (video.min_screen_scale: a number, or {portrait, landscape}) for a format, or null. */
+export function minScreenScale(config, format) {
+  const value = config?.video?.min_screen_scale;
+  return value !== null && typeof value === "object" ? value[format] ?? null : value ?? null;
+}
+
+/** Errors of the profile's video.min_screen_scale and video.callout_dim. */
+export function screenRuleErrors(config) {
+  const video = config?.video ?? {};
+  const between = (value, low, high) => typeof value === "number" && value >= low && value <= high;
+  const errors = [];
+  const scale = video.min_screen_scale;
+  if (scale !== undefined) {
+    const isMap = scale !== null && typeof scale === "object" && !Array.isArray(scale);
+    const entries = isMap ? Object.entries(scale) : [["portrait", scale]];
+    if (!entries.length || entries.some(([name, value]) => !FORMATS[name] || !between(value, 0.1, 1))) errors.push(`profile video.min_screen_scale must be a number from 0.1 to 1, or {portrait, landscape} of them (got ${JSON.stringify(scale)})`);
+  }
+  if (video.callout_dim !== undefined && !between(video.callout_dim, 0, 0.6)) errors.push(`profile video.callout_dim must be a number from 0 to 0.6 (got ${JSON.stringify(video.callout_dim)})`);
+  return errors;
+}
+
+/** Error of a screen whose UI text stays too small once the camera settles; a magnified field is readable on its own. */
+export function screenScaleError(where, scene, image, min) {
+  if (!min || !image || !scene.image || scene.magnify) return null;
+  const { scale } = screenCamera(settledBox(scene, image), image);
+  if (scale >= min - 0.005) return null;
+  return `${where}: the screen settles at ${Math.round(scale * 100)}% of its source pixels, and the profile asks for ${Math.round(min * 100)}% (video.min_screen_scale): its UI text is too small to read on a phone; end on a focus or pan_to box at most ${Math.floor(SCREEN_FRAME.width / min)} image pixels wide around the field the scene talks about, or use magnify`;
+}
+
 /** The profile's required line under every product screen (video.screen_disclaimer), or null. */
 export function screenDisclaimer(config) {
   const text = config?.video?.screen_disclaimer;
@@ -129,6 +162,7 @@ export function overlayErrors(where, scene, image) {
     const box = scene.callout;
     if (!box || !["x", "y", "w", "h"].every((key) => Number.isFinite(box[key])) || box.w <= 0 || box.h <= 0) errors.push(`${where}: callout must be {x, y, w, h, label} in image pixels`);
     else if (box.label !== undefined && (typeof box.label !== "string" || !box.label.trim())) errors.push(`${where}: callout.label must be a non-empty string`);
+    else if (box.label && textWidth(box.label, 26) + 36 > SCREEN_FRAME.width / 2) errors.push(`${where}: callout label "${box.label}" is too long and the screen window would cut it; shorten it`);
     else if (view && !inside(box, view)) errors.push(`${where}: callout ${box.w}x${box.h} at ${box.x},${box.y} is not inside the view the camera settles on (${Math.round(view.x)},${Math.round(view.y)} ${Math.round(view.w)}x${Math.round(view.h)}); move pan_to or focus so the highlighted field shows whole`);
   }
   if (scene.cursor !== undefined) {
@@ -225,10 +259,10 @@ export function assetErrors(spec, root, assets) {
   return errors;
 }
 
-/** Same camera as ScreenImage in Short.tsx: the box fills the frame, never zooming out past cover nor in past 2.4x cover. */
+/** Same camera as ScreenImage in Short.tsx: the box fills the frame, never zooming out past cover nor in past maxZoom. */
 export function screenCamera(box, image, frame = SCREEN_FRAME) {
   const cover = Math.max(frame.width / image.width, frame.height / image.height);
-  const scale = Math.max(cover, Math.min(frame.width / box.w, frame.height / box.h, cover * 2.4));
+  const scale = Math.max(cover, Math.min(frame.width / box.w, frame.height / box.h, maxZoom(cover)));
   return { scale, visibleWidth: frame.width / scale, visibleHeight: frame.height / scale };
 }
 
@@ -337,6 +371,7 @@ export function specErrors(spec, root = process.cwd(), config = null, { pixels =
   if (!/^[a-z0-9][a-z0-9-]*$/.test(spec.id ?? "")) errors.push("id must be kebab-case");
   if (!FORMATS[specFormat(spec)]) errors.push(`format must be ${Object.keys(FORMATS).join(" or ")} (got ${JSON.stringify(spec.format)})`);
   if (!Array.isArray(spec.scenes) || !spec.scenes.length) errors.push("scenes is required");
+  errors.push(...screenRuleErrors(config));
   const allowList = profileScreens(config);
   errors.push(...allowList.errors.map((error) => `profile ${error}`));
   const story = storyProfile(config);
@@ -377,6 +412,8 @@ export function specErrors(spec, root = process.cwd(), config = null, { pixels =
         }
       }
     }
+    const small = screenScaleError(where, scene, imageSizeOf, minScreenScale(config, specFormat(spec)));
+    if (small) errors.push(small);
     errors.push(...overlayErrors(where, scene, imageSizeOf), ...magnifyErrors(where, scene, imageSizeOf));
     if (VIDEO_KINDS.includes(scene.kind) && scene.video && scene.crop) {
       const [width, height] = String(scene.crop).split(":").map(Number);
@@ -456,7 +493,7 @@ export function buildProps(spec, { config, root, jobDir, jobPublic, voice, music
   const fontFile = brand.font?.files?.[0] ? copy(typeof brand.font.files[0] === "string" ? brand.font.files[0] : brand.font.files[0].path, `font${extname(typeof brand.font.files[0] === "string" ? brand.font.files[0] : brand.font.files[0].path)}`) : null;
   const scenes = spec.scenes.map((scene, index) => {
     const stock = stockClip(scene, assets);
-    const entry = { id: scene.id, kind: scene.kind, caption: scene.voice ?? "", title: scene.title, highlight: scene.highlight, headline: scene.headline, body: scene.body, button: scene.button, url: scene.url, label: scene.label ?? (stock ? videoLabel(stock, config?.language) : undefined), focus: scene.focus, panTo: scene.pan_to, callout: scene.callout, cursor: scene.cursor, synthetic: scene.synthetic === true ? true : undefined, stock: stock ? true : undefined, disclaimer: disclaimer && showsProductScreen({ ...scene, stock: Boolean(stock) }) ? disclaimer : undefined };
+    const entry = { id: scene.id, kind: scene.kind, caption: scene.voice ?? "", title: scene.title, highlight: scene.highlight, headline: scene.headline, body: scene.body, button: scene.button, url: scene.url, label: scene.label ?? (stock ? videoLabel(stock, config?.language) : undefined), focus: scene.focus, panTo: scene.pan_to, callout: scene.callout, calloutDim: scene.callout ? config?.video?.callout_dim : undefined, cursor: scene.cursor, synthetic: scene.synthetic === true ? true : undefined, stock: stock ? true : undefined, disclaimer: disclaimer && showsProductScreen({ ...scene, stock: Boolean(stock) }) ? disclaimer : undefined };
     let clipSeconds = null;
     if (scene.qr) entry.qr = copy(scene.qr, `${index}-qr${extname(scene.qr)}`);
     if (scene.image) {
