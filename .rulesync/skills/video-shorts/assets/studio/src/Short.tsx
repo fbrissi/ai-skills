@@ -79,9 +79,12 @@ const Music = ({ src, scenes, volume }: { src: string; scenes: SceneProps[]; vol
     return <Audio src={staticFile(src)} volume={(frame) => level(frame) * fade(frame)} />;
 };
 
-/** Splits a line into short caption chunks, breaking at punctuation first. */
+/** Same as keepCompounds in story-visuals.mjs: "NFS-e" and "e-mail" stay on one line. */
+const keepCompounds = (text: string) => text.replace(/(?<=\p{L})-(?=\p{L}{1,2}(?!\p{L}))|(?<=(?<!\p{L})\p{L}{1,2})-(?=\p{L})/gu, "-\u2060");
+
+/** Splits a line into short caption chunks, breaking first at punctuation that ends a word, never inside "example.com". */
 export function chunkCaption(text: string): string[] {
-    const phrases = text.match(/[^,.;:?!]+[,.;:?!]*/g)?.map((phrase) => phrase.trim()).filter(Boolean) ?? [text];
+    const phrases = text.split(/(?<=[,.;:?!])\s+/).map((phrase) => phrase.trim()).filter(Boolean);
     const chunks: string[] = [];
     for (const phrase of phrases) {
         const words = phrase.split(/\s+/);
@@ -124,7 +127,7 @@ const Captions = ({ text, from, frames, brand, area, line }: { text: string; fro
                     translate: `0 ${interpolate(local, [0, 5], [8, 0], clamp)}px`,
                 }}
             >
-                {active.chunk}
+                {keepCompounds(active.chunk)}
             </span>
         </div>
     );
@@ -142,8 +145,8 @@ const Highlighted = ({ text, highlight, color }: { text: string; highlight?: str
     const at = highlight ? text.lastIndexOf(highlight) : -1;
     return (
         <>
-            {at >= 0 ? text.slice(0, at) : text}
-            {at >= 0 && <span style={{ color }}>{text.slice(at)}</span>}
+            {keepCompounds(at >= 0 ? text.slice(0, at) : text)}
+            {at >= 0 && <span style={{ color }}>{keepCompounds(text.slice(at))}</span>}
         </>
     );
 };
@@ -208,12 +211,14 @@ const ScreenFrame = ({ aspect, label, disclaimer, brand, early, children }: { as
 type Camera = { scale: number; x: number; y: number };
 
 /** A box over the field the scene talks about, the rest of the screen dimmed, with its label; it follows the camera. */
-const Callout = ({ callout, camera, brand }: { callout: NonNullable<SceneProps["callout"]>; camera: Camera; brand: Brand }) => {
+const Callout = ({ callout, camera, frameWidth, dim, brand }: { callout: NonNullable<SceneProps["callout"]>; camera: Camera; frameWidth: number; dim: number; brand: Brand }) => {
     const frame = useCurrentFrame();
     const { durationInFrames } = useVideoConfig();
     const start = Math.round(durationInFrames * 0.3);
     const shown = interpolate(frame, [start, start + 10], [0, 1], ease);
     const top = camera.y + callout.y * camera.scale;
+    // On the right half the label ends at the box, so the window never cuts it.
+    const end = camera.x + (callout.x + callout.w / 2) * camera.scale > frameWidth / 2;
     return (
         <div
             style={{
@@ -224,13 +229,13 @@ const Callout = ({ callout, camera, brand }: { callout: NonNullable<SceneProps["
                 height: callout.h * camera.scale,
                 border: `6px solid ${brand.colors.accent}`,
                 borderRadius: 14,
-                boxShadow: `0 0 0 2400px rgba(0,0,0,${0.3 * shown})`,
+                boxShadow: `0 0 0 2400px rgba(0,0,0,${dim * shown})`,
                 opacity: shown,
                 scale: interpolate(shown, [0, 1], [1.08, 1]),
             }}
         >
             {callout.label && (
-                <div style={{ position: "absolute", left: -6, ...(top > 70 ? { bottom: "calc(100% + 10px)" } : { top: "calc(100% + 10px)" }), backgroundColor: brand.colors.accent, color: "#fff", borderRadius: 999, padding: "6px 18px", fontSize: 26, fontWeight: 700, whiteSpace: "nowrap" }}>
+                <div style={{ position: "absolute", ...(end ? { right: -6 } : { left: -6 }), ...(top > 70 ? { bottom: "calc(100% + 10px)" } : { top: "calc(100% + 10px)" }), backgroundColor: brand.colors.accent, color: "#fff", borderRadius: 999, padding: "6px 18px", fontSize: 26, fontWeight: 700, whiteSpace: "nowrap" }}>
                     {callout.label}
                 </div>
             )}
@@ -268,7 +273,7 @@ const ScreenImage = ({ scene, frameWidth, frameHeight, brand }: { scene: ScenePr
     const h = scene.imageHeight ?? frameHeight;
     const camera = (focus: { x: number; y: number; w: number; h: number }) => {
         const cover = Math.max(frameWidth / w, frameHeight / h);
-        const scale = Math.max(cover, Math.min(frameWidth / focus.w, frameHeight / focus.h, cover * 2.4));
+        const scale = Math.max(cover, Math.min(frameWidth / focus.w, frameHeight / focus.h, Math.max(cover * 2.4, 1.25)));
         const x = Math.min(0, Math.max(frameWidth - w * scale, frameWidth / 2 - (focus.x + focus.w / 2) * scale));
         const y = Math.min(0, Math.max(frameHeight - h * scale, frameHeight / 2 - (focus.y + focus.h / 2) * scale));
         return { scale, x, y };
@@ -282,7 +287,7 @@ const ScreenImage = ({ scene, frameWidth, frameHeight, brand }: { scene: ScenePr
         <>
             <Img src={staticFile(scene.image!)} style={{ position: "absolute", left: now.x, top: now.y, width: w * now.scale, height: h * now.scale }} />
             {scene.magnify && <Magnified scene={scene} palette={scene.palette} brand={brand} />}
-            {scene.callout && <Callout callout={scene.callout} camera={now} brand={brand} />}
+            {scene.callout && <Callout callout={scene.callout} camera={now} frameWidth={frameWidth} dim={scene.calloutDim ?? 0.3} brand={brand} />}
             {scene.cursor && <Cursor cursor={scene.cursor} camera={now} frameWidth={frameWidth} frameHeight={frameHeight} brand={brand} />}
         </>
     );

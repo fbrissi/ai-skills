@@ -29,7 +29,7 @@ A JSON file per video. Paths are relative to the repository root (the directory 
 | `headline` | screen, footage | line above the screen |
 | `image`, `focus`, `pan_to` | screen, hook | real screenshot; camera boxes in image pixels (start, end). A hook with `image` (or `video`) shows the real screen or result from its first frames |
 | `video`, `from`, `to`, `crop` | footage, hook | real recording or supplied clip, cut in seconds, optional ffmpeg crop `w:h:x:y` that removes account names or navigation |
-| `callout` | screen, hook with `image` | `{x, y, w, h, label}` in image pixels: a box over the field the scene talks about, the rest of the screen dimmed, from 30% of the scene; it follows the camera and must lie inside the view the camera settles on (`pan_to`, else `focus`) |
+| `callout` | screen, hook with `image` | `{x, y, w, h, label}` in image pixels: a box over the field the scene talks about, the rest of the screen dimmed (`video.callout_dim` of the profile, default 0.3), from 30% of the scene; its label must fit half the window; it follows the camera and must lie inside the view the camera settles on (`pan_to`, else `focus`) |
 | `cursor` | screen, hook with `image` | `{x, y, click}` in image pixels: a pointer that moves to that point from 20% to 50% of the scene and clicks it when `click` is true; inside the settled view too |
 | `button`, `url`, `qr` | cta, offer | required button label (primary button with an arrow), required domain of the item's link shown under it (its host must be on the profile's `site_domains`), and an optional QR image of the link the project generates |
 | `label` | screen, footage, hook | source chip ("Tela real · dados fictícios", "Clipe gerado com IA"); a stock clip defaults to `Vídeo: <source>` |
@@ -121,7 +121,8 @@ Screens and footage show in a 1000x720 frame. The camera scales the `focus` box 
 - Draw each box at the 1000:720 aspect (for example 700x504 or 1000x720 image pixels), inside the image.
 - Each box either spans the full screenshot width, or every edge falls on empty background with at least 24 px of margin from text and controls; never put an edge through a filter, sidebar label, menu item, column header, or button. The frame's rounded corners hide about 20 px at each corner.
 - `render.mjs` decodes the screenshot with `ffmpeg` and scans each frame edge that lies inside the image (plus 6 px inward) for the start (`focus`) and end (`pan_to`) views: a pixel off the edge's background whose neighbourhood across the edge is not flat counts as cut content (text, an icon, a control). Dividers, borders, and filled panels crossing the edge are flat and pass. It refuses the spec with the edge, its position, and the range it cuts; `--allow-cut-edges` skips the scan for a frame you checked by eye. The scan does not see the frames in the middle of a pan, nor low-contrast text, so still look at the frames from `frames.mjs`.
-- Zoom at most 2.4x the covering scale; a smaller box shows more context around it, never less of the box.
+- When the profile sets `video.min_screen_scale` (a number, or `{portrait, landscape}`), the box the camera settles on must be drawn at that share of its source pixels or more, or the render stops: at `0.8`, a box at most 1250 image pixels wide. A scene may start wider and end close with `pan_to`; a scene with `magnify` is exempt.
+- Zoom at most 2.4x the covering scale, or 1.25 screen pixels per image pixel when that is closer; a smaller box shows more context around it, never less of the box.
 - Crop footage with `crop: "w:h:x:y"` at the 1000:720 aspect (a 1920x1080 recording: `1500:1080:<x>:0`).
 
 ## Timing

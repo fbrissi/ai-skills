@@ -94,6 +94,9 @@ export function textWidth(text, fontSize = 1) {
   return width * fontSize;
 }
 
+/** Keeps a compound with a one- or two-letter part ("NFS-e", "e-mail") on one line: a word joiner after its hyphen. */
+export const keepCompounds = (text) => String(text).replace(/(?<=\p{L})-(?=\p{L}{1,2}(?!\p{L}))|(?<=(?<!\p{L})\p{L}{1,2})-(?=\p{L})/gu, "-\u2060");
+
 /** Lines of a text at a size, broken at spaces (never at a no-break space); null when a single word is wider than the box. */
 export function wrapText(text, fontSize, width) {
   const lines = [];

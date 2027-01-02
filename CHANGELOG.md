@@ -3,6 +3,25 @@
 All notable changes to this project are documented here. Release versions follow
 [Semantic Versioning](https://semver.org/).
 
+## v2.2.0
+
+### Added
+
+- `social-content-plan`: `story.selection.spread_platforms` varies the pains across platforms generated at the same time. Parallel jobs cannot read each other's batch, so they all took the same pains in the same order; each plan now works out what the platforms before it in the profile take. A batch generated again no longer avoids the pains of the one it replaces. Off by default.
+- `image-cards`: `"tone": "problem"` puts a pain over the real screen that answers it, for single images with no next slide. Needs `cards.problem`, like the `problem` template.
+- `image-cards` and `video-shorts`: `cards.min_shot_scale` and `video.min_screen_scale` (a number, or one per format) refuse a screen drawn too small to read on a phone, and `cards.callout_dim` and `video.callout_dim` set how dark the screen gets around a callout.
+
+### Changed
+
+- `video-shorts`: the camera may zoom a wide capture up to 1.25 screen pixels per image pixel; it stopped earlier and left the text small. A `focus` box smaller than the old limit now shows closer.
+- `image-cards`: a narrow crop with a callout or result badge is drawn up to 1.3 times its pixels, so it fills the card.
+- `facebook-content`: the link goes after the whole story, never between the problem and what solves it.
+
+### Fixed
+
+- `video-shorts`: captions no longer split a domain or an amount at its dots ("example." / "com").
+- `image-cards` and `video-shorts`: compounds such as "e-mail" stay on one line, and a callout label on the right half stays inside the screenshot; one that would still be cut is refused.
+
 ## v2.1.2
 
 ### Fixed

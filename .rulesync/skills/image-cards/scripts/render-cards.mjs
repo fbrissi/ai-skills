@@ -13,7 +13,7 @@
 import { existsSync, globSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { brandFrom, buildPage, cardRules, cardScreenErrors, FORMATS, layoutCheck, MAX_EMPTY_SHARE, MIN_SHOT_SCALE, textOnlyErrors, validateCard } from "./cards.mjs";
+import { brandFrom, buildPage, cardRuleErrors, cardRules, cardScreenErrors, FORMATS, layoutCheck, MAX_EMPTY_SHARE, textOnlyErrors, validateCard } from "./cards.mjs";
 import { isMain, readProfileConfig, storyProfile } from "./social-manifest.mjs";
 import { isProblemCard, MIN_ART_TEXT, problemCheck, storySpecErrors } from "./story-cards.mjs";
 import { findAsset, photoChip, resolveAssets, sha256File } from "./social-assets.mjs";
@@ -50,7 +50,7 @@ export function resolvePhoto(card, { assets = null, root = process.cwd() } = {})
 export function jobsFor(spec, { only = null, assets = null, root = process.cwd(), rules = null, config = null } = {}) {
   const errors = spec.cards.flatMap(validateCard);
   errors.push(...storySpecErrors(spec, config));
-  if (rules) errors.push(...new Set(spec.cards.flatMap((card) => textOnlyErrors(card, rules))));
+  if (rules) errors.push(...cardRuleErrors(rules), ...new Set(spec.cards.flatMap((card) => textOnlyErrors(card, rules))));
   if (rules?.screens) errors.push(...rules.screens.errors.map((error) => `profile ${error}`), ...spec.cards.flatMap((card) => cardScreenErrors(card, rules)));
   const cards = [];
   const story = storyProfile(config);
@@ -80,13 +80,14 @@ export function loadInputs(argv) {
   const config = value("profile") ? readProfileConfig(resolve(root, value("profile"))) : null;
   const brand = brandFrom(config ?? spec);
   const assets = resolveAssets({ assetsPath: value("assets") ?? null, config, root });
-  return { root, spec, brand, assets, jobs: jobsFor(spec, { only: value("only") ?? null, assets, root, rules: cardRules(config), config }) };
+  const rules = cardRules(config);
+  return { root, spec, brand, assets, rules, jobs: jobsFor(spec, { only: value("only") ?? null, assets, root, rules, config }) };
 }
 
 export async function main(argv) {
   const value = (name) => argValue(argv, name);
   if (!value("spec") || !value("out")) throw new Error("usage: render-cards.mjs --spec <cards.json> --out <dir> [--profile <md>] [--root <dir>] [--assets <brief>]");
-  const { root, brand, jobs } = loadInputs(argv);
+  const { root, brand, jobs, rules } = loadInputs(argv);
   const outDir = resolve(root, value("out"));
   const htmlDir = value("html") ? resolve(root, value("html")) : null;
   mkdirSync(outDir, { recursive: true });
@@ -100,13 +101,13 @@ export async function main(argv) {
       const size = FORMATS[format];
       const type = value("type") ?? card.type ?? size.type;
       const path = join(outDir, `${card.id}-${format}.${type === "jpeg" ? "jpg" : "png"}`);
-      const html = buildPage(card, format, brand, root);
+      const html = buildPage(card, format, brand, root, rules);
       if (htmlDir) writeFileSync(join(htmlDir, `${card.id}-${format}.html`), html);
       const page = await browser.newPage({ viewport: { width: size.w, height: size.h }, deviceScaleFactor: 1 });
       await page.route("**/*", (route) => (route.request().url().startsWith("data:") ? route.continue() : route.abort()));
       await page.setContent(html, { waitUntil: "load" });
       await page.evaluate(() => document.fonts.ready);
-      const warnings = await page.evaluate(layoutCheck, { maxEmptyShare: MAX_EMPTY_SHARE, minShotScale: MIN_SHOT_SCALE });
+      const warnings = await page.evaluate(layoutCheck, { maxEmptyShare: MAX_EMPTY_SHARE, minShotScale: rules.minShotScale });
       if (isProblemCard(card)) warnings.push(...(await page.evaluate(problemCheck, { minArtText: MIN_ART_TEXT })));
       await page.locator(".canvas").screenshot({ path, type, ...(type === "jpeg" ? { quality: Number(value("quality") ?? 92) } : {}) });
       await page.close();

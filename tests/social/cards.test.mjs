@@ -147,7 +147,7 @@ test("chip, callout, result badge, and CTA button draw the mechanism over the re
   assert.deepEqual(validateCard(card), []);
   const html = buildPage(card, "ig-portrait", brandFrom({ brand: { footer: "example.com" } }), root);
   assert.match(html, /<div class="safe"><p class="chip">Para escritórios<\/p><h1>/);
-  assert.match(html, /<div class="stage framed"><div class="shot-box" style="width:min\(100cqw, calc\(100cqh \* 700 \/ 504\), 700px\);aspect-ratio:700 \/ 504"><img class="shot" src="data:image\/svg\+xml;base64,[^"]+" alt="">/);
+  assert.match(html, /<div class="stage framed"><div class="shot-box" style="width:min\(100cqw, calc\(100cqh \* 700 \/ 504\), 910px\);aspect-ratio:700 \/ 504"><img class="shot" src="data:image\/svg\+xml;base64,[^"]+" alt="">/);
   assert.match(html, /<span class="callout" style="left:10%;top:50%;width:50%;height:25%"><span class="callout-label above">Valor &lt;do&gt; contrato<\/span><\/span>/);
   assert.match(html, /<span class="result-badge"><svg [^>]+>.*?<\/svg>Nota emitida<\/span><\/div><span class="shot-label">Tela real · dados fictícios<\/span><\/div>/);
   assert.match(html, /<div class="foot"><span class="foot-left"><span class="cta">Teste grátis<svg [^>]+>.*?<\/svg><\/span><span class="foot-text">example\.com<\/span><\/span><\/div>/);
@@ -173,7 +173,7 @@ test("the disclaimer sits under the screenshot in regular weight, smaller than t
 
 test("text-only cards render only when the profile allows them for educational topics", () => {
   const spec = (extra) => ({ cards: [{ id: "t", template: "statement", headline: "Em 07/12 o layout muda", formats: ["story"], ...extra }] });
-  assert.deepEqual(cardRules(null), { textOnly: "never", disclaimer: null, screens: { declared: false, screens: [], errors: [], warnings: [] } });
+  assert.deepEqual(cardRules(null), { textOnly: "never", disclaimer: null, screens: { declared: false, screens: [], errors: [], warnings: [] }, minShotScale: 0.6, calloutDim: 0.28 });
   assert.throws(() => jobsFor(spec({ educational: true }), { rules: cardRules(null) }), /t: text-only card \(no screenshot or photo\): show the mechanism on a real screenshot with image \(and callout\), or the profile allows text-only cards only with cards\.text_only "educational"/);
   assert.throws(() => jobsFor(spec({}), { rules: cardRules({ cards: { text_only: "educational" } }) }), /mark it "educational": true only for an educational topic/);
   assert.equal(jobsFor(spec({ educational: true }), { rules: cardRules({ cards: { text_only: "educational" } }) }).length, 1);

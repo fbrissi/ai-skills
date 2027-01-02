@@ -109,6 +109,26 @@ export function slotTypes(slots, formats) {
   return slots.map((slot) => slot.type ?? formats[rotation++ % formats.length]);
 }
 
+const overlaps = (manifest, first, end) => (manifest.items ?? []).some((item) => item.date >= first && item.date <= end);
+
+/**
+ * The history a plan reads with story.selection.spread_platforms. Platforms generated at the same time cannot read each
+ * other's batch, so each one works out the plan of the enabled platforms listed before it in the profile, in that order,
+ * from the same inputs: every job reaches the same answer. A batch that exists for the window replaces its platform's
+ * computed plan, and an earlier batch of this same platform and window is the one being replaced, so it does not count.
+ */
+export function spreadHistory(config, platform, { first, end, previous, options }) {
+  const others = previous.filter((manifest) => manifest.platform !== platform || !overlaps(manifest, first, end));
+  const order = Object.keys(config.platforms ?? {}).filter((name) => PLATFORM_TYPES[name] && config.platforms[name]?.enabled !== false);
+  const history = [...others];
+  for (const name of order.slice(0, Math.max(0, order.indexOf(platform)))) {
+    if (others.some((manifest) => manifest.platform === name && manifest.approval?.status !== "rejected" && overlaps(manifest, first, end))) continue;
+    const plan = planSlots(config, name, { ...options, previous: history, spread: false });
+    history.push({ platform: name, items: plan.slots });
+  }
+  return history;
+}
+
 /** Pain, strength, and structure of each slot when the profile has story or pains, or null. Profile errors stop the plan. */
 function storyFor(config, settings, slots, { facts, previous, warnings, learnings }) {
   const story = storyProfile(config, { facts });
@@ -125,7 +145,7 @@ function storyFor(config, settings, slots, { facts, previous, warnings, learning
   return result;
 }
 
-export function planSlots(config, platform, { now = new Date(), start = null, days = 7, previousVoice = null, previous = [], facts = null, learnings = null } = {}) {
+export function planSlots(config, platform, { now = new Date(), start = null, days = 7, previousVoice = null, previous = [], facts = null, learnings = null, spread = true } = {}) {
   const settings = platformSettings(config, platform);
   const first = start ?? nextMonday(now, settings.timezone);
   const skipped = [];
@@ -140,7 +160,8 @@ export function planSlots(config, platform, { now = new Date(), start = null, da
   const hooks = settings.hooks.filter((hook) => hook.date >= first && hook.date <= end);
   const warnings = [];
   if (platform === "facebook" && limited.some((slot) => Date.parse(slot.publish_at) - now.getTime() > 30 * 24 * 3600 * 1000)) warnings.push("some slots are more than 30 days ahead; Facebook cannot schedule them yet");
-  const story = storyFor(config, settings, limited, { facts, previous, warnings, learnings });
+  const history = spread && config.story?.selection?.spread_platforms === true ? spreadHistory(config, platform, { first, end, previous, options: { now, start: first, days, facts, learnings } }) : previous;
+  const story = storyFor(config, settings, limited, { facts, previous: history, warnings, learnings });
   return {
     platform,
     timezone: settings.timezone,
